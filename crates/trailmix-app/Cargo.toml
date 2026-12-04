@@ -12,3 +12,5 @@ path = "src/main.rs"
 rune.workspace = true
 trailmix-theme.workspace = true
 trailmix-settings.workspace = true
+trailmix-core.workspace = true
+trailmix-explorer.workspace = true

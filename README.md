@@ -3,7 +3,7 @@
 A fast, native, plugin-friendly file manager written in Rust on the [Rune](https://github.com/anomalyco/rune) GUI framework.
 CLI: `trailmix`, with the short alias `tm` (quick helpers come later).
 
-Status: milestone 1 (window, theme switch, persisted settings).
+Status: milestone 2 in progress: explorer with tabs, clickable breadcrumb, sortable details table, virtualized list.
 
 ```bash
 cargo run -p trailmix-app                 # open the window

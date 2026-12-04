@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use trailmix_core::{Entry, EntryId, EntryKind, SortDir, SortKey, SortSpec, sort_entries};
+use trailmix_core::{Entry, EntryId, EntryKind, SortDir, SortKey, SortSpec, compare_entries};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(pub u32);
@@ -90,6 +90,10 @@ pub struct Tab {
     /// Incremented per listing request; chunks from older requests are dropped.
     generation: u64,
     pub loading: bool,
+    /// How many entries the view was last built from; see `apply_listing`.
+    built_len: usize,
+    /// Why the last listing failed (permission denied, folder deleted); cleared on the next request.
+    pub error: Option<String>,
 }
 
 impl Tab {
@@ -108,6 +112,8 @@ impl Tab {
             show_hidden,
             generation: 0,
             loading: false,
+            built_len: 0,
+            error: None,
         }
     }
 
@@ -139,16 +145,14 @@ impl Tab {
 
     fn rebuild_view(&mut self) {
         let needle = self.filter.to_lowercase();
-        let mut shown: Vec<Entry> = self
-            .entries
-            .iter()
-            .filter(|e| needle.is_empty() || e.name.to_lowercase().contains(&needle))
-            .cloned()
+        let entries = &self.entries;
+        let mut view: Vec<usize> = (0..entries.len())
+            .filter(|&i| needle.is_empty() || entries[i].name.to_lowercase().contains(&needle))
             .collect();
-        sort_entries(&mut shown, self.sort);
-        let pos: std::collections::HashMap<EntryId, usize> =
-            self.entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-        self.view = shown.iter().map(|e| pos[&e.id]).collect();
+        let spec = self.sort;
+        view.sort_by(|&a, &b| compare_entries(&entries[a], &entries[b], spec));
+        self.view = view;
+        self.built_len = self.entries.len();
         // While a listing is still streaming in, an id that has not arrived yet may be about to:
         // keep selection and focus until the listing ends.
         if self.loading {
@@ -168,6 +172,7 @@ impl Tab {
     fn request_listing(&mut self) -> Effect {
         self.generation += 1;
         self.loading = true;
+        self.error = None;
         Effect::List { tab: self.id, generation: self.generation, path: self.path().to_path_buf(), show_hidden: self.show_hidden }
     }
 
@@ -280,6 +285,12 @@ impl Explorer {
     }
     pub fn active(&self) -> &Tab {
         &self.tabs[self.active]
+    }
+    /// Switches to the tab at `index`; out-of-range indices are ignored.
+    pub fn set_active(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active = index;
+        }
     }
     fn active_mut(&mut self) -> &mut Tab {
         &mut self.tabs[self.active]
@@ -400,6 +411,26 @@ impl Explorer {
         if last {
             t.loading = false;
         }
+        // While streaming, re-sorting after every chunk would cost O(n²) overall. Rebuild when the
+        // list has grown by a quarter (and on the first and last chunk), which is O(n log n) in
+        // total while still showing rows soon after they arrive.
+        let grown = t.entries.len().saturating_sub(t.built_len);
+        if first || last || grown * 4 >= t.built_len {
+            t.rebuild_view();
+        }
+    }
+}
+
+impl Explorer {
+    /// A listing failed. Ignored if it has been superseded. The tab shows the error and an empty
+    /// folder instead of the previous folder's entries.
+    pub fn apply_error(&mut self, tab: TabId, generation: u64, message: String) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        if generation != t.generation {
+            return;
+        }
+        t.loading = false;
+        t.error = Some(message);
         t.rebuild_view();
     }
 }

@@ -18,4 +18,4 @@ jobs:
       # rust-toolchain.toml pins the toolchain; rustup installs it on first cargo call.
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - run: cargo clippy --workspace -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings

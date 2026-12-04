@@ -66,22 +66,25 @@ fn ext(name: &str) -> &str {
     name.rsplit_once('.').map(|(_, e)| e).unwrap_or("")
 }
 
+/// Total order for `spec`: folders first whatever the key or direction, then the key, then name.
+pub fn compare_entries(a: &Entry, b: &Entry, spec: SortSpec) -> Ordering {
+    let dir_first = (b.kind == EntryKind::Dir).cmp(&(a.kind == EntryKind::Dir));
+    if dir_first != Ordering::Equal {
+        return dir_first;
+    }
+    let by_key = match spec.key {
+        SortKey::Name => natural_cmp(&a.name, &b.name),
+        SortKey::Size => a.size.cmp(&b.size),
+        SortKey::Modified => a.modified.cmp(&b.modified),
+        SortKey::Kind => natural_cmp(ext(&a.name), ext(&b.name)),
+    };
+    let by_key = if spec.dir == SortDir::Desc { by_key.reverse() } else { by_key };
+    by_key.then_with(|| natural_cmp(&a.name, &b.name)).then_with(|| a.path.cmp(&b.path))
+}
+
 /// Sorts in place. Folders always come first, whatever the key or direction.
 pub fn sort_entries(entries: &mut [Entry], spec: SortSpec) {
-    entries.sort_by(|a, b| {
-        let dir_first = (b.kind == EntryKind::Dir).cmp(&(a.kind == EntryKind::Dir));
-        if dir_first != Ordering::Equal {
-            return dir_first;
-        }
-        let by_key = match spec.key {
-            SortKey::Name => natural_cmp(&a.name, &b.name),
-            SortKey::Size => a.size.cmp(&b.size),
-            SortKey::Modified => a.modified.cmp(&b.modified),
-            SortKey::Kind => natural_cmp(ext(&a.name), ext(&b.name)),
-        };
-        let by_key = if spec.dir == SortDir::Desc { by_key.reverse() } else { by_key };
-        by_key.then_with(|| natural_cmp(&a.name, &b.name)).then_with(|| a.path.cmp(&b.path))
-    });
+    entries.sort_by(|a, b| compare_entries(a, b, spec));
 }
 
 #[cfg(test)]

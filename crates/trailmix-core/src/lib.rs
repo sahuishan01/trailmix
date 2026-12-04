@@ -5,4 +5,5 @@ pub mod list;
 pub mod sort;
 
 pub use list::{Entry, EntryId, EntryKind, ListOptions, ListReport, list_dir};
-pub use sort::{SortDir, SortKey, SortSpec, sort_entries};
+pub use sort::{SortDir, SortKey, SortSpec, compare_entries, sort_entries};
+pub mod fmt;

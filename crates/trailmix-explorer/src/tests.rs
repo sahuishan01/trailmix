@@ -221,3 +221,34 @@ fn command_names_are_stable() {
     assert_eq!(Command::NewTab.name(), "explorer.new_tab");
     assert_eq!(Command::Navigate("/".into()).name(), "explorer.navigate");
 }
+
+#[test]
+fn a_failed_listing_shows_the_error_and_is_cleared_by_the_next_request() {
+    let (mut ex, fx) = Explorer::new("/r".into(), false);
+    let (tab, g) = gen_of(&fx);
+    ex.apply_error(tab, g, "permission denied".into());
+    assert_eq!(ex.active().error.as_deref(), Some("permission denied"));
+    assert!(!ex.active().loading);
+    ex.update(Command::Refresh);
+    assert!(ex.active().error.is_none());
+    ex.apply_error(tab, g, "late".into());
+    assert!(ex.active().error.is_none(), "an error from a superseded request is ignored");
+}
+
+/// Not a pass/fail check of speed, a measurement: run with
+/// `cargo test -p trailmix-explorer --release -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn measure_streaming_100k_entries() {
+    let (mut ex, fx) = Explorer::new("/r".into(), false);
+    let (tab, g) = gen_of(&fx);
+    let all: Vec<Entry> = (0..100_000).map(|i| file(&format!("file{i}.txt"))).collect();
+    let t = std::time::Instant::now();
+    let chunks: Vec<_> = all.chunks(500).map(|c| c.to_vec()).collect();
+    let n = chunks.len();
+    for (i, c) in chunks.into_iter().enumerate() {
+        ex.apply_listing(tab, g, c, i == 0, i + 1 == n);
+    }
+    println!("100k entries in {n} chunks: {:?}", t.elapsed());
+    assert_eq!(ex.active().visible_len(), 100_000);
+}
