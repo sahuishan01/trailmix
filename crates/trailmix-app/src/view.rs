@@ -522,6 +522,7 @@ fn keep_inside(x: f32, y: f32, size: (f32, f32), window: (f32, f32)) -> (f32, f3
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_row(
     k: &Tokens,
     key: String,

@@ -56,18 +56,15 @@ pub fn describe(paths: &[PathBuf], cancel: &AtomicBool, emit: &mut dyn FnMut(&De
     };
     if let [one] = paths {
         d.location = one.parent().map(|p| p.display().to_string());
-        match fs::symlink_metadata(one) {
-            Ok(m) => {
-                d.kind = kind_of(one, &m);
-                d.created = m.created().ok();
-                d.modified = m.modified().ok();
-                d.read_only = m.permissions().readonly();
-                if m.file_type().is_symlink() {
-                    d.link_target = fs::read_link(one).ok().map(|t| t.display().to_string());
-                }
+        if let Ok(m) = fs::symlink_metadata(one) {
+            // A failure to read the metadata is counted by the walk below.
+            d.kind = kind_of(one, &m);
+            d.created = m.created().ok();
+            d.modified = m.modified().ok();
+            d.read_only = m.permissions().readonly();
+            if m.file_type().is_symlink() {
+                d.link_target = fs::read_link(one).ok().map(|t| t.display().to_string());
             }
-            // A failure here is counted by the walk below.
-            Err(_) => {}
         }
     } else {
         d.kind = "Multiple items".into();
@@ -184,7 +181,7 @@ mod tests {
             last.link_target.as_deref(),
             Some(d.join("real").to_str().unwrap())
         );
-        let (_, last) = run(&[d.clone()]);
+        let (_, last) = run(std::slice::from_ref(&d));
         assert_eq!(last.size, 10, "the loop and the link add nothing");
         assert!(last.done);
     }
@@ -203,7 +200,7 @@ mod tests {
         }
         let cancel = AtomicBool::new(false);
         let mut seen = Vec::new();
-        describe(&[d.clone()], &cancel, &mut |x| {
+        describe(std::slice::from_ref(&d), &cancel, &mut |x| {
             seen.push(x.clone());
             cancel.store(true, Ordering::Relaxed);
         });
