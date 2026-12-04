@@ -128,6 +128,9 @@ fn watching_a_missing_folder_fails_softly() {
     assert_eq!(failed[0].0, missing);
 }
 
+// Windows' directory watch API does not report removal of the watched folder itself,
+// so there the folder only shows its error on the next refresh.
+#[cfg(not(windows))]
 #[test]
 fn deleting_the_watched_folder_itself_is_reported() {
     let parent = scratch("rmself");
