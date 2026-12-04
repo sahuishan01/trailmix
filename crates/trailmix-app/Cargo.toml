@@ -14,3 +14,4 @@ trailmix-theme.workspace = true
 trailmix-settings.workspace = true
 trailmix-core.workspace = true
 trailmix-explorer.workspace = true
+trailmix-trash.workspace = true

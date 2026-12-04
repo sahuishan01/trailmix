@@ -21,7 +21,7 @@ Why: in-process speed with hard isolation; a trap is catchable and cannot touch 
 
 ## Milestones
 1. Window + theme switch + settings persistence. (done)
-2. Explorer: streamed listing, tabs, history, selection, sort, clickable breadcrumb, virtualized table. (done) Next: file operations, trash and undo, watcher, search.
+2. Explorer: streamed listing, tabs, history, selection, sort, clickable breadcrumb, virtualized table, copy/cut/paste, rename, new folder, trash, undo, conflict prompts, progress and cancel. (done) Next: watcher, search, context menu, open-with-default-app.
 3. Keymap + command palette + settings UI.
 4. Plugin host + example plugin; tests that a panicking or looping plugin leaves the app running.
 5. Remaining features: dual pane, preview, bulk rename, duplicates, metrics bar, `tm` CLI.

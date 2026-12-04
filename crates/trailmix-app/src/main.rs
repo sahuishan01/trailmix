@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod jobs;
 mod view;
 
 use app::{App, config_path, home_dir};
@@ -21,7 +22,7 @@ fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
 
 fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     // The address bar owns the keyboard while it is being edited.
-    if s.editing_address {
+    if s.editing_address || s.explorer.active().renaming.is_some() {
         return false;
     }
     let m = ev.mods;
@@ -36,7 +37,14 @@ fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         Key::Backspace => Command::Up,
         Key::Left if m.alt => Command::Back,
         Key::Right if m.alt => Command::Forward,
+        Key::Delete => Command::Trash,
+        Key::Function(2) => Command::BeginRename,
         _ if ev.is_command('a') => Command::Select(Select::All),
+        _ if ev.is_command('c') => Command::Copy,
+        _ if ev.is_command('x') => Command::Cut,
+        _ if ev.is_command('v') => Command::Paste,
+        _ if ev.is_command('z') => Command::Undo,
+        _ if ev.is_command('n') && m.shift => Command::NewFolder,
         _ if ev.is_command('t') => Command::NewTab,
         _ if ev.is_command('w') => Command::CloseTab,
         _ if ev.is_command('r') => Command::Refresh,
@@ -65,6 +73,11 @@ fn main() {
                 let d = app::demo_dir();
                 s.show_sync(d.clone());
                 s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(&d.join("src")))));
+            }),
+            ("ops", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                s.show_sync(app::demo_dir());
+                s.show_demo_job();
             }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
@@ -160,5 +173,194 @@ mod tests {
         click(&mut rt, "back");
         settle(&mut rt);
         assert!(rt.state.explorer.active().error.is_none());
+    }
+
+    /// A trash that holds items in a folder, safe to share with worker threads.
+    struct TestTrash {
+        dir: std::path::PathBuf,
+        items: std::sync::Mutex<Vec<(std::path::PathBuf, std::path::PathBuf)>>,
+    }
+    impl trailmix_core::ops::TrashBackend for TestTrash {
+        fn trash(&self, p: &std::path::Path) -> std::io::Result<()> {
+            let mut items = self.items.lock().unwrap();
+            let held = self.dir.join(items.len().to_string());
+            std::fs::rename(p, &held)?;
+            items.push((p.to_path_buf(), held));
+            Ok(())
+        }
+        fn restore(&self, original: &std::path::Path) -> std::io::Result<()> {
+            let mut items = self.items.lock().unwrap();
+            let i = items.iter().rposition(|(o, _)| o == original).ok_or_else(|| std::io::Error::other("not in trash"))?;
+            let (o, held) = items.remove(i);
+            std::fs::rename(held, o)
+        }
+    }
+
+    fn ops_runtime() -> (Runtime<App>, std::path::PathBuf) {
+        let root = app::demo_dir().parent().unwrap().to_path_buf();
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("dst")).unwrap();
+        std::fs::write(work.join("a.txt"), "A").unwrap();
+        std::fs::write(work.join("b.txt"), "B").unwrap();
+        let trash_dir = root.join("trash");
+        std::fs::create_dir_all(&trash_dir).unwrap();
+        let trash = std::sync::Arc::new(TestTrash { dir: trash_dir, items: Default::default() });
+        let mut app = App::with_trash(work.clone(), Settings::default(), trash);
+        app.show_sync(work.clone());
+        app.attach(std::sync::Arc::new(|| {}));
+        let mut rt = Runtime::new(app, view::view, (1000.0, 640.0), Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.0);
+        (rt, work)
+    }
+
+    /// Waits until no job and no listing is in flight, answering nothing.
+    fn idle(rt: &mut Runtime<App>) {
+        for _ in 0..500 {
+            rt.state.drain();
+            let t = rt.state.explorer.active();
+            if rt.state.jobs.is_empty() && !t.loading && rt.state.conflict.is_none() {
+                break;
+            }
+            if rt.state.conflict.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn pick(rt: &mut Runtime<App>, names: &[&str]) {
+        let d = rt.state.explorer.active().path().to_path_buf();
+        rt.state.dispatch(Command::Select(Select::Clear));
+        for n in names {
+            rt.state.dispatch(Command::Select(Select::Toggle(trailmix_core::EntryId::of(&d.join(n)))));
+        }
+    }
+
+    fn names(rt: &Runtime<App>) -> Vec<String> {
+        rt.state.explorer.active().visible().map(|e| e.name.clone()).collect()
+    }
+
+    #[test]
+    fn copy_and_paste_into_another_folder_then_undo() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.dispatch(Command::Copy);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "A");
+        assert!(names(&rt).contains(&"a.txt".to_string()), "the tab refreshed by itself");
+        assert!(work.join("a.txt").exists());
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(!work.join("dst/a.txt").exists());
+        assert!(!names(&rt).contains(&"a.txt".to_string()));
+    }
+
+    #[test]
+    fn cut_and_paste_moves_and_undo_moves_back() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["b.txt"]);
+        rt.state.dispatch(Command::Cut);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        assert!(!work.join("b.txt").exists() && work.join("dst/b.txt").exists());
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(work.join("b.txt").exists() && !work.join("dst/b.txt").exists());
+    }
+
+    #[test]
+    fn a_name_clash_asks_and_replace_keeps_the_old_file_recoverable() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("dst/a.txt"), "OLD").unwrap();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.dispatch(Command::Copy);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        assert!(rt.state.conflict.is_some(), "the banner is up and the copy is waiting");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "cf-replace");
+        idle(&mut rt);
+        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "A");
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "OLD", "undo brings the replaced file back");
+    }
+
+    #[test]
+    fn cancel_on_the_banner_stops_the_paste() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("dst/a.txt"), "OLD").unwrap();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.dispatch(Command::Copy);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        click(&mut rt, "cf-cancel");
+        idle(&mut rt);
+        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "OLD");
+        assert!(rt.state.jobs.is_empty() && rt.state.notice.is_none(), "cancelling is not an error");
+    }
+
+    #[test]
+    fn delete_goes_to_the_trash_and_undo_restores_it() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        rt.state.dispatch(Command::Trash);
+        idle(&mut rt);
+        assert!(!work.join("a.txt").exists() && !work.join("b.txt").exists());
+        assert!(!names(&rt).contains(&"a.txt".to_string()));
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(work.join("a.txt").exists() && work.join("b.txt").exists());
+    }
+
+    #[test]
+    fn new_folder_opens_the_rename_box_and_renaming_applies() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.dispatch(Command::NewFolder);
+        idle(&mut rt);
+        assert!(work.join("New folder").is_dir());
+        let t = rt.state.explorer.active();
+        assert!(t.renaming.is_some(), "the new folder is being renamed");
+        assert_eq!(rt.state.rename_edit.text, "New folder");
+        // A refresh arriving now (the watcher, a second tab) must not close the editor.
+        rt.state.dispatch(Command::Refresh);
+        idle(&mut rt);
+        assert!(rt.state.explorer.active().renaming.is_some());
+        rt.state.rename_edit = rune::TextEdit::new("Photos");
+        rt.state.dispatch(Command::CommitRename("Photos".into()));
+        idle(&mut rt);
+        assert!(work.join("Photos").is_dir() && !work.join("New folder").exists());
+        assert!(names(&rt).contains(&"Photos".to_string()));
+    }
+
+    #[test]
+    fn an_invalid_rename_shows_a_message_and_changes_nothing() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.dispatch(Command::BeginRename);
+        rt.state.dispatch(Command::CommitRename("b.txt".into()));
+        idle(&mut rt);
+        assert!(rt.state.notice.as_deref().unwrap_or("").contains("already exists"));
+        assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(work.join("b.txt")).unwrap(), "B");
+    }
+
+    #[test]
+    fn undo_with_nothing_to_undo_says_so() {
+        let (mut rt, _) = ops_runtime();
+        rt.state.dispatch(Command::Undo);
+        assert_eq!(rt.state.notice.as_deref(), Some("Nothing to undo"));
     }
 }

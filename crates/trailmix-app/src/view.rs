@@ -7,6 +7,7 @@ use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, spac
 use std::borrow::Cow;
 use std::path::PathBuf;
 use trailmix_core::fmt::{format_time, human_size};
+use trailmix_core::ops::Resolution;
 use trailmix_core::{EntryKind, SortKey};
 use trailmix_explorer::{Command, Select};
 use trailmix_theme::{Hex, Tokens};
@@ -29,7 +30,9 @@ pub fn view(s: &App, _: &mut Cx<App>) -> El {
         .child(tab_bar(s))
         .child(toolbar(s))
         .child(header(s))
+        .child(conflict_banner(s))
         .child(list(s))
+        .child(job_panel(s))
         .child(status_bar(s))
 }
 
@@ -226,9 +229,105 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
             s.dispatch(Command::Select(Select::Only(id)));
             s.dispatch(Command::OpenFocused);
         })
-        .child(row().grow(1.0).gap(8.0).items_center().child(marker).child(text(e.name.clone()).color(c(&k.text))))
+        .child(row().grow(1.0).gap(8.0).items_center().child(marker).child(name_cell(s, e)))
         .child(el().w(SIZE_W).px(8.0).child(text(size).color(c(&k.text_muted))))
         .child(el().w(DATE_W).px(8.0).child(text(format_time(e.modified)).color(c(&k.text_muted))))
+}
+
+/// The name, or the rename box when this entry is being renamed.
+fn name_cell(s: &App, e: &trailmix_core::Entry) -> El {
+    let k = &s.theme.tokens;
+    if s.explorer.active().renaming != Some(e.id) {
+        return text(e.name.clone()).color(c(&k.text));
+    }
+    text_input(&s.rename_edit, type_::BODY)
+        .key("rename-edit")
+        .label("New name")
+        .single_line()
+        .grow(1.0)
+        .on_edit(|s: &mut App| &mut s.rename_edit)
+        .on_input_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+            if ev.key == Key::Escape {
+                s.dispatch(Command::CancelRename);
+                return true;
+            }
+            false
+        })
+        .on_submit(|s: &mut App, _| {
+            let name = s.rename_edit.text.clone();
+            s.dispatch(Command::CommitRename(name));
+        })
+}
+
+fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'static) -> El {
+    el()
+        .key(key.to_string())
+        .role("button")
+        .label(label.to_string())
+        .px(10.0)
+        .h(26.0)
+        .radius(6.0)
+        .center()
+        .fill(c(&k.surface_hover))
+        .focusable(true)
+        .on_press(f)
+        .child(text(label.to_string()).color(c(&k.text)))
+}
+
+/// Shown while a copy or move waits for the user to decide about a name clash.
+fn conflict_banner(s: &App) -> El {
+    let Some(cf) = &s.conflict else { return el() };
+    let k = &s.theme.tokens;
+    let name = cf.existing.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let where_ = cf.existing.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let ask = |key: &'static str, label: &str, r: Resolution, all: bool| small_button(k, key, label, move |s: &mut App| s.answer_conflict(r, all));
+    col()
+        .key("conflict")
+        .role("alertdialog")
+        .label(format!("{name} already exists"))
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(6.0)
+        .fill(c(&k.accent).alpha(0.16))
+        .child(text(format!("“{name}” already exists in {where_}")).color(c(&k.text)))
+        .child(
+            row()
+                .gap(6.0)
+                .child(ask("cf-replace", "Replace", Resolution::Replace, false))
+                .child(ask("cf-skip", "Skip", Resolution::Skip, false))
+                .child(ask("cf-both", "Keep both", Resolution::KeepBoth, false))
+                .child(ask("cf-replace-all", "Replace all", Resolution::Replace, true))
+                .child(ask("cf-skip-all", "Skip all", Resolution::Skip, true))
+                .child(ask("cf-cancel", "Cancel", Resolution::Cancel, false)),
+        )
+}
+
+fn job_panel(s: &App) -> El {
+    let k = &s.theme.tokens;
+    let mut panel = col().key("jobs").w_full();
+    for j in &s.jobs {
+        let frac = if j.progress.bytes_total == 0 { 0.0 } else { (j.progress.bytes_done as f32 / j.progress.bytes_total as f32).clamp(0.0, 1.0) };
+        let id = j.id;
+        panel = panel.child(
+            row()
+                .key(format!("job-{id}"))
+                .w_full()
+                .h(32.0)
+                .px(12.0)
+                .gap(10.0)
+                .items_center()
+                .fill(c(&k.surface))
+                .child(text(j.label.clone()).color(c(&k.text)))
+                .child(
+                    el().w(160.0).h(6.0).radius(3.0).fill(c(&k.border)).child(el().w(160.0 * frac).h(6.0).radius(3.0).fill(c(&k.accent))),
+                )
+                .child(text(format!("{} of {}", human_size(j.progress.bytes_done), human_size(j.progress.bytes_total))).color(c(&k.text_muted)))
+                .child(spacer())
+                .child(small_button(k, &format!("job-cancel-{id}"), "Cancel", move |s: &mut App| s.cancel_job(id))),
+        );
+    }
+    panel
 }
 
 fn status_bar(s: &App) -> El {
@@ -241,5 +340,9 @@ fn status_bar(s: &App) -> El {
     if t.loading {
         msg.push_str("  ·  loading…");
     }
-    row().w_full().h(26.0).px(12.0).items_center().fill(c(&k.surface)).child(text(msg).color(c(&k.text_muted)))
+    let bar = row().w_full().h(26.0).px(12.0).gap(16.0).items_center().fill(c(&k.surface)).child(text(msg).color(c(&k.text_muted)));
+    match &s.notice {
+        Some(n) => bar.child(text(n.clone()).color(c(&k.danger))),
+        None => bar,
+    }
 }

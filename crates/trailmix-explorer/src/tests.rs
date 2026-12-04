@@ -252,3 +252,96 @@ fn measure_streaming_100k_entries() {
     println!("100k entries in {n} chunks: {:?}", t.elapsed());
     assert_eq!(ex.active().visible_len(), 100_000);
 }
+
+#[test]
+fn copy_then_paste_keeps_the_clipboard_and_cut_then_paste_spends_it() {
+    let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
+    ex.update(Command::Select(Select::Only(id("c"))));
+    ex.update(Command::Select(Select::Toggle(id("a"))));
+    ex.update(Command::Copy);
+    ex.update(Command::Navigate("/elsewhere".into()));
+    let fx = ex.update(Command::Paste);
+    assert_eq!(fx, vec![Effect::Paste { sources: vec!["/r/a".into(), "/r/c".into()], dest: "/elsewhere".into(), cut: false }]);
+    assert!(!ex.update(Command::Paste).is_empty(), "a copy can be pasted again");
+    let (tab, g) = gen_of(&ex.update(Command::Back));
+    ex.apply_listing(tab, g, vec![file("a"), file("b"), file("c")], true, true);
+    ex.update(Command::Select(Select::Only(id("b"))));
+    ex.update(Command::Cut);
+    assert!(matches!(&ex.update(Command::Paste)[0], Effect::Paste { cut: true, .. }));
+    assert!(ex.update(Command::Paste).is_empty(), "a cut is spent once pasted");
+}
+
+#[test]
+fn copy_with_nothing_selected_keeps_the_old_clipboard_and_paste_with_none_does_nothing() {
+    let mut ex = loaded(vec![file("a")]);
+    assert!(ex.update(Command::Paste).is_empty());
+    ex.update(Command::Select(Select::Only(id("a"))));
+    ex.update(Command::Copy);
+    ex.update(Command::Select(Select::Clear));
+    ex.update(Command::Copy);
+    assert_eq!(ex.clipboard.as_ref().unwrap().paths, vec![PathBuf::from("/r/a")]);
+}
+
+#[test]
+fn trash_needs_a_selection() {
+    let mut ex = loaded(vec![file("a"), file("b")]);
+    assert!(ex.update(Command::Trash).is_empty());
+    ex.update(Command::Select(Select::All));
+    assert_eq!(ex.update(Command::Trash), vec![Effect::Trash(vec!["/r/a".into(), "/r/b".into()])]);
+}
+
+#[test]
+fn rename_flow_commit_cancel_and_unchanged_name() {
+    let mut ex = loaded(vec![file("a"), file("b")]);
+    ex.update(Command::BeginRename);
+    assert!(ex.active().renaming.is_none(), "nothing focused yet");
+    ex.update(Command::Select(Select::Only(id("a"))));
+    ex.update(Command::BeginRename);
+    assert_eq!(ex.active().renaming, Some(id("a")));
+    assert!(ex.update(Command::CommitRename("a".into())).is_empty(), "same name: nothing to do");
+    assert!(ex.active().renaming.is_none());
+    ex.update(Command::BeginRename);
+    assert_eq!(ex.update(Command::CommitRename("z".into())), vec![Effect::Rename { path: "/r/a".into(), new_name: "z".into() }]);
+    ex.update(Command::BeginRename);
+    ex.update(Command::CancelRename);
+    assert!(ex.active().renaming.is_none());
+}
+
+/// The bug class where a refresh arriving while the rename box is open closes it.
+#[test]
+fn a_refresh_while_renaming_keeps_the_editor_open() {
+    let mut ex = loaded(vec![file("a"), file("b")]);
+    ex.update(Command::Select(Select::Only(id("a"))));
+    ex.update(Command::BeginRename);
+    let (tab, g) = gen_of(&ex.update(Command::Refresh));
+    ex.apply_listing(tab, g, vec![file("a")], true, false);
+    assert_eq!(ex.active().renaming, Some(id("a")), "mid-stream");
+    ex.apply_listing(tab, g, vec![file("b")], false, true);
+    assert_eq!(ex.active().renaming, Some(id("a")), "after the refresh");
+}
+
+#[test]
+fn renaming_closes_if_the_entry_disappears() {
+    let mut ex = loaded(vec![file("a"), file("b")]);
+    ex.update(Command::Select(Select::Only(id("a"))));
+    ex.update(Command::BeginRename);
+    let (tab, g) = gen_of(&ex.update(Command::Refresh));
+    ex.apply_listing(tab, g, vec![file("b")], true, true);
+    assert!(ex.active().renaming.is_none());
+}
+
+#[test]
+fn new_folder_then_reveal_selects_it_and_opens_the_editor_once_listed() {
+    let mut ex = loaded(vec![file("a")]);
+    assert_eq!(ex.update(Command::NewFolder), vec![Effect::NewFolder { parent: "/r".into() }]);
+    let (tab, g) = gen_of(&ex.update(Command::RevealAndRename("/r/New folder".into())));
+    ex.apply_listing(tab, g, vec![file("a"), dir("New folder")], true, true);
+    assert_eq!(ex.active().renaming, Some(id("New folder")));
+    assert_eq!(ex.active().selection, HashSet::from([id("New folder")]));
+}
+
+#[test]
+fn undo_is_an_effect_for_the_app_which_owns_the_history() {
+    let mut ex = loaded(vec![]);
+    assert_eq!(ex.update(Command::Undo), vec![Effect::Undo]);
+}

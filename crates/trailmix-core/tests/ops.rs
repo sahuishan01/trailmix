@@ -287,3 +287,27 @@ fn symlinks_are_copied_as_links_not_followed() {
     assert!(fs::symlink_metadata(d.join("dst/src/link")).unwrap().file_type().is_symlink());
     assert!(fs::symlink_metadata(d.join("dst/src/loop")).unwrap().file_type().is_symlink());
 }
+
+#[test]
+fn undoing_a_replace_brings_back_the_old_file_not_the_copy() {
+    let d = scratch("undoreplace");
+    write(&d.join("in/f.txt"), "new");
+    write(&d.join("out/f.txt"), "old");
+    let h = Harness::new(&d, &[Resolution::Replace]);
+    let undos = h.run(|ctl| copy_into(&[d.join("in/f.txt")], &d.join("out"), ctl)).unwrap();
+    assert_eq!(read(&d.join("out/f.txt")), "new");
+    undo_steps(&undos, &h.trash, &AtomicBool::new(false)).unwrap();
+    assert_eq!(read(&d.join("out/f.txt")), "old");
+    assert_eq!(read(&d.join("in/f.txt")), "new", "the source is untouched");
+}
+
+#[test]
+fn undoing_a_replacing_move_puts_both_files_back() {
+    let d = scratch("undomovereplace");
+    write(&d.join("in/f.txt"), "new");
+    write(&d.join("out/f.txt"), "old");
+    let h = Harness::new(&d, &[Resolution::Replace]);
+    let undos = h.run(|ctl| move_into(&[d.join("in/f.txt")], &d.join("out"), ctl)).unwrap();
+    undo_steps(&undos, &h.trash, &AtomicBool::new(false)).unwrap();
+    assert_eq!((read(&d.join("out/f.txt")), read(&d.join("in/f.txt"))), ("old".into(), "new".into()));
+}

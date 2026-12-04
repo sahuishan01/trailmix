@@ -199,6 +199,35 @@ pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
     }
 }
 
+/// Undoes `steps` (as recorded, oldest first) in reverse order, stopping at the first failure.
+///
+/// A replaced file and the copy that replaced it share a path, and an OS trash restores the
+/// newest item at a path. So when a created item must be removed and an older one restored at
+/// the same path, the created item is first moved aside, then the old one is restored, then the
+/// aside item goes to the trash: otherwise the restore would bring back the copy.
+pub fn undo_steps(steps: &[Undo], backend: &dyn TrashBackend, cancel: &AtomicBool) -> Result<(), OpError> {
+    let mut i = steps.len();
+    while i > 0 {
+        i -= 1;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(OpError::Cancelled);
+        }
+        if let (Undo::RemoveCreated(p), Some(Undo::RestoreTrashed(q))) = (&steps[i], i.checked_sub(1).map(|j| &steps[j]))
+            && p == q
+        {
+            let parent = p.parent().ok_or_else(|| OpError::Invalid("cannot undo at a root".into()))?;
+            let aside = unique_path(parent, ".trailmix-undo");
+            io_err(p, fs::rename(p, &aside))?;
+            io_err(p, backend.restore(p))?;
+            io_err(&aside, backend.trash(&aside))?;
+            i -= 1;
+            continue;
+        }
+        undo(&steps[i], backend)?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- copy and move
 
 fn total_bytes(p: &Path) -> u64 {
@@ -295,10 +324,8 @@ impl Run<'_, '_> {
             return Err(e);
         }
         let _ = fs::set_permissions(dest, meta.permissions());
-        if let Ok(t) = meta.modified() {
-            if let Ok(f) = fs::OpenOptions::new().write(true).open(dest) {
-                let _ = f.set_modified(t);
-            }
+        if let (Ok(t), Ok(f)) = (meta.modified(), fs::OpenOptions::new().write(true).open(dest)) {
+            let _ = f.set_modified(t);
         }
         Ok(())
     }

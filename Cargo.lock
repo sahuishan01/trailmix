@@ -3669,6 +3669,7 @@ dependencies = [
  "trailmix-explorer",
  "trailmix-settings",
  "trailmix-theme",
+ "trailmix-trash",
 ]
 
 [[package]]

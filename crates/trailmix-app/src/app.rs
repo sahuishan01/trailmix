@@ -1,7 +1,11 @@
 //! Application state, and the glue between the pure explorer state machine and the outside
 //! world: directory listings run on worker threads and come back through a channel.
 
+use crate::jobs::{self, JobId, JobKind, JobState, Outcome, PendingConflict, Trash};
 use rune::{TextEdit, Waker};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use trailmix_core::ops::{Progress, Resolution, Undos};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use trailmix_core::{Entry, ListOptions, list_dir};
@@ -13,6 +17,9 @@ pub enum Msg {
     Chunk { tab: TabId, generation: u64, entries: Vec<Entry>, first: bool },
     Done { tab: TabId, generation: u64, empty: bool },
     Failed { tab: TabId, generation: u64, error: String },
+    JobProgress { job: JobId, progress: Progress },
+    JobConflict(PendingConflict),
+    JobDone { job: JobId, out: Outcome },
 }
 
 pub struct App {
@@ -21,6 +28,17 @@ pub struct App {
     pub explorer: Explorer,
     pub editing_address: bool,
     pub address: TextEdit,
+    /// Text of the inline rename box.
+    pub rename_edit: TextEdit,
+    rename_for: Option<trailmix_core::EntryId>,
+    pub jobs: Vec<JobState>,
+    pub conflict: Option<PendingConflict>,
+    /// One entry per user action, newest last.
+    undo_stack: Vec<Undos>,
+    /// A short message about the last operation (usually an error), shown in the status bar.
+    pub notice: Option<String>,
+    trash: Trash,
+    next_job: JobId,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     waker: Option<Waker>,
@@ -45,10 +63,32 @@ pub fn home_dir() -> PathBuf {
 
 impl App {
     pub fn new(start: PathBuf, settings: Settings) -> App {
+        App::with_trash(start, settings, Arc::new(trailmix_trash::SystemTrash))
+    }
+
+    pub fn with_trash(start: PathBuf, settings: Settings, trash: Trash) -> App {
         let theme = Theme::find_builtin(&settings.theme).unwrap_or_else(Theme::dark);
         let (explorer, startup) = Explorer::new(start, settings.show_hidden_files);
         let (tx, rx) = channel();
-        App { settings, theme, explorer, editing_address: false, address: TextEdit::new(""), tx, rx, waker: None, startup }
+        App {
+            settings,
+            theme,
+            explorer,
+            editing_address: false,
+            address: TextEdit::new(""),
+            rename_edit: TextEdit::new(""),
+            rename_for: None,
+            jobs: Vec::new(),
+            conflict: None,
+            undo_stack: Vec::new(),
+            notice: None,
+            trash,
+            next_job: 0,
+            tx,
+            rx,
+            waker: None,
+            startup,
+        }
     }
 
     /// Called once the window can be woken from other threads: starts the first listing.
@@ -60,8 +100,56 @@ impl App {
     }
 
     pub fn dispatch(&mut self, cmd: Command) {
+        if !matches!(cmd, Command::Undo) {
+            self.notice = None;
+        }
         for fx in self.explorer.update(cmd) {
             self.run(fx);
+        }
+        self.sync_rename_edit();
+    }
+
+    /// Fills the rename box when a rename starts, whether the user asked for it or a listing
+    /// just delivered the new folder it was waiting for.
+    fn sync_rename_edit(&mut self) {
+        let t = self.explorer.active();
+        if t.renaming == self.rename_for {
+            return;
+        }
+        self.rename_for = t.renaming;
+        if let Some(id) = t.renaming {
+            let name = t.visible().find(|e| e.id == id).map(|e| e.name.clone()).unwrap_or_default();
+            self.rename_edit = TextEdit::new(&name);
+        }
+    }
+
+    fn start_job(&mut self, kind: JobKind) {
+        let Some(waker) = self.waker.clone() else { return };
+        let id = self.next_job;
+        self.next_job += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.jobs.push(JobState { id, label: kind.label(), progress: Progress::default(), cancel: cancel.clone(), is_undo: matches!(kind, JobKind::Undo(_)) });
+        let (trash, tx) = (self.trash.clone(), self.tx.clone());
+        let name = format!("trailmix-job-{id}");
+        if let Err(e) = rune::task::spawn(name, move || jobs::run(id, kind, cancel, trash, tx, waker)) {
+            self.jobs.retain(|j| j.id != id);
+            self.notice = Some(format!("Could not start the operation: {e}"));
+        }
+    }
+
+    /// Cancels a running job. If it is waiting on a name clash, that answers "cancel" too.
+    pub fn cancel_job(&mut self, id: JobId) {
+        if let Some(j) = self.jobs.iter().find(|j| j.id == id) {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+        if self.conflict.as_ref().is_some_and(|c| c.job == id) {
+            self.answer_conflict(Resolution::Cancel, false);
+        }
+    }
+
+    pub fn answer_conflict(&mut self, r: Resolution, all: bool) {
+        if let Some(c) = self.conflict.take() {
+            let _ = c.reply.send((r, all));
         }
     }
 
@@ -93,8 +181,16 @@ impl App {
                     self.explorer.apply_error(tab, generation, e.to_string());
                 }
             }
-            // Opening a file with the OS default handler comes with file operations.
+            // Opening a file with the OS default handler is a separate piece of work.
             Effect::Open(_) => {}
+            Effect::Paste { sources, dest, cut } => self.start_job(JobKind::Paste { sources, dest, cut }),
+            Effect::Trash(paths) => self.start_job(JobKind::Trash(paths)),
+            Effect::NewFolder { parent } => self.start_job(JobKind::NewFolder { parent }),
+            Effect::Rename { path, new_name } => self.start_job(JobKind::Rename { path, new_name }),
+            Effect::Undo => match self.undo_stack.pop() {
+                Some(steps) => self.start_job(JobKind::Undo(steps)),
+                None => self.notice = Some("Nothing to undo".into()),
+            },
         }
     }
 
@@ -111,9 +207,41 @@ impl App {
                     self.explorer.apply_listing(tab, generation, Vec::new(), empty, true)
                 }
                 Msg::Failed { tab, generation, error } => self.explorer.apply_error(tab, generation, error),
+                Msg::JobProgress { job, progress } => {
+                    if let Some(j) = self.jobs.iter_mut().find(|j| j.id == job) {
+                        j.progress = progress;
+                    }
+                }
+                Msg::JobConflict(c) => {
+                    // One question at a time; a second job waits for its turn by queueing here.
+                    if self.conflict.is_some() {
+                        let _ = c.reply.send((Resolution::Cancel, false));
+                    } else {
+                        self.conflict = Some(c);
+                    }
+                }
+                Msg::JobDone { job, out } => self.finish_job(job, out),
             }
         }
+        self.sync_rename_edit();
         changed
+    }
+
+    fn finish_job(&mut self, job: JobId, out: Outcome) {
+        let was_undo = self.jobs.iter().find(|j| j.id == job).is_some_and(|j| j.is_undo);
+        self.jobs.retain(|j| j.id != job);
+        if !out.undos.is_empty() && !was_undo {
+            self.undo_stack.push(out.undos);
+            let extra = self.undo_stack.len().saturating_sub(50);
+            self.undo_stack.drain(..extra);
+        }
+        self.notice = out.error;
+        for fx in self.explorer.refresh_dirs(&out.dirs) {
+            self.run(fx);
+        }
+        if let Some(path) = out.reveal {
+            self.dispatch(Command::RevealAndRename(path));
+        }
     }
 
     pub fn toggle_theme(&mut self) {
@@ -165,6 +293,23 @@ impl App {
                 Err(e) => self.explorer.apply_error(tab, generation, e.to_string()),
             }
         }
+    }
+}
+
+impl App {
+    /// A fake in-flight copy with a name clash, for screenshots.
+    pub fn show_demo_job(&mut self) {
+        let existing = self.explorer.active().path().join("report-2024.pdf");
+        let (reply, _answer) = std::sync::mpsc::channel();
+        self.conflict = Some(PendingConflict { job: 0, existing, reply });
+        self.jobs.push(JobState {
+            id: 0,
+            label: "Copying 3 items".into(),
+            progress: Progress { bytes_done: 18 << 20, bytes_total: 52 << 20, ..Default::default() },
+            cancel: Arc::new(AtomicBool::new(false)),
+            is_undo: false,
+        });
+        self.notice = Some("Could not delete todo.txt: permission denied".into());
     }
 }
 
