@@ -44,6 +44,16 @@ pub enum Command {
     Undo,
     /// Once `path` appears in this tab's listing, select it and start renaming it.
     RevealAndRename(PathBuf),
+    /// Open the focused folder in a new tab.
+    OpenInNewTab,
+    /// Copy the selected paths (or this folder's) as text.
+    CopyPath,
+    /// Compress the selection into a new zip next to it.
+    Compress,
+    /// Extract the selected zip into a new folder next to it.
+    Extract,
+    /// Show details for the selection (or this folder).
+    Properties,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +96,11 @@ impl Command {
             Command::CancelRename => "explorer.cancel_rename",
             Command::Undo => "explorer.undo",
             Command::RevealAndRename(_) => "explorer.reveal_and_rename",
+            Command::OpenInNewTab => "explorer.open_in_new_tab",
+            Command::CopyPath => "explorer.copy_path",
+            Command::Compress => "explorer.compress",
+            Command::Extract => "explorer.extract",
+            Command::Properties => "explorer.properties",
         }
     }
 }
@@ -103,6 +118,10 @@ pub enum Effect {
     NewFolder { parent: PathBuf },
     Rename { path: PathBuf, new_name: String },
     Undo,
+    CopyText(String),
+    Compress { sources: Vec<PathBuf>, dest_dir: PathBuf },
+    Extract { zip: PathBuf },
+    Properties(Vec<PathBuf>),
 }
 
 /// What Copy or Cut remembered.
@@ -502,6 +521,35 @@ impl Explorer {
                 vec![]
             }
             Command::Undo => vec![Effect::Undo],
+            Command::OpenInNewTab => {
+                let t = self.active();
+                let Some(e) = t.focus.and_then(|f| t.row_of(f)).and_then(|r| t.visible_at(r)).cloned() else { return vec![] };
+                if e.kind != EntryKind::Dir {
+                    return vec![];
+                }
+                let hidden = t.show_hidden;
+                self.open_tab(e.path, hidden)
+            }
+            Command::CopyPath => {
+                let t = self.active();
+                let paths = t.selected_paths();
+                let paths = if paths.is_empty() { vec![t.path().to_path_buf()] } else { paths };
+                vec![Effect::CopyText(paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n"))]
+            }
+            Command::Compress => {
+                let t = self.active();
+                let sources = t.selected_paths();
+                if sources.is_empty() { vec![] } else { vec![Effect::Compress { sources, dest_dir: t.path().to_path_buf() }] }
+            }
+            Command::Extract => match self.active().selected_paths().as_slice() {
+                [one] if is_zip_name(one) => vec![Effect::Extract { zip: one.clone() }],
+                _ => vec![],
+            },
+            Command::Properties => {
+                let t = self.active();
+                let paths = t.selected_paths();
+                vec![Effect::Properties(if paths.is_empty() { vec![t.path().to_path_buf()] } else { paths })]
+            }
             Command::RevealAndRename(path) => {
                 let t = self.active_mut();
                 t.pending_rename = Some(path);
@@ -551,6 +599,12 @@ impl Explorer {
         t.rebuild_view();
     }
 }
+
+fn is_zip_name(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+}
+
+pub mod menu;
 
 #[cfg(test)]
 mod tests;

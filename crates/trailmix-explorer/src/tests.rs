@@ -345,3 +345,110 @@ fn undo_is_an_effect_for_the_app_which_owns_the_history() {
     let mut ex = loaded(vec![]);
     assert_eq!(ex.update(Command::Undo), vec![Effect::Undo]);
 }
+
+mod menu_tests {
+    use super::*;
+    use crate::menu::{MenuAction, MenuItem, Target};
+
+    fn enabled(items: &[MenuItem], a: MenuAction) -> Option<bool> {
+        items.iter().find_map(|i| match i {
+            MenuItem::Action { action, enabled, .. } if *action == a => Some(*enabled),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn right_clicking_an_unselected_entry_selects_only_it() {
+        let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
+        ex.update(Command::Select(Select::Only(id("a"))));
+        ex.context_menu(Target::Entry(id("c")));
+        assert_eq!(ex.active().selection, HashSet::from([id("c")]));
+    }
+
+    #[test]
+    fn right_clicking_inside_a_selection_keeps_it_and_limits_single_item_actions() {
+        let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
+        ex.update(Command::Select(Select::All));
+        let m = ex.context_menu(Target::Entry(id("b")));
+        assert_eq!(ex.active().selection.len(), 3);
+        for single in [MenuAction::Open, MenuAction::Rename, MenuAction::OpenWith] {
+            assert_eq!(enabled(&m, single), Some(false), "{single:?} needs exactly one item");
+        }
+        for many in [MenuAction::Cut, MenuAction::Copy, MenuAction::CopyPath, MenuAction::Trash, MenuAction::Compress] {
+            assert_eq!(enabled(&m, many), Some(true), "{many:?} works on a selection");
+        }
+    }
+
+    #[test]
+    fn folders_offer_open_in_new_tab_files_offer_open_with_and_zips_offer_extract() {
+        let mut ex = loaded(vec![dir("d"), file("f.txt"), file("pack.ZIP")]);
+        let m = ex.context_menu(Target::Entry(id("d")));
+        assert_eq!((enabled(&m, MenuAction::OpenInNewTab), enabled(&m, MenuAction::OpenWith), enabled(&m, MenuAction::Extract)), (Some(true), Some(false), Some(false)));
+        let m = ex.context_menu(Target::Entry(id("f.txt")));
+        assert_eq!((enabled(&m, MenuAction::OpenInNewTab), enabled(&m, MenuAction::OpenWith), enabled(&m, MenuAction::Extract)), (Some(false), Some(true), Some(false)));
+        let m = ex.context_menu(Target::Entry(id("pack.ZIP")));
+        assert_eq!(enabled(&m, MenuAction::Extract), Some(true), "the extension check ignores case");
+    }
+
+    #[test]
+    fn paste_is_enabled_only_with_something_on_the_clipboard() {
+        let mut ex = loaded(vec![file("a")]);
+        assert_eq!(enabled(&ex.context_menu(Target::Background), MenuAction::Paste), Some(false));
+        ex.update(Command::Select(Select::Only(id("a"))));
+        ex.update(Command::Copy);
+        assert_eq!(enabled(&ex.context_menu(Target::Background), MenuAction::Paste), Some(true));
+        assert_eq!(enabled(&ex.context_menu(Target::Entry(id("a"))), MenuAction::Paste), Some(true));
+    }
+
+    #[test]
+    fn the_background_menu_clears_the_selection_and_has_folder_actions() {
+        let mut ex = loaded(vec![file("a")]);
+        ex.update(Command::Select(Select::All));
+        let m = ex.context_menu(Target::Background);
+        assert!(ex.active().selection.is_empty());
+        assert_eq!(enabled(&m, MenuAction::NewFolder), Some(true));
+        assert_eq!(enabled(&m, MenuAction::Rename), None, "no item actions without an item");
+    }
+
+    #[test]
+    fn delete_is_the_only_danger_item() {
+        let mut ex = loaded(vec![file("a")]);
+        let m = ex.context_menu(Target::Entry(id("a")));
+        let dangerous: Vec<_> = m.iter().filter_map(|i| match i { MenuItem::Action { action, danger: true, .. } => Some(*action), _ => None }).collect();
+        assert_eq!(dangerous, [MenuAction::Trash]);
+    }
+
+    #[test]
+    fn actions_become_the_expected_effects() {
+        let mut ex = loaded(vec![dir("d"), file("a b.txt"), file("pack.zip")]);
+        ex.context_menu(Target::Entry(id("a b.txt")));
+        assert_eq!(ex.menu_action(MenuAction::CopyPath), vec![Effect::CopyText("/r/a b.txt".into())]);
+        assert_eq!(ex.menu_action(MenuAction::Compress), vec![Effect::Compress { sources: vec!["/r/a b.txt".into()], dest_dir: "/r".into() }]);
+        assert_eq!(ex.menu_action(MenuAction::Properties), vec![Effect::Properties(vec!["/r/a b.txt".into()])]);
+        assert!(ex.menu_action(MenuAction::Extract).is_empty(), "not a zip");
+        ex.context_menu(Target::Entry(id("pack.zip")));
+        assert_eq!(ex.menu_action(MenuAction::Extract), vec![Effect::Extract { zip: "/r/pack.zip".into() }]);
+        ex.context_menu(Target::Background);
+        assert_eq!(ex.menu_action(MenuAction::CopyPath), vec![Effect::CopyText("/r".into())], "no selection means this folder");
+        assert_eq!(ex.menu_action(MenuAction::Properties), vec![Effect::Properties(vec!["/r".into()])]);
+    }
+
+    #[test]
+    fn copy_path_joins_several_paths_one_per_line() {
+        let mut ex = loaded(vec![file("a"), file("b")]);
+        ex.update(Command::Select(Select::All));
+        assert_eq!(ex.update(Command::CopyPath), vec![Effect::CopyText("/r/a\n/r/b".into())]);
+    }
+
+    #[test]
+    fn open_in_new_tab_only_for_a_focused_folder() {
+        let mut ex = loaded(vec![dir("d"), file("f")]);
+        ex.context_menu(Target::Entry(id("f")));
+        assert!(ex.update(Command::OpenInNewTab).is_empty());
+        assert_eq!(ex.tabs().len(), 1);
+        ex.context_menu(Target::Entry(id("d")));
+        let fx = ex.update(Command::OpenInNewTab);
+        assert!(matches!(&fx[0], Effect::List { path, .. } if path == Path::new("/r/d")));
+        assert_eq!((ex.tabs().len(), ex.active_index()), (2, 1));
+    }
+}
