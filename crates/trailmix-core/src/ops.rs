@@ -1,0 +1,400 @@
+//! File operations: copy, move, rename, create folder and trash, each returning the steps that
+//! undo it. Everything here is synchronous and UI-free: the app runs it on a worker thread and
+//! uses the callbacks for progress, cancellation and conflict questions.
+//!
+//! Safety rules: nothing is ever overwritten silently (a replaced item goes to the trash first,
+//! and that is recorded so undo can bring it back), a folder cannot be copied or moved into
+//! itself, names are validated for every platform, and a cross-device move deletes the source
+//! only after the copy has fully succeeded.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Where deleted things go. The real implementation uses the OS trash (`trailmix-trash`).
+pub trait TrashBackend {
+    fn trash(&self, path: &Path) -> io::Result<()>;
+    /// Brings the most recently trashed item that was at `original` back to `original`.
+    fn restore(&self, original: &Path) -> io::Result<()>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// Trash the existing item and put the new one in its place.
+    Replace,
+    Skip,
+    /// Keep both by giving the new item a free name (`name (2).ext`).
+    KeepBoth,
+    Cancel,
+}
+
+pub struct Conflict<'a> {
+    pub src: &'a Path,
+    pub existing: &'a Path,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub current: PathBuf,
+}
+
+/// What an operation needs from its caller.
+pub struct Ctl<'a> {
+    pub cancel: &'a AtomicBool,
+    pub trash: &'a dyn TrashBackend,
+    pub progress: &'a mut dyn FnMut(&Progress),
+    pub resolve: &'a mut dyn FnMut(&Conflict) -> Resolution,
+}
+
+#[derive(Debug)]
+pub enum OpError {
+    Cancelled,
+    Invalid(String),
+    Io { path: PathBuf, source: io::Error },
+}
+
+impl std::fmt::Display for OpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OpError::Cancelled => write!(f, "cancelled"),
+            OpError::Invalid(m) => write!(f, "{m}"),
+            OpError::Io { path, source } => write!(f, "{}: {source}", path.display()),
+        }
+    }
+}
+impl std::error::Error for OpError {}
+
+fn io_err<T>(path: &Path, r: io::Result<T>) -> Result<T, OpError> {
+    r.map_err(|source| OpError::Io { path: path.to_path_buf(), source })
+}
+
+/// One reversible step. A user action may record several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// Move `from` back to `to` (undoes a rename or a move).
+    MoveBack { from: PathBuf, to: PathBuf },
+    /// Remove something the operation created (undoes a copy or a new folder); goes to the trash.
+    RemoveCreated(PathBuf),
+    /// Restore a trashed item to where it was (undoes a delete, or a replace).
+    RestoreTrashed(PathBuf),
+}
+
+pub type Undos = Vec<Undo>;
+
+// ---------------------------------------------------------------- names
+
+/// Why a file name is not acceptable on every platform Trailmix supports.
+pub fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("The name cannot be empty".into());
+    }
+    if name == "." || name == ".." {
+        return Err("That name is reserved".into());
+    }
+    if let Some(c) = name.chars().find(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()) {
+        return Err(format!("The name cannot contain `{c}`"));
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err("The name cannot end with a dot or a space".into());
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
+        "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&stem.as_str()) {
+        return Err(format!("`{stem}` is a reserved name on Windows"));
+    }
+    Ok(())
+}
+
+/// `dir/name`, or `dir/stem (2).ext`, `(3)`, … when taken.
+pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if fs::symlink_metadata(&first).is_err() {
+        return first;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    (2..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| fs::symlink_metadata(p).is_err())
+        .expect("an unused name exists")
+}
+
+fn exists(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok()
+}
+
+fn name_of(p: &Path) -> Result<&std::ffi::OsStr, OpError> {
+    p.file_name().ok_or_else(|| OpError::Invalid(format!("{} has no file name", p.display())))
+}
+
+// ---------------------------------------------------------------- simple operations
+
+pub fn rename(path: &Path, new_name: &str) -> Result<Undo, OpError> {
+    validate_name(new_name).map_err(OpError::Invalid)?;
+    let parent = path.parent().ok_or_else(|| OpError::Invalid("cannot rename a root".into()))?;
+    let target = parent.join(new_name);
+    if target == path {
+        return Err(OpError::Invalid("That is already the name".into()));
+    }
+    // On a case-insensitive filesystem `a.txt` -> `A.txt` "exists"; allow it when it is the same file.
+    if exists(&target) && !same_file(path, &target) {
+        return Err(OpError::Invalid(format!("`{new_name}` already exists")));
+    }
+    io_err(path, fs::rename(path, &target))?;
+    Ok(Undo::MoveBack { from: target, to: path.to_path_buf() })
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// Creates a folder with a free name based on `base` (for example "New folder").
+pub fn create_dir(parent: &Path, base: &str) -> Result<(PathBuf, Undo), OpError> {
+    validate_name(base).map_err(OpError::Invalid)?;
+    let p = unique_path(parent, base);
+    io_err(&p, fs::create_dir(&p))?;
+    Ok((p.clone(), Undo::RemoveCreated(p)))
+}
+
+pub fn trash_all(paths: &[PathBuf], backend: &dyn TrashBackend, cancel: &AtomicBool) -> Result<Undos, (Undos, OpError)> {
+    let mut done = Undos::new();
+    for p in paths {
+        if cancel.load(Ordering::Relaxed) {
+            return Err((done, OpError::Cancelled));
+        }
+        if let Err(e) = backend.trash(p) {
+            return Err((done, OpError::Io { path: p.clone(), source: e }));
+        }
+        done.push(Undo::RestoreTrashed(p.clone()));
+    }
+    Ok(done)
+}
+
+pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
+    match step {
+        Undo::MoveBack { from, to } => {
+            if exists(to) {
+                return Err(OpError::Invalid(format!("{} already exists, so the change cannot be undone", to.display())));
+            }
+            move_path(from, to, &AtomicBool::new(false), &mut |_| {})
+        }
+        Undo::RemoveCreated(p) => io_err(p, backend.trash(p)),
+        Undo::RestoreTrashed(p) => {
+            if exists(p) {
+                return Err(OpError::Invalid(format!("{} already exists, so it cannot be restored", p.display())));
+            }
+            io_err(p, backend.restore(p))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- copy and move
+
+fn total_bytes(p: &Path) -> u64 {
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::read_dir(p).map(|rd| rd.flatten().map(|e| total_bytes(&e.path())).sum()).unwrap_or(0),
+        Ok(m) if m.is_file() => m.len(),
+        _ => 0,
+    }
+}
+
+fn check_not_into_self(src: &Path, dest_dir: &Path) -> Result<(), OpError> {
+    let (Ok(s), Ok(d)) = (fs::canonicalize(src), fs::canonicalize(dest_dir)) else { return Ok(()) };
+    if fs::symlink_metadata(src).map(|m| m.is_dir()).unwrap_or(false) && d.starts_with(&s) {
+        return Err(OpError::Invalid(format!("Cannot put `{}` inside itself", src.display())));
+    }
+    Ok(())
+}
+
+struct Run<'a, 'b> {
+    ctl: &'a mut Ctl<'b>,
+    undos: Undos,
+    prog: Progress,
+}
+
+impl Run<'_, '_> {
+    fn check_cancel(&self) -> Result<(), OpError> {
+        if self.ctl.cancel.load(Ordering::Relaxed) { Err(OpError::Cancelled) } else { Ok(()) }
+    }
+
+    /// Decides where `src` lands in `dest_dir`: `Ok(None)` means skip.
+    fn destination(&mut self, src: &Path, dest_dir: &Path, moving: bool) -> Result<Option<PathBuf>, OpError> {
+        let name = name_of(src)?.to_string_lossy().into_owned();
+        let target = dest_dir.join(&name);
+        if !exists(&target) {
+            return Ok(Some(target));
+        }
+        // Pasting a copy next to the original is not a conflict: it makes "name (2)".
+        if target == src {
+            return Ok(if moving { None } else { Some(unique_path(dest_dir, &name)) });
+        }
+        match (self.ctl.resolve)(&Conflict { src, existing: &target }) {
+            Resolution::Cancel => Err(OpError::Cancelled),
+            Resolution::Skip => Ok(None),
+            Resolution::KeepBoth => Ok(Some(unique_path(dest_dir, &name))),
+            Resolution::Replace => {
+                io_err(&target, self.ctl.trash.trash(&target))?;
+                self.undos.push(Undo::RestoreTrashed(target.clone()));
+                Ok(Some(target))
+            }
+        }
+    }
+
+    fn copy_tree(&mut self, src: &Path, dest: &Path) -> Result<(), OpError> {
+        self.check_cancel()?;
+        let meta = io_err(src, fs::symlink_metadata(src))?;
+        if meta.file_type().is_symlink() {
+            copy_symlink(src, dest)?;
+        } else if meta.is_dir() {
+            io_err(dest, fs::create_dir(dest))?;
+            let mut names: Vec<_> = io_err(src, fs::read_dir(src))?.flatten().map(|e| e.file_name()).collect();
+            names.sort();
+            for n in names {
+                self.copy_tree(&src.join(&n), &dest.join(&n))?;
+            }
+            // Best effort: a folder's permissions should not make a finished copy fail.
+            let _ = fs::set_permissions(dest, meta.permissions());
+        } else {
+            self.copy_file(src, dest, &meta)?;
+        }
+        Ok(())
+    }
+
+    fn copy_file(&mut self, src: &Path, dest: &Path, meta: &fs::Metadata) -> Result<(), OpError> {
+        let mut input = io_err(src, fs::File::open(src))?;
+        let mut output = io_err(dest, fs::OpenOptions::new().write(true).create_new(true).open(dest))?;
+        self.prog.current = src.to_path_buf();
+        let mut buf = vec![0u8; 256 * 1024];
+        let result = (|| -> Result<(), OpError> {
+            loop {
+                self.check_cancel()?;
+                let n = io_err(src, input.read(&mut buf))?;
+                if n == 0 {
+                    break;
+                }
+                io_err(dest, output.write_all(&buf[..n]))?;
+                self.prog.bytes_done += n as u64;
+                (self.ctl.progress)(&self.prog);
+            }
+            io_err(dest, output.flush())
+        })();
+        drop(output);
+        if let Err(e) = result {
+            let _ = fs::remove_file(dest); // never leave a half-written file behind
+            return Err(e);
+        }
+        let _ = fs::set_permissions(dest, meta.permissions());
+        if let Ok(t) = meta.modified() {
+            if let Ok(f) = fs::OpenOptions::new().write(true).open(dest) {
+                let _ = f.set_modified(t);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn copy_symlink(src: &Path, dest: &Path) -> Result<(), OpError> {
+    let target = io_err(src, fs::read_link(src))?;
+    io_err(dest, std::os::unix::fs::symlink(target, dest))
+}
+
+#[cfg(windows)]
+fn copy_symlink(src: &Path, dest: &Path) -> Result<(), OpError> {
+    let target = io_err(src, fs::read_link(src))?;
+    let is_dir = fs::metadata(src).map(|m| m.is_dir()).unwrap_or(false);
+    io_err(dest, if is_dir { std::os::windows::fs::symlink_dir(&target, dest) } else { std::os::windows::fs::symlink_file(&target, dest) })
+}
+
+pub fn copy_into(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl) -> Result<Undos, (Undos, OpError)> {
+    transfer(srcs, dest_dir, ctl, false)
+}
+
+pub fn move_into(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl) -> Result<Undos, (Undos, OpError)> {
+    transfer(srcs, dest_dir, ctl, true)
+}
+
+/// On failure the steps already completed come back too, so the caller can still offer undo.
+fn transfer(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl, moving: bool) -> Result<Undos, (Undos, OpError)> {
+    let total = srcs.iter().map(|s| total_bytes(s)).sum();
+    let mut run = Run { ctl, undos: Vec::new(), prog: Progress { bytes_total: total, ..Default::default() } };
+    let result = (|| -> Result<(), OpError> {
+        for src in srcs {
+            run.check_cancel()?;
+            check_not_into_self(src, dest_dir)?;
+            let Some(dest) = run.destination(src, dest_dir, moving)? else { continue };
+            if moving {
+                let before = run.prog.bytes_done;
+                let cancel = run.ctl.cancel;
+                let mut bytes = 0;
+                move_path(src, &dest, cancel, &mut |n| bytes += n)?;
+                run.prog.bytes_done = before + bytes;
+                run.prog.current = src.clone();
+                (run.ctl.progress)(&run.prog);
+                run.undos.push(Undo::MoveBack { from: dest, to: src.clone() });
+            } else {
+                run.copy_tree(src, &dest).inspect_err(|_| {
+                    // A cancelled or failed copy removes what it started, never the source.
+                    let _ = remove_tree(&dest);
+                })?;
+                run.undos.push(Undo::RemoveCreated(dest));
+            }
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(run.undos),
+        Err(e) => Err((run.undos, e)),
+    }
+}
+
+fn remove_tree(p: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(_) => fs::remove_file(p),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Moves `src` to exactly `dest` (which must not exist). Renames when it can; across devices
+/// it copies and deletes the source only after the copy fully succeeded. `bytes` is told how
+/// many bytes a cross-device copy moved.
+fn move_path(src: &Path, dest: &Path, cancel: &AtomicBool, bytes: &mut dyn FnMut(u64)) -> Result<(), OpError> {
+    match fs::rename(src, dest) {
+        Ok(()) => {
+            bytes(total_bytes(dest));
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            struct NoTrash;
+            impl TrashBackend for NoTrash {
+                fn trash(&self, _: &Path) -> io::Result<()> {
+                    Err(io::Error::other("no trash in a cross-device move"))
+                }
+                fn restore(&self, _: &Path) -> io::Result<()> {
+                    Err(io::Error::other("no trash in a cross-device move"))
+                }
+            }
+            let mut sink = |p: &Progress| bytes(p.bytes_done);
+            let mut deny = |_: &Conflict| Resolution::Cancel;
+            let mut ctl = Ctl { cancel, trash: &NoTrash, progress: &mut sink, resolve: &mut deny };
+            let mut run = Run { ctl: &mut ctl, undos: vec![], prog: Progress::default() };
+            run.copy_tree(src, dest).inspect_err(|_| {
+                let _ = remove_tree(dest);
+            })?;
+            io_err(src, remove_tree(src))
+        }
+        Err(e) => io_err(src, Err(e)),
+    }
+}

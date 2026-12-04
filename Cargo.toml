@@ -15,6 +15,7 @@ trailmix-theme = { path = "crates/trailmix-theme" }
 trailmix-settings = { path = "crates/trailmix-settings" }
 trailmix-core = { path = "crates/trailmix-core" }
 trailmix-explorer = { path = "crates/trailmix-explorer" }
+trailmix-trash = { path = "crates/trailmix-trash" }
 
 # Rune requires its forks; every line must use the same URL and rev as the dependency above.
 [patch.crates-io]
