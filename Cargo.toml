@@ -13,6 +13,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 trailmix-theme = { path = "crates/trailmix-theme" }
 trailmix-settings = { path = "crates/trailmix-settings" }
+trailmix-core = { path = "crates/trailmix-core" }
+trailmix-explorer = { path = "crates/trailmix-explorer" }
 
 # Rune requires its forks; every line must use the same URL and rev as the dependency above.
 [patch.crates-io]

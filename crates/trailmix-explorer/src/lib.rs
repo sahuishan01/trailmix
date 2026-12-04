@@ -1,0 +1,408 @@
+//! Explorer state: tabs, history, selection, sorting and filtering, with no UI and no I/O.
+//!
+//! It is a pure state machine in the Elm style: `Explorer::update(Command)` changes state and
+//! returns `Effect`s for the caller to run (for example "list this directory"). Results come
+//! back through `apply_listing`. That keeps every behaviour unit-testable and lets the keymap,
+//! command palette and plugins all drive the explorer through the same `Command`s.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use trailmix_core::{Entry, EntryId, EntryKind, SortDir, SortKey, SortSpec, sort_entries};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TabId(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    NewTab,
+    CloseTab,
+    NextTab,
+    PrevTab,
+    Navigate(PathBuf),
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    /// Activates the focused entry: enters a folder; files are left to the caller (`Effect::Open`).
+    OpenFocused,
+    Select(Select),
+    SortBy(SortKey),
+    ToggleHidden,
+    SetFilter(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Select {
+    Only(EntryId),
+    Toggle(EntryId),
+    /// From the anchor to this entry, in the current view order.
+    RangeTo(EntryId),
+    All,
+    Clear,
+    /// Moves focus by `delta` rows. With `extend`, selects the range from the anchor.
+    Move { delta: i32, extend: bool },
+}
+
+impl Command {
+    /// Stable name used by the keymap, palette and plugins.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::NewTab => "explorer.new_tab",
+            Command::CloseTab => "explorer.close_tab",
+            Command::NextTab => "explorer.next_tab",
+            Command::PrevTab => "explorer.prev_tab",
+            Command::Navigate(_) => "explorer.navigate",
+            Command::Back => "explorer.back",
+            Command::Forward => "explorer.forward",
+            Command::Up => "explorer.up",
+            Command::Refresh => "explorer.refresh",
+            Command::OpenFocused => "explorer.open",
+            Command::Select(_) => "explorer.select",
+            Command::SortBy(_) => "explorer.sort_by",
+            Command::ToggleHidden => "explorer.toggle_hidden",
+            Command::SetFilter(_) => "explorer.filter",
+        }
+    }
+}
+
+/// Work for the caller to do after a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// List `path` and feed the chunks back with `apply_listing(tab, generation, ..)`.
+    List { tab: TabId, generation: u64, path: PathBuf, show_hidden: bool },
+    /// The user activated a file.
+    Open(PathBuf),
+}
+
+pub struct Tab {
+    pub id: TabId,
+    history: Vec<PathBuf>,
+    cursor: usize,
+    entries: Vec<Entry>,
+    /// Indices into `entries`, filtered and sorted.
+    view: Vec<usize>,
+    pub selection: HashSet<EntryId>,
+    anchor: Option<EntryId>,
+    focus: Option<EntryId>,
+    pub sort: SortSpec,
+    pub filter: String,
+    pub show_hidden: bool,
+    /// Incremented per listing request; chunks from older requests are dropped.
+    generation: u64,
+    pub loading: bool,
+}
+
+impl Tab {
+    fn new(id: TabId, path: PathBuf, show_hidden: bool) -> Tab {
+        Tab {
+            id,
+            history: vec![path],
+            cursor: 0,
+            entries: Vec::new(),
+            view: Vec::new(),
+            selection: HashSet::new(),
+            anchor: None,
+            focus: None,
+            sort: SortSpec::default(),
+            filter: String::new(),
+            show_hidden,
+            generation: 0,
+            loading: false,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.history[self.cursor]
+    }
+    pub fn can_back(&self) -> bool {
+        self.cursor > 0
+    }
+    pub fn can_forward(&self) -> bool {
+        self.cursor + 1 < self.history.len()
+    }
+    pub fn focus(&self) -> Option<EntryId> {
+        self.focus
+    }
+    /// The rows to draw, in order.
+    pub fn visible(&self) -> impl ExactSizeIterator<Item = &Entry> {
+        self.view.iter().map(|&i| &self.entries[i])
+    }
+    pub fn visible_len(&self) -> usize {
+        self.view.len()
+    }
+    pub fn visible_at(&self, row: usize) -> Option<&Entry> {
+        self.view.get(row).map(|&i| &self.entries[i])
+    }
+    fn row_of(&self, id: EntryId) -> Option<usize> {
+        self.view.iter().position(|&i| self.entries[i].id == id)
+    }
+
+    fn rebuild_view(&mut self) {
+        let needle = self.filter.to_lowercase();
+        let mut shown: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|e| needle.is_empty() || e.name.to_lowercase().contains(&needle))
+            .cloned()
+            .collect();
+        sort_entries(&mut shown, self.sort);
+        let pos: std::collections::HashMap<EntryId, usize> =
+            self.entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        self.view = shown.iter().map(|e| pos[&e.id]).collect();
+        // While a listing is still streaming in, an id that has not arrived yet may be about to:
+        // keep selection and focus until the listing ends.
+        if self.loading {
+            return;
+        }
+        // Entries that left the view can no longer be selected or focused.
+        let live: HashSet<EntryId> = self.view.iter().map(|&i| self.entries[i].id).collect();
+        self.selection.retain(|id| live.contains(id));
+        if self.focus.is_some_and(|f| !live.contains(&f)) {
+            self.focus = None;
+        }
+        if self.anchor.is_some_and(|a| !live.contains(&a)) {
+            self.anchor = None;
+        }
+    }
+
+    fn request_listing(&mut self) -> Effect {
+        self.generation += 1;
+        self.loading = true;
+        Effect::List { tab: self.id, generation: self.generation, path: self.path().to_path_buf(), show_hidden: self.show_hidden }
+    }
+
+    fn select(&mut self, s: Select) {
+        match s {
+            Select::Only(id) => {
+                if self.row_of(id).is_some() {
+                    self.selection = HashSet::from([id]);
+                    self.anchor = Some(id);
+                    self.focus = Some(id);
+                }
+            }
+            Select::Toggle(id) => {
+                if self.row_of(id).is_some() {
+                    if !self.selection.remove(&id) {
+                        self.selection.insert(id);
+                    }
+                    self.anchor = Some(id);
+                    self.focus = Some(id);
+                }
+            }
+            Select::RangeTo(id) => self.select_range_to(id),
+            Select::All => {
+                self.selection = self.view.iter().map(|&i| self.entries[i].id).collect();
+            }
+            Select::Clear => self.selection.clear(),
+            Select::Move { delta, extend } => {
+                if self.view.is_empty() {
+                    return;
+                }
+                let last = self.view.len() as i64 - 1;
+                let cur = self.focus.and_then(|f| self.row_of(f)).map(|r| r as i64);
+                // With nothing focused, moving down lands on the first row and up on the last.
+                let next = match cur {
+                    Some(c) => (c + delta as i64).clamp(0, last),
+                    None => if delta >= 0 { 0 } else { last },
+                } as usize;
+                let id = self.entries[self.view[next]].id;
+                if extend {
+                    if self.anchor.is_none() {
+                        self.anchor = Some(self.focus.unwrap_or(id));
+                    }
+                    self.select_range_to(id);
+                } else {
+                    self.selection = HashSet::from([id]);
+                    self.anchor = Some(id);
+                    self.focus = Some(id);
+                }
+            }
+        }
+    }
+
+    fn select_range_to(&mut self, id: EntryId) {
+        let Some(to) = self.row_of(id) else { return };
+        let from = self.anchor.and_then(|a| self.row_of(a)).unwrap_or(to);
+        let (lo, hi) = (from.min(to), from.max(to));
+        self.selection = self.view[lo..=hi].iter().map(|&i| self.entries[i].id).collect();
+        self.focus = Some(id);
+        if self.anchor.is_none() {
+            self.anchor = Some(id);
+        }
+    }
+
+    fn go(&mut self, path: PathBuf) {
+        self.history.truncate(self.cursor + 1);
+        self.history.push(path);
+        self.cursor += 1;
+        self.reset_view_state();
+    }
+
+    fn reset_view_state(&mut self) {
+        self.entries.clear();
+        self.view.clear();
+        self.selection.clear();
+        self.anchor = None;
+        self.focus = None;
+        self.filter.clear();
+    }
+}
+
+pub struct Explorer {
+    tabs: Vec<Tab>,
+    active: usize,
+    next_id: u32,
+}
+
+impl Explorer {
+    /// Starts with one tab at `start`. Returns the initial listing effect too.
+    pub fn new(start: PathBuf, show_hidden: bool) -> (Explorer, Vec<Effect>) {
+        let mut ex = Explorer { tabs: vec![], active: 0, next_id: 0 };
+        let fx = ex.open_tab(start, show_hidden);
+        (ex, fx)
+    }
+
+    fn open_tab(&mut self, path: PathBuf, show_hidden: bool) -> Vec<Effect> {
+        let id = TabId(self.next_id);
+        self.next_id += 1;
+        let mut tab = Tab::new(id, path, show_hidden);
+        let fx = tab.request_listing();
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        vec![fx]
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+    pub fn active(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+    fn active_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    pub fn update(&mut self, cmd: Command) -> Vec<Effect> {
+        match cmd {
+            Command::NewTab => {
+                let (path, hidden) = (self.active().path().to_path_buf(), self.active().show_hidden);
+                self.open_tab(path, hidden)
+            }
+            Command::CloseTab => {
+                // The last tab never closes: the window always has somewhere to be.
+                if self.tabs.len() > 1 {
+                    self.tabs.remove(self.active);
+                    self.active = self.active.min(self.tabs.len() - 1);
+                }
+                vec![]
+            }
+            Command::NextTab => {
+                self.active = (self.active + 1) % self.tabs.len();
+                vec![]
+            }
+            Command::PrevTab => {
+                self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
+                vec![]
+            }
+            Command::Navigate(p) => {
+                let t = self.active_mut();
+                if p == t.path() {
+                    return vec![];
+                }
+                t.go(p);
+                vec![t.request_listing()]
+            }
+            Command::Back => {
+                let t = self.active_mut();
+                if !t.can_back() {
+                    return vec![];
+                }
+                t.cursor -= 1;
+                t.reset_view_state();
+                vec![t.request_listing()]
+            }
+            Command::Forward => {
+                let t = self.active_mut();
+                if !t.can_forward() {
+                    return vec![];
+                }
+                t.cursor += 1;
+                t.reset_view_state();
+                vec![t.request_listing()]
+            }
+            Command::Up => {
+                let t = self.active_mut();
+                match t.path().parent().map(Path::to_path_buf) {
+                    Some(parent) => {
+                        t.go(parent);
+                        vec![t.request_listing()]
+                    }
+                    None => vec![],
+                }
+            }
+            Command::Refresh => vec![self.active_mut().request_listing()],
+            Command::OpenFocused => {
+                let t = self.active_mut();
+                let Some(e) = t.focus.and_then(|f| t.row_of(f)).and_then(|r| t.visible_at(r)).cloned() else {
+                    return vec![];
+                };
+                if e.kind == EntryKind::Dir {
+                    t.go(e.path);
+                    vec![t.request_listing()]
+                } else {
+                    vec![Effect::Open(e.path)]
+                }
+            }
+            Command::Select(s) => {
+                self.active_mut().select(s);
+                vec![]
+            }
+            Command::SortBy(key) => {
+                let t = self.active_mut();
+                t.sort = if t.sort.key == key {
+                    SortSpec { key, dir: if t.sort.dir == SortDir::Asc { SortDir::Desc } else { SortDir::Asc } }
+                } else {
+                    SortSpec { key, dir: SortDir::Asc }
+                };
+                t.rebuild_view();
+                vec![]
+            }
+            Command::ToggleHidden => {
+                let t = self.active_mut();
+                t.show_hidden = !t.show_hidden;
+                // Hidden entries are filtered at listing time, so this needs a fresh listing.
+                vec![t.request_listing()]
+            }
+            Command::SetFilter(f) => {
+                let t = self.active_mut();
+                t.filter = f;
+                t.rebuild_view();
+                vec![]
+            }
+        }
+    }
+
+    /// Feeds one chunk of a listing. Chunks from a superseded request, or for a closed tab, are
+    /// ignored. `first` replaces the entries (keeping selection for ids that are still there);
+    /// later chunks append. `last` marks the end of the listing.
+    pub fn apply_listing(&mut self, tab: TabId, generation: u64, chunk: Vec<Entry>, first: bool, last: bool) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        if generation != t.generation {
+            return;
+        }
+        if first {
+            t.entries.clear();
+        }
+        t.entries.extend(chunk);
+        if last {
+            t.loading = false;
+        }
+        t.rebuild_view();
+    }
+}
+
+#[cfg(test)]
+mod tests;

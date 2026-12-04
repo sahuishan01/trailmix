@@ -1,0 +1,223 @@
+use super::*;
+use std::path::PathBuf;
+use trailmix_core::EntryKind;
+
+fn file(name: &str) -> Entry {
+    ent(name, EntryKind::File)
+}
+fn dir(name: &str) -> Entry {
+    ent(name, EntryKind::Dir)
+}
+fn ent(name: &str, kind: EntryKind) -> Entry {
+    let path = PathBuf::from("/r").join(name);
+    Entry { id: EntryId::of(&path), path, name: name.into(), kind, is_symlink: false, hidden: false, size: 0, modified: None }
+}
+fn id(name: &str) -> EntryId {
+    EntryId::of(&PathBuf::from("/r").join(name))
+}
+fn gen_of(fx: &[Effect]) -> (TabId, u64) {
+    match &fx[0] {
+        Effect::List { tab, generation, .. } => (*tab, *generation),
+        e => panic!("expected a listing, got {e:?}"),
+    }
+}
+/// An explorer at /r holding the given entries, fully listed.
+fn loaded(entries: Vec<Entry>) -> Explorer {
+    let (mut ex, fx) = Explorer::new("/r".into(), false);
+    let (tab, g) = gen_of(&fx);
+    ex.apply_listing(tab, g, entries, true, true);
+    ex
+}
+fn names(ex: &Explorer) -> Vec<String> {
+    ex.active().visible().map(|e| e.name.clone()).collect()
+}
+
+#[test]
+fn starts_with_one_tab_and_requests_a_listing() {
+    let (ex, fx) = Explorer::new("/r".into(), false);
+    assert_eq!(ex.tabs().len(), 1);
+    assert!(matches!(&fx[0], Effect::List { path, .. } if path == Path::new("/r")));
+    assert!(ex.active().loading);
+}
+
+#[test]
+fn view_is_sorted_with_folders_first() {
+    let ex = loaded(vec![file("b"), dir("z"), file("a")]);
+    assert_eq!(names(&ex), ["z", "a", "b"]);
+}
+
+#[test]
+fn stale_listing_chunks_are_dropped() {
+    let (mut ex, fx) = Explorer::new("/r".into(), false);
+    let (tab, old) = gen_of(&fx);
+    let fx2 = ex.update(Command::Refresh);
+    let (_, new) = gen_of(&fx2);
+    ex.apply_listing(tab, old, vec![file("stale")], true, true);
+    assert!(names(&ex).is_empty() && ex.active().loading);
+    ex.apply_listing(tab, new, vec![file("fresh")], true, true);
+    assert_eq!(names(&ex), ["fresh"]);
+    assert!(!ex.active().loading);
+}
+
+#[test]
+fn chunks_append_and_a_refresh_keeps_selection_even_before_the_chunk_arrives() {
+    let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
+    ex.update(Command::Select(Select::Only(id("c"))));
+    let (tab, g) = gen_of(&ex.update(Command::Refresh));
+    ex.apply_listing(tab, g, vec![file("a")], true, false);
+    assert!(ex.active().selection.contains(&id("c")), "c has not streamed in yet");
+    ex.apply_listing(tab, g, vec![file("b"), file("c")], false, true);
+    assert_eq!(names(&ex), ["a", "b", "c"]);
+    assert!(ex.active().selection.contains(&id("c")));
+}
+
+#[test]
+fn selection_is_dropped_for_entries_that_vanish() {
+    let mut ex = loaded(vec![file("a"), file("b")]);
+    ex.update(Command::Select(Select::All));
+    let (tab, g) = gen_of(&ex.update(Command::Refresh));
+    ex.apply_listing(tab, g, vec![file("a")], true, true);
+    assert_eq!(ex.active().selection, HashSet::from([id("a")]));
+}
+
+#[test]
+fn history_back_forward_up_and_branching() {
+    let (mut ex, _) = Explorer::new("/r".into(), false);
+    ex.update(Command::Navigate("/r/x".into()));
+    ex.update(Command::Navigate("/r/x/y".into()));
+    assert_eq!(ex.active().path(), Path::new("/r/x/y"));
+    ex.update(Command::Back);
+    assert_eq!(ex.active().path(), Path::new("/r/x"));
+    assert!(ex.active().can_forward());
+    ex.update(Command::Forward);
+    assert_eq!(ex.active().path(), Path::new("/r/x/y"));
+    ex.update(Command::Back);
+    ex.update(Command::Navigate("/r/other".into()));
+    assert!(!ex.active().can_forward(), "navigating drops the forward history");
+    ex.update(Command::Up);
+    assert_eq!(ex.active().path(), Path::new("/r"));
+    assert!(ex.update(Command::Navigate("/r".into())).is_empty(), "same path is a no-op");
+}
+
+#[test]
+fn up_at_the_root_does_nothing() {
+    let (mut ex, _) = Explorer::new("/".into(), false);
+    assert!(ex.update(Command::Up).is_empty());
+}
+
+#[test]
+fn tabs_open_close_and_cycle_and_the_last_one_stays() {
+    let (mut ex, _) = Explorer::new("/r".into(), false);
+    ex.update(Command::NewTab);
+    ex.update(Command::NewTab);
+    assert_eq!((ex.tabs().len(), ex.active_index()), (3, 2));
+    ex.update(Command::NextTab);
+    assert_eq!(ex.active_index(), 0);
+    ex.update(Command::PrevTab);
+    assert_eq!(ex.active_index(), 2);
+    ex.update(Command::CloseTab);
+    ex.update(Command::CloseTab);
+    ex.update(Command::CloseTab);
+    assert_eq!(ex.tabs().len(), 1);
+}
+
+#[test]
+fn listing_for_a_closed_tab_is_ignored() {
+    let (mut ex, fx) = Explorer::new("/r".into(), false);
+    let (tab, g) = gen_of(&fx);
+    ex.update(Command::NewTab);
+    ex.update(Command::PrevTab);
+    ex.update(Command::CloseTab);
+    ex.apply_listing(tab, g, vec![file("a")], true, true);
+    assert_eq!(ex.tabs().len(), 1);
+}
+
+#[test]
+fn single_toggle_and_range_selection() {
+    let mut ex = loaded(vec![file("a"), file("b"), file("c"), file("d")]);
+    ex.update(Command::Select(Select::Only(id("b"))));
+    ex.update(Command::Select(Select::RangeTo(id("d"))));
+    assert_eq!(ex.active().selection, HashSet::from([id("b"), id("c"), id("d")]));
+    ex.update(Command::Select(Select::Toggle(id("c"))));
+    assert!(!ex.active().selection.contains(&id("c")));
+    ex.update(Command::Select(Select::Clear));
+    assert!(ex.active().selection.is_empty());
+    ex.update(Command::Select(Select::All));
+    assert_eq!(ex.active().selection.len(), 4);
+}
+
+#[test]
+fn keyboard_move_and_extend() {
+    let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
+    ex.update(Command::Select(Select::Move { delta: 1, extend: false }));
+    assert_eq!(ex.active().focus(), Some(id("a")), "first move lands on the first row");
+    ex.update(Command::Select(Select::Move { delta: 1, extend: true }));
+    ex.update(Command::Select(Select::Move { delta: 1, extend: true }));
+    assert_eq!(ex.active().selection, HashSet::from([id("a"), id("b"), id("c")]));
+    ex.update(Command::Select(Select::Move { delta: 5, extend: false }));
+    assert_eq!((ex.active().focus(), ex.active().selection.len()), (Some(id("c")), 1), "clamped at the end");
+    ex.update(Command::Select(Select::Move { delta: -1, extend: false }));
+    assert_eq!(ex.active().focus(), Some(id("b")));
+}
+
+#[test]
+fn moving_up_with_nothing_focused_lands_on_the_last_row_and_empty_lists_are_safe() {
+    let mut ex = loaded(vec![file("a"), file("b")]);
+    ex.update(Command::Select(Select::Move { delta: -1, extend: false }));
+    assert_eq!(ex.active().focus(), Some(id("b")));
+    let mut empty = loaded(vec![]);
+    empty.update(Command::Select(Select::Move { delta: 1, extend: true }));
+    assert!(empty.active().selection.is_empty());
+}
+
+#[test]
+fn selecting_an_unknown_id_changes_nothing() {
+    let mut ex = loaded(vec![file("a")]);
+    ex.update(Command::Select(Select::Only(id("nope"))));
+    assert!(ex.active().selection.is_empty());
+}
+
+#[test]
+fn sort_toggles_direction_and_resets_on_a_new_key() {
+    let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
+    ex.update(Command::SortBy(SortKey::Name));
+    assert_eq!(names(&ex), ["c", "b", "a"], "same key flips direction");
+    ex.update(Command::SortBy(SortKey::Size));
+    assert_eq!(ex.active().sort.dir, SortDir::Asc);
+}
+
+#[test]
+fn filter_narrows_the_view_and_prunes_selection() {
+    let mut ex = loaded(vec![file("Report.txt"), file("notes.md"), file("report2.txt")]);
+    ex.update(Command::Select(Select::All));
+    ex.update(Command::SetFilter("REPORT".into()));
+    assert_eq!(names(&ex), ["Report.txt", "report2.txt"]);
+    assert_eq!(ex.active().selection.len(), 2, "hidden-by-filter items are deselected");
+    ex.update(Command::SetFilter(String::new()));
+    assert_eq!(ex.active().visible_len(), 3);
+}
+
+#[test]
+fn toggle_hidden_asks_for_a_fresh_listing() {
+    let mut ex = loaded(vec![file("a")]);
+    let fx = ex.update(Command::ToggleHidden);
+    assert!(matches!(&fx[0], Effect::List { show_hidden: true, .. }));
+}
+
+#[test]
+fn open_enters_folders_and_reports_files() {
+    let mut ex = loaded(vec![dir("d"), file("f")]);
+    assert!(ex.update(Command::OpenFocused).is_empty(), "nothing focused");
+    ex.update(Command::Select(Select::Only(id("f"))));
+    assert_eq!(ex.update(Command::OpenFocused), vec![Effect::Open("/r/f".into())]);
+    ex.update(Command::Select(Select::Only(id("d"))));
+    let fx = ex.update(Command::OpenFocused);
+    assert!(matches!(&fx[0], Effect::List { path, .. } if path == Path::new("/r/d")));
+    assert!(ex.active().selection.is_empty(), "a new folder starts with a clean selection");
+}
+
+#[test]
+fn command_names_are_stable() {
+    assert_eq!(Command::NewTab.name(), "explorer.new_tab");
+    assert_eq!(Command::Navigate("/".into()).name(), "explorer.navigate");
+}

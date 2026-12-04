@@ -1,0 +1,8 @@
+[package]
+name = "trailmix-explorer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+trailmix-core.workspace = true
