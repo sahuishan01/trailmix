@@ -3634,6 +3634,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trailmix-core"
+version = "0.0.1"
+
+[[package]]
 name = "trailmix-settings"
 version = "0.0.1"
 dependencies = [
