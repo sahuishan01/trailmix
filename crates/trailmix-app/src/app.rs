@@ -20,6 +20,8 @@ pub enum Msg {
     JobProgress { job: JobId, progress: Progress },
     JobConflict(PendingConflict),
     JobDone { job: JobId, out: Outcome },
+    /// A watched folder changed on disk.
+    DirChanged(PathBuf),
 }
 
 pub struct App {
@@ -38,6 +40,9 @@ pub struct App {
     /// A short message about the last operation (usually an error), shown in the status bar.
     pub notice: Option<String>,
     trash: Trash,
+    watcher: Option<trailmix_watch::DirWatcher>,
+    watching: bool,
+    watched: std::collections::HashSet<PathBuf>,
     next_job: JobId,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -83,6 +88,9 @@ impl App {
             undo_stack: Vec::new(),
             notice: None,
             trash,
+            watcher: None,
+            watching: true,
+            watched: Default::default(),
             next_job: 0,
             tx,
             rx,
@@ -93,7 +101,18 @@ impl App {
 
     /// Called once the window can be woken from other threads: starts the first listing.
     pub fn attach(&mut self, waker: Waker) {
-        self.waker = Some(waker);
+        self.waker = Some(waker.clone());
+        if self.watching {
+            let tx = self.tx.clone();
+            match trailmix_watch::DirWatcher::new(move |dir| {
+                let _ = tx.send(Msg::DirChanged(dir));
+                waker();
+            }) {
+                Ok(w) => self.watcher = Some(w),
+                Err(e) => self.notice = Some(format!("Live updates are unavailable: {e}")),
+            }
+            self.sync_watches();
+        }
         for fx in std::mem::take(&mut self.startup) {
             self.run(fx);
         }
@@ -107,6 +126,29 @@ impl App {
             self.run(fx);
         }
         self.sync_rename_edit();
+        self.sync_watches();
+    }
+
+    /// Turns live folder updates off (tests, or a machine where watching misbehaves).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn set_watching(&mut self, on: bool) {
+        self.watching = on;
+        if !on {
+            self.watcher = None;
+            self.watched.clear();
+        }
+    }
+
+    /// Watches exactly the folders open in tabs.
+    fn sync_watches(&mut self) {
+        let Some(w) = self.watcher.as_mut() else { return };
+        let dirs: std::collections::HashSet<PathBuf> = self.explorer.tabs().iter().map(|t| t.path().to_path_buf()).collect();
+        if dirs == self.watched {
+            return;
+        }
+        // A folder that cannot be watched still shows; it just will not update by itself.
+        w.set_dirs(&dirs);
+        self.watched = dirs;
     }
 
     /// Fills the rename box when a rename starts, whether the user asked for it or a listing
@@ -221,9 +263,15 @@ impl App {
                     }
                 }
                 Msg::JobDone { job, out } => self.finish_job(job, out),
+                Msg::DirChanged(dir) => {
+                    for fx in self.explorer.refresh_dirs(&[dir]) {
+                        self.run(fx);
+                    }
+                }
             }
         }
         self.sync_rename_edit();
+        self.sync_watches();
         changed
     }
 

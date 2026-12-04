@@ -15,3 +15,4 @@ trailmix-settings.workspace = true
 trailmix-core.workspace = true
 trailmix-explorer.workspace = true
 trailmix-trash.workspace = true
+trailmix-watch.workspace = true

@@ -1,7 +1,9 @@
-//! Human-readable sizes and dates. Dates are UTC for now: converting to local time needs the
-//! platform's time-zone database, which is a separate piece of work.
+//! Human-readable sizes and dates. Dates are shown in the operating system's time zone.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use std::sync::OnceLock;
+use std::time::SystemTime;
 
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -17,29 +19,27 @@ pub fn human_size(bytes: u64) -> String {
     format!("{v:.1} {}", UNITS[i])
 }
 
-/// `YYYY-MM-DD HH:MM` in UTC. Times before 1970 and unset times give an empty string.
+/// The machine's time zone as the operating system reports it (TZ database on Linux and macOS,
+/// the Windows registry on Windows). Read once: daylight saving is handled by the zone's rules,
+/// so only a deliberate change of the system zone needs a restart to show.
+pub fn system_zone() -> &'static TimeZone {
+    static ZONE: OnceLock<TimeZone> = OnceLock::new();
+    ZONE.get_or_init(TimeZone::system)
+}
+
+/// `YYYY-MM-DD HH:MM` in the system time zone. Unset or unrepresentable times give an empty string.
 pub fn format_time(t: Option<SystemTime>) -> String {
-    let Some(secs) = t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64) else {
-        return String::new();
-    };
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Civil-from-days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
+    format_time_in(t, system_zone())
+}
+
+pub fn format_time_in(t: Option<SystemTime>, zone: &TimeZone) -> String {
+    let Some(ts) = t.and_then(|t| Timestamp::try_from(t).ok()) else { return String::new() };
+    ts.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn sizes() {
@@ -50,12 +50,47 @@ mod tests {
         assert!(human_size(u64::MAX).ends_with("TB"));
     }
 
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn at(secs: u64) -> Option<SystemTime> {
+        Some(UNIX_EPOCH + Duration::from_secs(secs))
+    }
+    fn fixed(seconds: i32) -> TimeZone {
+        jiff::tz::Offset::from_seconds(seconds).unwrap().to_time_zone()
+    }
+
     #[test]
-    fn dates() {
-        let t = |s| Some(UNIX_EPOCH + Duration::from_secs(s));
-        assert_eq!(format_time(t(0)), "1970-01-01 00:00");
-        assert_eq!(format_time(t(951_782_400 + 3600 * 13 + 60 * 5)), "2000-02-29 13:05");
-        assert_eq!(format_time(t(1_700_000_000)), "2023-11-14 22:13");
-        assert_eq!(format_time(None), "");
+    fn utc_dates() {
+        let utc = TimeZone::UTC;
+        assert_eq!(format_time_in(at(0), &utc), "1970-01-01 00:00");
+        assert_eq!(format_time_in(at(951_782_400 + 3600 * 13 + 60 * 5), &utc), "2000-02-29 13:05");
+        assert_eq!(format_time_in(at(1_700_000_000), &utc), "2023-11-14 22:13");
+        assert_eq!(format_time_in(None, &utc), "");
+    }
+
+    #[test]
+    fn offsets_shift_the_date_including_across_midnight() {
+        // 2023-11-14 22:13 UTC is already the next day in India (UTC+5:30).
+        assert_eq!(format_time_in(at(1_700_000_000), &fixed(19_800)), "2023-11-15 03:43");
+        assert_eq!(format_time_in(at(1_700_000_000), &fixed(-8 * 3600)), "2023-11-14 14:13");
+    }
+
+    #[test]
+    fn daylight_saving_follows_the_zone_rules() {
+        let Ok(ny) = TimeZone::get("America/New_York") else {
+            eprintln!("skipping: no time-zone database on this machine");
+            return;
+        };
+        assert_eq!(format_time_in(at(1_688_212_800), &ny), "2023-07-01 08:00", "summer: UTC-4");
+        assert_eq!(format_time_in(at(1_672_574_400), &ny), "2023-01-01 07:00", "winter: UTC-5");
+    }
+
+    #[test]
+    fn the_system_zone_is_usable() {
+        // Whatever the machine's zone is, formatting must work and be stable.
+        let a = format_time(at(1_700_000_000));
+        eprintln!("system zone renders 1700000000 as {a}");
+        assert_eq!(a.len(), 16);
+        assert_eq!(a, format_time(at(1_700_000_000)));
     }
 }

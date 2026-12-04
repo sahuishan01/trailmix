@@ -207,6 +207,7 @@ mod tests {
         let trash = std::sync::Arc::new(TestTrash { dir: trash_dir, items: Default::default() });
         let mut app = App::with_trash(work.clone(), Settings::default(), trash);
         app.show_sync(work.clone());
+        app.set_watching(false);
         app.attach(std::sync::Arc::new(|| {}));
         let mut rt = Runtime::new(app, view::view, (1000.0, 640.0), Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
@@ -362,5 +363,82 @@ mod tests {
         let (mut rt, _) = ops_runtime();
         rt.state.dispatch(Command::Undo);
         assert_eq!(rt.state.notice.as_deref(), Some("Nothing to undo"));
+    }
+
+    /// An app with live updates on, showing a fresh folder.
+    fn watched_runtime() -> (Runtime<App>, std::path::PathBuf) {
+        let root = app::demo_dir().parent().unwrap().to_path_buf();
+        let work = std::fs::canonicalize(&root).unwrap().join("live");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("a.txt"), "A").unwrap();
+        let mut app = App::new(work.clone(), Settings::default());
+        app.show_sync(work.clone());
+        app.attach(std::sync::Arc::new(|| {}));
+        let mut rt = Runtime::new(app, view::view, (1000.0, 640.0), Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.0);
+        (rt, work)
+    }
+
+    /// Polls like the real event loop until `done` holds, or fails after a generous timeout.
+    fn wait_until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
+        for _ in 0..2000 {
+            rt.state.drain();
+            if done(&rt.state) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
+    fn has(s: &App, name: &str) -> bool {
+        s.explorer.active().visible().any(|e| e.name == name)
+    }
+
+    #[test]
+    fn files_created_and_deleted_outside_the_app_show_up_by_themselves() {
+        let (mut rt, work) = watched_runtime();
+        assert!(has(&rt.state, "a.txt") && !has(&rt.state, "b.txt"));
+        std::fs::write(work.join("b.txt"), "B").unwrap();
+        wait_until(&mut rt, "b.txt to appear", |s| has(s, "b.txt"));
+        std::fs::remove_file(work.join("a.txt")).unwrap();
+        wait_until(&mut rt, "a.txt to disappear", |s| !has(s, "a.txt"));
+    }
+
+    #[test]
+    fn an_outside_change_keeps_your_selection() {
+        let (mut rt, work) = watched_runtime();
+        let a = trailmix_core::EntryId::of(&work.join("a.txt"));
+        rt.state.dispatch(Command::Select(Select::Only(a)));
+        std::fs::write(work.join("zzz.txt"), "Z").unwrap();
+        wait_until(&mut rt, "zzz.txt to appear", |s| has(s, "zzz.txt"));
+        assert!(rt.state.explorer.active().selection.contains(&a));
+    }
+
+    #[test]
+    fn navigating_moves_the_watch_to_the_new_folder() {
+        let (mut rt, work) = watched_runtime();
+        std::fs::create_dir_all(work.join("sub")).unwrap();
+        rt.state.dispatch(Command::Navigate(work.join("sub")));
+        wait_until(&mut rt, "sub to load", |s| !s.explorer.active().loading);
+        std::fs::write(work.join("sub/inner.txt"), "I").unwrap();
+        wait_until(&mut rt, "inner.txt to appear", |s| has(s, "inner.txt"));
+        // The old folder is no longer watched: a change there must not disturb this tab.
+        std::fs::write(work.join("elsewhere.txt"), "E").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        rt.state.drain();
+        assert!(!has(&rt.state, "elsewhere.txt"));
+        assert_eq!(rt.state.explorer.active().path(), work.join("sub"));
+    }
+
+    #[test]
+    fn deleting_the_open_folder_shows_an_error_instead_of_stale_files() {
+        let (mut rt, work) = watched_runtime();
+        std::fs::create_dir_all(work.join("gone")).unwrap();
+        std::fs::write(work.join("gone/f.txt"), "F").unwrap();
+        rt.state.dispatch(Command::Navigate(work.join("gone")));
+        wait_until(&mut rt, "gone to load", |s| has(s, "f.txt"));
+        std::fs::remove_dir_all(work.join("gone")).unwrap();
+        wait_until(&mut rt, "an error for the missing folder", |s| s.explorer.active().error.is_some());
     }
 }
