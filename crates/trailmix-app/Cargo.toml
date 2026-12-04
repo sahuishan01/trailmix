@@ -1,0 +1,14 @@
+[package]
+name = "trailmix-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "trailmix"
+path = "src/main.rs"
+
+[dependencies]
+rune.workspace = true
+trailmix-theme.workspace = true
+trailmix-settings.workspace = true

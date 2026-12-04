@@ -1,0 +1,126 @@
+//! Global settings: a versioned TOML file with defaults, migration and atomic writes.
+//! A missing or corrupt file never stops the app: it falls back to defaults.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub const CURRENT_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    /// Id of the active theme (see `trailmix-theme`).
+    pub theme: String,
+    pub show_hidden_files: bool,
+    /// Plugin ids the user has switched off.
+    pub disabled_plugins: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            version: CURRENT_VERSION,
+            theme: "trailmix-dark".into(),
+            show_hidden_files: false,
+            disabled_plugins: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum LoadOutcome {
+    Loaded(Settings),
+    /// No file yet: defaults were used.
+    Missing(Settings),
+    /// The file could not be read or parsed: defaults were used and the reason is kept.
+    Recovered(Settings, String),
+}
+
+impl LoadOutcome {
+    pub fn settings(self) -> Settings {
+        match self {
+            LoadOutcome::Loaded(s) | LoadOutcome::Missing(s) | LoadOutcome::Recovered(s, _) => s,
+        }
+    }
+}
+
+impl Settings {
+    /// Brings an older file up to `CURRENT_VERSION`. Files from a newer app are kept as-is.
+    pub fn migrate(mut self) -> Settings {
+        // Future: `if self.version < 2 { ... }` steps go here, one per version.
+        if self.version < CURRENT_VERSION {
+            self.version = CURRENT_VERSION;
+        }
+        self
+    }
+
+    pub fn parse(src: &str) -> Result<Settings, String> {
+        toml::from_str::<Settings>(src).map(Settings::migrate).map_err(|e| e.to_string())
+    }
+
+    pub fn load(path: &Path) -> LoadOutcome {
+        match std::fs::read_to_string(path) {
+            Ok(src) => match Settings::parse(&src) {
+                Ok(s) => LoadOutcome::Loaded(s),
+                Err(e) => LoadOutcome::Recovered(Settings::default(), e),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                LoadOutcome::Missing(Settings::default())
+            }
+            Err(e) => LoadOutcome::Recovered(Settings::default(), e.to_string()),
+        }
+    }
+
+    /// Writes to a temporary file next to `path`, then renames it over, so a crash
+    /// mid-write cannot leave a half-written settings file.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp: PathBuf = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, toml::to_string_pretty(self).expect("settings serialize"))?;
+        std::fs::rename(&tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("trailmix-settings-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("settings.toml")
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        assert!(matches!(Settings::load(&tmp("missing")), LoadOutcome::Missing(s) if s == Settings::default()));
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let p = tmp("roundtrip");
+        let s = Settings { theme: "trailmix-light".into(), show_hidden_files: true, ..Settings::default() };
+        s.save(&p).unwrap();
+        assert!(matches!(Settings::load(&p), LoadOutcome::Loaded(l) if l == s));
+        assert!(!p.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
+    fn corrupt_file_recovers_to_defaults() {
+        let p = tmp("corrupt");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "theme = [[[").unwrap();
+        assert!(matches!(Settings::load(&p), LoadOutcome::Recovered(s, _) if s == Settings::default()));
+    }
+
+    #[test]
+    fn unknown_and_missing_fields_are_tolerated_and_old_versions_migrate() {
+        let s = Settings::parse("version = 0\ntheme = \"x\"\nfuture_key = 1\n").unwrap();
+        assert_eq!(s.version, CURRENT_VERSION);
+        assert_eq!(s.theme, "x");
+        assert!(!s.show_hidden_files);
+    }
+}

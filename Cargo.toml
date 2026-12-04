@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.0.1"
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c", default-features = true }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+trailmix-theme = { path = "crates/trailmix-theme" }
+trailmix-settings = { path = "crates/trailmix-settings" }
+
+# Rune requires its forks; every line must use the same URL and rev as the dependency above.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
