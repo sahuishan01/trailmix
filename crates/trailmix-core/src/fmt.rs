@@ -33,8 +33,12 @@ pub fn format_time(t: Option<SystemTime>) -> String {
 }
 
 pub fn format_time_in(t: Option<SystemTime>, zone: &TimeZone) -> String {
-    let Some(ts) = t.and_then(|t| Timestamp::try_from(t).ok()) else { return String::new() };
-    ts.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string()
+    let Some(ts) = t.and_then(|t| Timestamp::try_from(t).ok()) else {
+        return String::new();
+    };
+    ts.to_zoned_datetime(zone.clone())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
 #[cfg(test)]
@@ -56,14 +60,19 @@ mod tests {
         Some(UNIX_EPOCH + Duration::from_secs(secs))
     }
     fn fixed(seconds: i32) -> TimeZone {
-        jiff::tz::Offset::from_seconds(seconds).unwrap().to_time_zone()
+        jiff::tz::Offset::from_seconds(seconds)
+            .unwrap()
+            .to_time_zone()
     }
 
     #[test]
     fn utc_dates() {
         let utc = TimeZone::UTC;
         assert_eq!(format_time_in(at(0), &utc), "1970-01-01 00:00");
-        assert_eq!(format_time_in(at(951_782_400 + 3600 * 13 + 60 * 5), &utc), "2000-02-29 13:05");
+        assert_eq!(
+            format_time_in(at(951_782_400 + 3600 * 13 + 60 * 5), &utc),
+            "2000-02-29 13:05"
+        );
         assert_eq!(format_time_in(at(1_700_000_000), &utc), "2023-11-14 22:13");
         assert_eq!(format_time_in(None, &utc), "");
     }
@@ -71,8 +80,14 @@ mod tests {
     #[test]
     fn offsets_shift_the_date_including_across_midnight() {
         // 2023-11-14 22:13 UTC is already the next day in India (UTC+5:30).
-        assert_eq!(format_time_in(at(1_700_000_000), &fixed(19_800)), "2023-11-15 03:43");
-        assert_eq!(format_time_in(at(1_700_000_000), &fixed(-8 * 3600)), "2023-11-14 14:13");
+        assert_eq!(
+            format_time_in(at(1_700_000_000), &fixed(19_800)),
+            "2023-11-15 03:43"
+        );
+        assert_eq!(
+            format_time_in(at(1_700_000_000), &fixed(-8 * 3600)),
+            "2023-11-14 14:13"
+        );
     }
 
     #[test]
@@ -81,8 +96,16 @@ mod tests {
             eprintln!("skipping: no time-zone database on this machine");
             return;
         };
-        assert_eq!(format_time_in(at(1_688_212_800), &ny), "2023-07-01 08:00", "summer: UTC-4");
-        assert_eq!(format_time_in(at(1_672_574_400), &ny), "2023-01-01 07:00", "winter: UTC-5");
+        assert_eq!(
+            format_time_in(at(1_688_212_800), &ny),
+            "2023-07-01 08:00",
+            "summer: UTC-4"
+        );
+        assert_eq!(
+            format_time_in(at(1_672_574_400), &ny),
+            "2023-01-01 07:00",
+            "winter: UTC-5"
+        );
     }
 
     #[test]

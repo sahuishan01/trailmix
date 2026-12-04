@@ -16,23 +16,60 @@ fn init() -> App {
     App::new(home_dir(), settings)
 }
 
-fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
-    s.drain()
+fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
+    let changed = s.drain();
+    // Copy as path: the clipboard is only reachable from a handler or poll, which has a `Tx`.
+    match s.take_clipboard() {
+        Some(text) => {
+            tx.copy(text);
+            true
+        }
+        None => changed,
+    }
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     // The address bar owns the keyboard while it is being edited.
+    if s.menu.is_some() {
+        // An open menu owns the keyboard: Escape closes it, nothing leaks through to the list.
+        if ev.key == Key::Escape {
+            s.close_menu();
+        }
+        return true;
+    }
+    if s.props.is_some() && ev.key == Key::Escape {
+        s.close_properties();
+        return true;
+    }
     if s.editing_address || s.explorer.active().renaming.is_some() {
         return false;
     }
     let m = ev.mods;
     let cmd = match &ev.key {
-        Key::Down => Command::Select(Select::Move { delta: 1, extend: m.shift }),
-        Key::Up => Command::Select(Select::Move { delta: -1, extend: m.shift }),
-        Key::PageDown => Command::Select(Select::Move { delta: 15, extend: m.shift }),
-        Key::PageUp => Command::Select(Select::Move { delta: -15, extend: m.shift }),
-        Key::Home => Command::Select(Select::Move { delta: i32::MIN / 2, extend: m.shift }),
-        Key::End => Command::Select(Select::Move { delta: i32::MAX / 2, extend: m.shift }),
+        Key::Down => Command::Select(Select::Move {
+            delta: 1,
+            extend: m.shift,
+        }),
+        Key::Up => Command::Select(Select::Move {
+            delta: -1,
+            extend: m.shift,
+        }),
+        Key::PageDown => Command::Select(Select::Move {
+            delta: 15,
+            extend: m.shift,
+        }),
+        Key::PageUp => Command::Select(Select::Move {
+            delta: -15,
+            extend: m.shift,
+        }),
+        Key::Home => Command::Select(Select::Move {
+            delta: i32::MIN / 2,
+            extend: m.shift,
+        }),
+        Key::End => Command::Select(Select::Move {
+            delta: i32::MAX / 2,
+            extend: m.shift,
+        }),
         Key::Enter => Command::OpenFocused,
         Key::Backspace => Command::Up,
         Key::Left if m.alt => Command::Back,
@@ -54,7 +91,11 @@ fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             return true;
         }
         Key::Tab if m.ctrl => {
-            if m.shift { Command::PrevTab } else { Command::NextTab }
+            if m.shift {
+                Command::PrevTab
+            } else {
+                Command::NextTab
+            }
         }
         _ => return false,
     };
@@ -72,12 +113,56 @@ fn main() {
                 s.theme = trailmix_theme::Theme::dark();
                 let d = app::demo_dir();
                 s.show_sync(d.clone());
-                s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(&d.join("src")))));
+                s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                    &d.join("src"),
+                ))));
             }),
             ("ops", |s| {
                 s.theme = trailmix_theme::Theme::dark();
                 s.show_sync(app::demo_dir());
                 s.show_demo_job();
+            }),
+            ("menu", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                s.open_menu(
+                    420.0,
+                    260.0,
+                    trailmix_explorer::menu::Target::Entry(trailmix_core::EntryId::of(
+                        &d.join("report-2024.pdf"),
+                    )),
+                );
+                if let Some(m) = s.menu.as_mut() {
+                    m.apps = vec![
+                        trailmix_open::AppEntry {
+                            id: "viewer.desktop".into(),
+                            name: "Document Viewer".into(),
+                        },
+                        trailmix_open::AppEntry {
+                            id: "browser.desktop".into(),
+                            name: "Web Browser".into(),
+                        },
+                    ];
+                    m.sub_open = true;
+                }
+            }),
+            ("props", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                    &d.join("src"),
+                ))));
+                s.dispatch(Command::Properties);
+                // Properties are computed on a worker thread; let them land before the snapshot.
+                for _ in 0..200 {
+                    s.drain();
+                    if s.props.as_ref().is_some_and(|p| p.details.done) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
             }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
@@ -97,7 +182,15 @@ mod tests {
     fn runtime(path: std::path::PathBuf) -> Runtime<App> {
         let mut app = App::new(path.clone(), Settings::default());
         app.show_sync(path);
-        let mut rt = Runtime::new(app, view::view, (1000.0, 640.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            app,
+            view::view,
+            (1000.0, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.frame(0.0);
         rt
     }
@@ -132,7 +225,13 @@ mod tests {
         click(&mut rt, &format!("crumb-{}", n - 2));
         settle(&mut rt);
         assert_eq!(rt.state.explorer.active().path(), d.parent().unwrap());
-        assert!(rt.state.explorer.active().visible().any(|e| e.name == "Projects"));
+        assert!(
+            rt.state
+                .explorer
+                .active()
+                .visible()
+                .any(|e| e.name == "Projects")
+        );
     }
 
     #[test]
@@ -159,14 +258,26 @@ mod tests {
         let mut rt = runtime(app::demo_dir());
         click(&mut rt, "sort-size");
         click(&mut rt, "sort-size");
-        let first_file = rt.state.explorer.active().visible().find(|e| e.kind == trailmix_core::EntryKind::File).unwrap().name.clone();
-        assert_eq!(first_file, "holiday.mp4", "biggest file first when descending");
+        let first_file = rt
+            .state
+            .explorer
+            .active()
+            .visible()
+            .find(|e| e.kind == trailmix_core::EntryKind::File)
+            .unwrap()
+            .name
+            .clone();
+        assert_eq!(
+            first_file, "holiday.mp4",
+            "biggest file first when descending"
+        );
     }
 
     #[test]
     fn a_missing_folder_shows_an_error_not_a_crash() {
         let mut rt = runtime(app::demo_dir());
-        rt.state.dispatch(Command::Navigate("/definitely/not/here".into()));
+        rt.state
+            .dispatch(Command::Navigate("/definitely/not/here".into()));
         rt.invalidate();
         settle(&mut rt);
         assert!(rt.state.explorer.active().error.is_some());
@@ -190,7 +301,10 @@ mod tests {
         }
         fn restore(&self, original: &std::path::Path) -> std::io::Result<()> {
             let mut items = self.items.lock().unwrap();
-            let i = items.iter().rposition(|(o, _)| o == original).ok_or_else(|| std::io::Error::other("not in trash"))?;
+            let i = items
+                .iter()
+                .rposition(|(o, _)| o == original)
+                .ok_or_else(|| std::io::Error::other("not in trash"))?;
             let (o, held) = items.remove(i);
             std::fs::rename(held, o)
         }
@@ -204,12 +318,23 @@ mod tests {
         std::fs::write(work.join("b.txt"), "B").unwrap();
         let trash_dir = root.join("trash");
         std::fs::create_dir_all(&trash_dir).unwrap();
-        let trash = std::sync::Arc::new(TestTrash { dir: trash_dir, items: Default::default() });
+        let trash = std::sync::Arc::new(TestTrash {
+            dir: trash_dir,
+            items: Default::default(),
+        });
         let mut app = App::with_trash(work.clone(), Settings::default(), trash);
         app.show_sync(work.clone());
         app.set_watching(false);
         app.attach(std::sync::Arc::new(|| {}));
-        let mut rt = Runtime::new(app, view::view, (1000.0, 640.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            app,
+            view::view,
+            (1000.0, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.frame(0.0);
         (rt, work)
     }
@@ -235,12 +360,20 @@ mod tests {
         let d = rt.state.explorer.active().path().to_path_buf();
         rt.state.dispatch(Command::Select(Select::Clear));
         for n in names {
-            rt.state.dispatch(Command::Select(Select::Toggle(trailmix_core::EntryId::of(&d.join(n)))));
+            rt.state
+                .dispatch(Command::Select(Select::Toggle(trailmix_core::EntryId::of(
+                    &d.join(n),
+                ))));
         }
     }
 
     fn names(rt: &Runtime<App>) -> Vec<String> {
-        rt.state.explorer.active().visible().map(|e| e.name.clone()).collect()
+        rt.state
+            .explorer
+            .active()
+            .visible()
+            .map(|e| e.name.clone())
+            .collect()
     }
 
     #[test]
@@ -252,8 +385,14 @@ mod tests {
         idle(&mut rt);
         rt.state.dispatch(Command::Paste);
         idle(&mut rt);
-        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "A");
-        assert!(names(&rt).contains(&"a.txt".to_string()), "the tab refreshed by itself");
+        assert_eq!(
+            std::fs::read_to_string(work.join("dst/a.txt")).unwrap(),
+            "A"
+        );
+        assert!(
+            names(&rt).contains(&"a.txt".to_string()),
+            "the tab refreshed by itself"
+        );
         assert!(work.join("a.txt").exists());
         rt.state.dispatch(Command::Undo);
         idle(&mut rt);
@@ -286,15 +425,25 @@ mod tests {
         idle(&mut rt);
         rt.state.dispatch(Command::Paste);
         idle(&mut rt);
-        assert!(rt.state.conflict.is_some(), "the banner is up and the copy is waiting");
+        assert!(
+            rt.state.conflict.is_some(),
+            "the banner is up and the copy is waiting"
+        );
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         click(&mut rt, "cf-replace");
         idle(&mut rt);
-        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "A");
+        assert_eq!(
+            std::fs::read_to_string(work.join("dst/a.txt")).unwrap(),
+            "A"
+        );
         rt.state.dispatch(Command::Undo);
         idle(&mut rt);
-        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "OLD", "undo brings the replaced file back");
+        assert_eq!(
+            std::fs::read_to_string(work.join("dst/a.txt")).unwrap(),
+            "OLD",
+            "undo brings the replaced file back"
+        );
     }
 
     #[test]
@@ -309,8 +458,14 @@ mod tests {
         idle(&mut rt);
         click(&mut rt, "cf-cancel");
         idle(&mut rt);
-        assert_eq!(std::fs::read_to_string(work.join("dst/a.txt")).unwrap(), "OLD");
-        assert!(rt.state.jobs.is_empty() && rt.state.notice.is_none(), "cancelling is not an error");
+        assert_eq!(
+            std::fs::read_to_string(work.join("dst/a.txt")).unwrap(),
+            "OLD"
+        );
+        assert!(
+            rt.state.jobs.is_empty() && rt.state.notice.is_none(),
+            "cancelling is not an error"
+        );
     }
 
     #[test]
@@ -353,7 +508,13 @@ mod tests {
         rt.state.dispatch(Command::BeginRename);
         rt.state.dispatch(Command::CommitRename("b.txt".into()));
         idle(&mut rt);
-        assert!(rt.state.notice.as_deref().unwrap_or("").contains("already exists"));
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .unwrap_or("")
+                .contains("already exists")
+        );
         assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "A");
         assert_eq!(std::fs::read_to_string(work.join("b.txt")).unwrap(), "B");
     }
@@ -374,7 +535,15 @@ mod tests {
         let mut app = App::new(work.clone(), Settings::default());
         app.show_sync(work.clone());
         app.attach(std::sync::Arc::new(|| {}));
-        let mut rt = Runtime::new(app, view::view, (1000.0, 640.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            app,
+            view::view,
+            (1000.0, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.frame(0.0);
         (rt, work)
     }
@@ -439,6 +608,120 @@ mod tests {
         rt.state.dispatch(Command::Navigate(work.join("gone")));
         wait_until(&mut rt, "gone to load", |s| has(s, "f.txt"));
         std::fs::remove_dir_all(work.join("gone")).unwrap();
-        wait_until(&mut rt, "an error for the missing folder", |s| s.explorer.active().error.is_some());
+        wait_until(&mut rt, "an error for the missing folder", |s| {
+            s.explorer.active().error.is_some()
+        });
+    }
+
+    // ---- context menu, zip, copy as path, properties
+
+    fn entry_id(rt: &Runtime<App>, name: &str) -> trailmix_core::EntryId {
+        trailmix_core::EntryId::of(&rt.state.explorer.active().path().join(name))
+    }
+
+    #[test]
+    fn right_clicking_a_file_selects_it_and_opens_the_menu_and_escape_closes_it() {
+        use trailmix_explorer::menu::MenuAction;
+        let (mut rt, _work) = ops_runtime();
+        let key = format!("{:x}", entry_id(&rt, "a.txt").0);
+        let (x, y) = rt.find(&key).expect("row for a.txt");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let m = rt.state.menu.as_ref().expect("menu opened");
+        assert!(m.items.iter().any(|i| matches!(
+            i,
+            trailmix_explorer::menu::MenuItem::Action {
+                action: MenuAction::CopyPath,
+                enabled: true,
+                ..
+            }
+        )));
+        assert!(m.items.iter().any(|i| matches!(
+            i,
+            trailmix_explorer::menu::MenuItem::Action {
+                action: MenuAction::Compress,
+                enabled: true,
+                ..
+            }
+        )));
+        assert_eq!(rt.state.explorer.active().selected_paths().len(), 1);
+        rt.state.close_menu();
+        assert!(rt.state.menu.is_none());
+    }
+
+    #[test]
+    fn copy_as_path_puts_the_path_on_the_clipboard() {
+        use trailmix_explorer::menu::MenuAction;
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.menu_pick(MenuAction::CopyPath);
+        assert_eq!(
+            rt.state.take_clipboard().as_deref(),
+            Some(work.join("a.txt").to_string_lossy().as_ref())
+        );
+        assert!(rt.state.take_clipboard().is_none(), "taken once");
+    }
+
+    #[test]
+    fn compress_then_extract_round_trips_and_undo_removes_the_zip() {
+        use trailmix_explorer::menu::MenuAction;
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        rt.state.menu_pick(MenuAction::Compress);
+        idle(&mut rt);
+        let zip = std::fs::read_dir(&work)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|x| x == "zip"))
+            .expect("a zip was created");
+        assert!(names(&rt).contains(&zip.file_name().unwrap().to_string_lossy().to_string()));
+        // Extract it into its own folder.
+        rt.state
+            .dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                &zip,
+            ))));
+        rt.state.menu_pick(MenuAction::Extract);
+        idle(&mut rt);
+        let stem = zip.file_stem().unwrap().to_string_lossy().to_string();
+        assert_eq!(
+            std::fs::read_to_string(work.join(&stem).join("a.txt")).unwrap(),
+            "A"
+        );
+        assert_eq!(
+            std::fs::read_to_string(work.join(&stem).join("b.txt")).unwrap(),
+            "B"
+        );
+        // Undo the extraction, then the compression.
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(!work.join(&stem).exists());
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(!zip.exists());
+        assert!(
+            work.join("a.txt").exists() && work.join("b.txt").exists(),
+            "originals are untouched"
+        );
+    }
+
+    #[test]
+    fn properties_fill_in_and_close() {
+        use trailmix_explorer::menu::MenuAction;
+        let (mut rt, _work) = ops_runtime();
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        rt.state.menu_pick(MenuAction::Properties);
+        for _ in 0..400 {
+            rt.state.drain();
+            if rt.state.props.as_ref().is_some_and(|p| p.details.done) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let p = rt.state.props.as_ref().expect("panel");
+        assert!(p.details.done);
+        assert_eq!(p.details.size, 2);
+        rt.state.close_properties();
+        assert!(rt.state.props.is_none());
     }
 }

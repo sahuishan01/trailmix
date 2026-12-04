@@ -10,14 +10,25 @@ fn dir(name: &str) -> Entry {
 }
 fn ent(name: &str, kind: EntryKind) -> Entry {
     let path = PathBuf::from("/r").join(name);
-    Entry { id: EntryId::of(&path), path, name: name.into(), kind, is_symlink: false, hidden: false, size: 0, modified: None }
+    Entry {
+        id: EntryId::of(&path),
+        path,
+        name: name.into(),
+        kind,
+        is_symlink: false,
+        hidden: false,
+        size: 0,
+        modified: None,
+    }
 }
 fn id(name: &str) -> EntryId {
     EntryId::of(&PathBuf::from("/r").join(name))
 }
 fn gen_of(fx: &[Effect]) -> (TabId, u64) {
     match &fx[0] {
-        Effect::List { tab, generation, .. } => (*tab, *generation),
+        Effect::List {
+            tab, generation, ..
+        } => (*tab, *generation),
         e => panic!("expected a listing, got {e:?}"),
     }
 }
@@ -65,7 +76,10 @@ fn chunks_append_and_a_refresh_keeps_selection_even_before_the_chunk_arrives() {
     ex.update(Command::Select(Select::Only(id("c"))));
     let (tab, g) = gen_of(&ex.update(Command::Refresh));
     ex.apply_listing(tab, g, vec![file("a")], true, false);
-    assert!(ex.active().selection.contains(&id("c")), "c has not streamed in yet");
+    assert!(
+        ex.active().selection.contains(&id("c")),
+        "c has not streamed in yet"
+    );
     ex.apply_listing(tab, g, vec![file("b"), file("c")], false, true);
     assert_eq!(names(&ex), ["a", "b", "c"]);
     assert!(ex.active().selection.contains(&id("c")));
@@ -93,10 +107,16 @@ fn history_back_forward_up_and_branching() {
     assert_eq!(ex.active().path(), Path::new("/r/x/y"));
     ex.update(Command::Back);
     ex.update(Command::Navigate("/r/other".into()));
-    assert!(!ex.active().can_forward(), "navigating drops the forward history");
+    assert!(
+        !ex.active().can_forward(),
+        "navigating drops the forward history"
+    );
     ex.update(Command::Up);
     assert_eq!(ex.active().path(), Path::new("/r"));
-    assert!(ex.update(Command::Navigate("/r".into())).is_empty(), "same path is a no-op");
+    assert!(
+        ex.update(Command::Navigate("/r".into())).is_empty(),
+        "same path is a no-op"
+    );
 }
 
 #[test]
@@ -137,7 +157,10 @@ fn single_toggle_and_range_selection() {
     let mut ex = loaded(vec![file("a"), file("b"), file("c"), file("d")]);
     ex.update(Command::Select(Select::Only(id("b"))));
     ex.update(Command::Select(Select::RangeTo(id("d"))));
-    assert_eq!(ex.active().selection, HashSet::from([id("b"), id("c"), id("d")]));
+    assert_eq!(
+        ex.active().selection,
+        HashSet::from([id("b"), id("c"), id("d")])
+    );
     ex.update(Command::Select(Select::Toggle(id("c"))));
     assert!(!ex.active().selection.contains(&id("c")));
     ex.update(Command::Select(Select::Clear));
@@ -149,24 +172,56 @@ fn single_toggle_and_range_selection() {
 #[test]
 fn keyboard_move_and_extend() {
     let mut ex = loaded(vec![file("a"), file("b"), file("c")]);
-    ex.update(Command::Select(Select::Move { delta: 1, extend: false }));
-    assert_eq!(ex.active().focus(), Some(id("a")), "first move lands on the first row");
-    ex.update(Command::Select(Select::Move { delta: 1, extend: true }));
-    ex.update(Command::Select(Select::Move { delta: 1, extend: true }));
-    assert_eq!(ex.active().selection, HashSet::from([id("a"), id("b"), id("c")]));
-    ex.update(Command::Select(Select::Move { delta: 5, extend: false }));
-    assert_eq!((ex.active().focus(), ex.active().selection.len()), (Some(id("c")), 1), "clamped at the end");
-    ex.update(Command::Select(Select::Move { delta: -1, extend: false }));
+    ex.update(Command::Select(Select::Move {
+        delta: 1,
+        extend: false,
+    }));
+    assert_eq!(
+        ex.active().focus(),
+        Some(id("a")),
+        "first move lands on the first row"
+    );
+    ex.update(Command::Select(Select::Move {
+        delta: 1,
+        extend: true,
+    }));
+    ex.update(Command::Select(Select::Move {
+        delta: 1,
+        extend: true,
+    }));
+    assert_eq!(
+        ex.active().selection,
+        HashSet::from([id("a"), id("b"), id("c")])
+    );
+    ex.update(Command::Select(Select::Move {
+        delta: 5,
+        extend: false,
+    }));
+    assert_eq!(
+        (ex.active().focus(), ex.active().selection.len()),
+        (Some(id("c")), 1),
+        "clamped at the end"
+    );
+    ex.update(Command::Select(Select::Move {
+        delta: -1,
+        extend: false,
+    }));
     assert_eq!(ex.active().focus(), Some(id("b")));
 }
 
 #[test]
 fn moving_up_with_nothing_focused_lands_on_the_last_row_and_empty_lists_are_safe() {
     let mut ex = loaded(vec![file("a"), file("b")]);
-    ex.update(Command::Select(Select::Move { delta: -1, extend: false }));
+    ex.update(Command::Select(Select::Move {
+        delta: -1,
+        extend: false,
+    }));
     assert_eq!(ex.active().focus(), Some(id("b")));
     let mut empty = loaded(vec![]);
-    empty.update(Command::Select(Select::Move { delta: 1, extend: true }));
+    empty.update(Command::Select(Select::Move {
+        delta: 1,
+        extend: true,
+    }));
     assert!(empty.active().selection.is_empty());
 }
 
@@ -188,11 +243,19 @@ fn sort_toggles_direction_and_resets_on_a_new_key() {
 
 #[test]
 fn filter_narrows_the_view_and_prunes_selection() {
-    let mut ex = loaded(vec![file("Report.txt"), file("notes.md"), file("report2.txt")]);
+    let mut ex = loaded(vec![
+        file("Report.txt"),
+        file("notes.md"),
+        file("report2.txt"),
+    ]);
     ex.update(Command::Select(Select::All));
     ex.update(Command::SetFilter("REPORT".into()));
     assert_eq!(names(&ex), ["Report.txt", "report2.txt"]);
-    assert_eq!(ex.active().selection.len(), 2, "hidden-by-filter items are deselected");
+    assert_eq!(
+        ex.active().selection.len(),
+        2,
+        "hidden-by-filter items are deselected"
+    );
     ex.update(Command::SetFilter(String::new()));
     assert_eq!(ex.active().visible_len(), 3);
 }
@@ -201,19 +264,34 @@ fn filter_narrows_the_view_and_prunes_selection() {
 fn toggle_hidden_asks_for_a_fresh_listing() {
     let mut ex = loaded(vec![file("a")]);
     let fx = ex.update(Command::ToggleHidden);
-    assert!(matches!(&fx[0], Effect::List { show_hidden: true, .. }));
+    assert!(matches!(
+        &fx[0],
+        Effect::List {
+            show_hidden: true,
+            ..
+        }
+    ));
 }
 
 #[test]
 fn open_enters_folders_and_reports_files() {
     let mut ex = loaded(vec![dir("d"), file("f")]);
-    assert!(ex.update(Command::OpenFocused).is_empty(), "nothing focused");
+    assert!(
+        ex.update(Command::OpenFocused).is_empty(),
+        "nothing focused"
+    );
     ex.update(Command::Select(Select::Only(id("f"))));
-    assert_eq!(ex.update(Command::OpenFocused), vec![Effect::Open("/r/f".into())]);
+    assert_eq!(
+        ex.update(Command::OpenFocused),
+        vec![Effect::Open("/r/f".into())]
+    );
     ex.update(Command::Select(Select::Only(id("d"))));
     let fx = ex.update(Command::OpenFocused);
     assert!(matches!(&fx[0], Effect::List { path, .. } if path == Path::new("/r/d")));
-    assert!(ex.active().selection.is_empty(), "a new folder starts with a clean selection");
+    assert!(
+        ex.active().selection.is_empty(),
+        "a new folder starts with a clean selection"
+    );
 }
 
 #[test]
@@ -232,7 +310,10 @@ fn a_failed_listing_shows_the_error_and_is_cleared_by_the_next_request() {
     ex.update(Command::Refresh);
     assert!(ex.active().error.is_none());
     ex.apply_error(tab, g, "late".into());
-    assert!(ex.active().error.is_none(), "an error from a superseded request is ignored");
+    assert!(
+        ex.active().error.is_none(),
+        "an error from a superseded request is ignored"
+    );
 }
 
 /// Not a pass/fail check of speed, a measurement: run with
@@ -242,7 +323,9 @@ fn a_failed_listing_shows_the_error_and_is_cleared_by_the_next_request() {
 fn measure_streaming_100k_entries() {
     let (mut ex, fx) = Explorer::new("/r".into(), false);
     let (tab, g) = gen_of(&fx);
-    let all: Vec<Entry> = (0..100_000).map(|i| file(&format!("file{i}.txt"))).collect();
+    let all: Vec<Entry> = (0..100_000)
+        .map(|i| file(&format!("file{i}.txt")))
+        .collect();
     let t = std::time::Instant::now();
     let chunks: Vec<_> = all.chunks(500).map(|c| c.to_vec()).collect();
     let n = chunks.len();
@@ -261,14 +344,30 @@ fn copy_then_paste_keeps_the_clipboard_and_cut_then_paste_spends_it() {
     ex.update(Command::Copy);
     ex.update(Command::Navigate("/elsewhere".into()));
     let fx = ex.update(Command::Paste);
-    assert_eq!(fx, vec![Effect::Paste { sources: vec!["/r/a".into(), "/r/c".into()], dest: "/elsewhere".into(), cut: false }]);
-    assert!(!ex.update(Command::Paste).is_empty(), "a copy can be pasted again");
+    assert_eq!(
+        fx,
+        vec![Effect::Paste {
+            sources: vec!["/r/a".into(), "/r/c".into()],
+            dest: "/elsewhere".into(),
+            cut: false
+        }]
+    );
+    assert!(
+        !ex.update(Command::Paste).is_empty(),
+        "a copy can be pasted again"
+    );
     let (tab, g) = gen_of(&ex.update(Command::Back));
     ex.apply_listing(tab, g, vec![file("a"), file("b"), file("c")], true, true);
     ex.update(Command::Select(Select::Only(id("b"))));
     ex.update(Command::Cut);
-    assert!(matches!(&ex.update(Command::Paste)[0], Effect::Paste { cut: true, .. }));
-    assert!(ex.update(Command::Paste).is_empty(), "a cut is spent once pasted");
+    assert!(matches!(
+        &ex.update(Command::Paste)[0],
+        Effect::Paste { cut: true, .. }
+    ));
+    assert!(
+        ex.update(Command::Paste).is_empty(),
+        "a cut is spent once pasted"
+    );
 }
 
 #[test]
@@ -279,7 +378,10 @@ fn copy_with_nothing_selected_keeps_the_old_clipboard_and_paste_with_none_does_n
     ex.update(Command::Copy);
     ex.update(Command::Select(Select::Clear));
     ex.update(Command::Copy);
-    assert_eq!(ex.clipboard.as_ref().unwrap().paths, vec![PathBuf::from("/r/a")]);
+    assert_eq!(
+        ex.clipboard.as_ref().unwrap().paths,
+        vec![PathBuf::from("/r/a")]
+    );
 }
 
 #[test]
@@ -287,7 +389,10 @@ fn trash_needs_a_selection() {
     let mut ex = loaded(vec![file("a"), file("b")]);
     assert!(ex.update(Command::Trash).is_empty());
     ex.update(Command::Select(Select::All));
-    assert_eq!(ex.update(Command::Trash), vec![Effect::Trash(vec!["/r/a".into(), "/r/b".into()])]);
+    assert_eq!(
+        ex.update(Command::Trash),
+        vec![Effect::Trash(vec!["/r/a".into(), "/r/b".into()])]
+    );
 }
 
 #[test]
@@ -298,10 +403,19 @@ fn rename_flow_commit_cancel_and_unchanged_name() {
     ex.update(Command::Select(Select::Only(id("a"))));
     ex.update(Command::BeginRename);
     assert_eq!(ex.active().renaming, Some(id("a")));
-    assert!(ex.update(Command::CommitRename("a".into())).is_empty(), "same name: nothing to do");
+    assert!(
+        ex.update(Command::CommitRename("a".into())).is_empty(),
+        "same name: nothing to do"
+    );
     assert!(ex.active().renaming.is_none());
     ex.update(Command::BeginRename);
-    assert_eq!(ex.update(Command::CommitRename("z".into())), vec![Effect::Rename { path: "/r/a".into(), new_name: "z".into() }]);
+    assert_eq!(
+        ex.update(Command::CommitRename("z".into())),
+        vec![Effect::Rename {
+            path: "/r/a".into(),
+            new_name: "z".into()
+        }]
+    );
     ex.update(Command::BeginRename);
     ex.update(Command::CancelRename);
     assert!(ex.active().renaming.is_none());
@@ -333,7 +447,12 @@ fn renaming_closes_if_the_entry_disappears() {
 #[test]
 fn new_folder_then_reveal_selects_it_and_opens_the_editor_once_listed() {
     let mut ex = loaded(vec![file("a")]);
-    assert_eq!(ex.update(Command::NewFolder), vec![Effect::NewFolder { parent: "/r".into() }]);
+    assert_eq!(
+        ex.update(Command::NewFolder),
+        vec![Effect::NewFolder {
+            parent: "/r".into()
+        }]
+    );
     let (tab, g) = gen_of(&ex.update(Command::RevealAndRename("/r/New folder".into())));
     ex.apply_listing(tab, g, vec![file("a"), dir("New folder")], true, true);
     assert_eq!(ex.active().renaming, Some(id("New folder")));
@@ -352,7 +471,9 @@ mod menu_tests {
 
     fn enabled(items: &[MenuItem], a: MenuAction) -> Option<bool> {
         items.iter().find_map(|i| match i {
-            MenuItem::Action { action, enabled, .. } if *action == a => Some(*enabled),
+            MenuItem::Action {
+                action, enabled, ..
+            } if *action == a => Some(*enabled),
             _ => None,
         })
     }
@@ -372,10 +493,24 @@ mod menu_tests {
         let m = ex.context_menu(Target::Entry(id("b")));
         assert_eq!(ex.active().selection.len(), 3);
         for single in [MenuAction::Open, MenuAction::Rename, MenuAction::OpenWith] {
-            assert_eq!(enabled(&m, single), Some(false), "{single:?} needs exactly one item");
+            assert_eq!(
+                enabled(&m, single),
+                Some(false),
+                "{single:?} needs exactly one item"
+            );
         }
-        for many in [MenuAction::Cut, MenuAction::Copy, MenuAction::CopyPath, MenuAction::Trash, MenuAction::Compress] {
-            assert_eq!(enabled(&m, many), Some(true), "{many:?} works on a selection");
+        for many in [
+            MenuAction::Cut,
+            MenuAction::Copy,
+            MenuAction::CopyPath,
+            MenuAction::Trash,
+            MenuAction::Compress,
+        ] {
+            assert_eq!(
+                enabled(&m, many),
+                Some(true),
+                "{many:?} works on a selection"
+            );
         }
     }
 
@@ -383,21 +518,48 @@ mod menu_tests {
     fn folders_offer_open_in_new_tab_files_offer_open_with_and_zips_offer_extract() {
         let mut ex = loaded(vec![dir("d"), file("f.txt"), file("pack.ZIP")]);
         let m = ex.context_menu(Target::Entry(id("d")));
-        assert_eq!((enabled(&m, MenuAction::OpenInNewTab), enabled(&m, MenuAction::OpenWith), enabled(&m, MenuAction::Extract)), (Some(true), Some(false), Some(false)));
+        assert_eq!(
+            (
+                enabled(&m, MenuAction::OpenInNewTab),
+                enabled(&m, MenuAction::OpenWith),
+                enabled(&m, MenuAction::Extract)
+            ),
+            (Some(true), Some(false), Some(false))
+        );
         let m = ex.context_menu(Target::Entry(id("f.txt")));
-        assert_eq!((enabled(&m, MenuAction::OpenInNewTab), enabled(&m, MenuAction::OpenWith), enabled(&m, MenuAction::Extract)), (Some(false), Some(true), Some(false)));
+        assert_eq!(
+            (
+                enabled(&m, MenuAction::OpenInNewTab),
+                enabled(&m, MenuAction::OpenWith),
+                enabled(&m, MenuAction::Extract)
+            ),
+            (Some(false), Some(true), Some(false))
+        );
         let m = ex.context_menu(Target::Entry(id("pack.ZIP")));
-        assert_eq!(enabled(&m, MenuAction::Extract), Some(true), "the extension check ignores case");
+        assert_eq!(
+            enabled(&m, MenuAction::Extract),
+            Some(true),
+            "the extension check ignores case"
+        );
     }
 
     #[test]
     fn paste_is_enabled_only_with_something_on_the_clipboard() {
         let mut ex = loaded(vec![file("a")]);
-        assert_eq!(enabled(&ex.context_menu(Target::Background), MenuAction::Paste), Some(false));
+        assert_eq!(
+            enabled(&ex.context_menu(Target::Background), MenuAction::Paste),
+            Some(false)
+        );
         ex.update(Command::Select(Select::Only(id("a"))));
         ex.update(Command::Copy);
-        assert_eq!(enabled(&ex.context_menu(Target::Background), MenuAction::Paste), Some(true));
-        assert_eq!(enabled(&ex.context_menu(Target::Entry(id("a"))), MenuAction::Paste), Some(true));
+        assert_eq!(
+            enabled(&ex.context_menu(Target::Background), MenuAction::Paste),
+            Some(true)
+        );
+        assert_eq!(
+            enabled(&ex.context_menu(Target::Entry(id("a"))), MenuAction::Paste),
+            Some(true)
+        );
     }
 
     #[test]
@@ -407,14 +569,28 @@ mod menu_tests {
         let m = ex.context_menu(Target::Background);
         assert!(ex.active().selection.is_empty());
         assert_eq!(enabled(&m, MenuAction::NewFolder), Some(true));
-        assert_eq!(enabled(&m, MenuAction::Rename), None, "no item actions without an item");
+        assert_eq!(
+            enabled(&m, MenuAction::Rename),
+            None,
+            "no item actions without an item"
+        );
     }
 
     #[test]
     fn delete_is_the_only_danger_item() {
         let mut ex = loaded(vec![file("a")]);
         let m = ex.context_menu(Target::Entry(id("a")));
-        let dangerous: Vec<_> = m.iter().filter_map(|i| match i { MenuItem::Action { action, danger: true, .. } => Some(*action), _ => None }).collect();
+        let dangerous: Vec<_> = m
+            .iter()
+            .filter_map(|i| match i {
+                MenuItem::Action {
+                    action,
+                    danger: true,
+                    ..
+                } => Some(*action),
+                _ => None,
+            })
+            .collect();
         assert_eq!(dangerous, [MenuAction::Trash]);
     }
 
@@ -422,22 +598,49 @@ mod menu_tests {
     fn actions_become_the_expected_effects() {
         let mut ex = loaded(vec![dir("d"), file("a b.txt"), file("pack.zip")]);
         ex.context_menu(Target::Entry(id("a b.txt")));
-        assert_eq!(ex.menu_action(MenuAction::CopyPath), vec![Effect::CopyText("/r/a b.txt".into())]);
-        assert_eq!(ex.menu_action(MenuAction::Compress), vec![Effect::Compress { sources: vec!["/r/a b.txt".into()], dest_dir: "/r".into() }]);
-        assert_eq!(ex.menu_action(MenuAction::Properties), vec![Effect::Properties(vec!["/r/a b.txt".into()])]);
+        assert_eq!(
+            ex.menu_action(MenuAction::CopyPath),
+            vec![Effect::CopyText("/r/a b.txt".into())]
+        );
+        assert_eq!(
+            ex.menu_action(MenuAction::Compress),
+            vec![Effect::Compress {
+                sources: vec!["/r/a b.txt".into()],
+                dest_dir: "/r".into()
+            }]
+        );
+        assert_eq!(
+            ex.menu_action(MenuAction::Properties),
+            vec![Effect::Properties(vec!["/r/a b.txt".into()])]
+        );
         assert!(ex.menu_action(MenuAction::Extract).is_empty(), "not a zip");
         ex.context_menu(Target::Entry(id("pack.zip")));
-        assert_eq!(ex.menu_action(MenuAction::Extract), vec![Effect::Extract { zip: "/r/pack.zip".into() }]);
+        assert_eq!(
+            ex.menu_action(MenuAction::Extract),
+            vec![Effect::Extract {
+                zip: "/r/pack.zip".into()
+            }]
+        );
         ex.context_menu(Target::Background);
-        assert_eq!(ex.menu_action(MenuAction::CopyPath), vec![Effect::CopyText("/r".into())], "no selection means this folder");
-        assert_eq!(ex.menu_action(MenuAction::Properties), vec![Effect::Properties(vec!["/r".into()])]);
+        assert_eq!(
+            ex.menu_action(MenuAction::CopyPath),
+            vec![Effect::CopyText("/r".into())],
+            "no selection means this folder"
+        );
+        assert_eq!(
+            ex.menu_action(MenuAction::Properties),
+            vec![Effect::Properties(vec!["/r".into()])]
+        );
     }
 
     #[test]
     fn copy_path_joins_several_paths_one_per_line() {
         let mut ex = loaded(vec![file("a"), file("b")]);
         ex.update(Command::Select(Select::All));
-        assert_eq!(ex.update(Command::CopyPath), vec![Effect::CopyText("/r/a\n/r/b".into())]);
+        assert_eq!(
+            ex.update(Command::CopyPath),
+            vec![Effect::CopyText("/r/a\n/r/b".into())]
+        );
     }
 
     #[test]

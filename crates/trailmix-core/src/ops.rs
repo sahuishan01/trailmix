@@ -68,7 +68,10 @@ impl std::fmt::Display for OpError {
 impl std::error::Error for OpError {}
 
 fn io_err<T>(path: &Path, r: io::Result<T>) -> Result<T, OpError> {
-    r.map_err(|source| OpError::Io { path: path.to_path_buf(), source })
+    r.map_err(|source| OpError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// One reversible step. A user action may record several.
@@ -94,7 +97,9 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     if name == "." || name == ".." {
         return Err("That name is reserved".into());
     }
-    if let Some(c) = name.chars().find(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()) {
+    if let Some(c) = name.chars().find(|c| {
+        matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
+    }) {
         return Err(format!("The name cannot contain `{c}`"));
     }
     if name.ends_with('.') || name.ends_with(' ') {
@@ -102,8 +107,8 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     }
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
     const RESERVED: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
-        "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     if RESERVED.contains(&stem.as_str()) {
         return Err(format!("`{stem}` is a reserved name on Windows"));
@@ -132,14 +137,17 @@ fn exists(p: &Path) -> bool {
 }
 
 fn name_of(p: &Path) -> Result<&std::ffi::OsStr, OpError> {
-    p.file_name().ok_or_else(|| OpError::Invalid(format!("{} has no file name", p.display())))
+    p.file_name()
+        .ok_or_else(|| OpError::Invalid(format!("{} has no file name", p.display())))
 }
 
 // ---------------------------------------------------------------- simple operations
 
 pub fn rename(path: &Path, new_name: &str) -> Result<Undo, OpError> {
     validate_name(new_name).map_err(OpError::Invalid)?;
-    let parent = path.parent().ok_or_else(|| OpError::Invalid("cannot rename a root".into()))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| OpError::Invalid("cannot rename a root".into()))?;
     let target = parent.join(new_name);
     if target == path {
         return Err(OpError::Invalid("That is already the name".into()));
@@ -149,7 +157,10 @@ pub fn rename(path: &Path, new_name: &str) -> Result<Undo, OpError> {
         return Err(OpError::Invalid(format!("`{new_name}` already exists")));
     }
     io_err(path, fs::rename(path, &target))?;
-    Ok(Undo::MoveBack { from: target, to: path.to_path_buf() })
+    Ok(Undo::MoveBack {
+        from: target,
+        to: path.to_path_buf(),
+    })
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -167,14 +178,24 @@ pub fn create_dir(parent: &Path, base: &str) -> Result<(PathBuf, Undo), OpError>
     Ok((p.clone(), Undo::RemoveCreated(p)))
 }
 
-pub fn trash_all(paths: &[PathBuf], backend: &dyn TrashBackend, cancel: &AtomicBool) -> Result<Undos, (Undos, OpError)> {
+pub fn trash_all(
+    paths: &[PathBuf],
+    backend: &dyn TrashBackend,
+    cancel: &AtomicBool,
+) -> Result<Undos, (Undos, OpError)> {
     let mut done = Undos::new();
     for p in paths {
         if cancel.load(Ordering::Relaxed) {
             return Err((done, OpError::Cancelled));
         }
         if let Err(e) = backend.trash(p) {
-            return Err((done, OpError::Io { path: p.clone(), source: e }));
+            return Err((
+                done,
+                OpError::Io {
+                    path: p.clone(),
+                    source: e,
+                },
+            ));
         }
         done.push(Undo::RestoreTrashed(p.clone()));
     }
@@ -185,14 +206,20 @@ pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
     match step {
         Undo::MoveBack { from, to } => {
             if exists(to) {
-                return Err(OpError::Invalid(format!("{} already exists, so the change cannot be undone", to.display())));
+                return Err(OpError::Invalid(format!(
+                    "{} already exists, so the change cannot be undone",
+                    to.display()
+                )));
             }
             move_path(from, to, &AtomicBool::new(false), &mut |_| {})
         }
         Undo::RemoveCreated(p) => io_err(p, backend.trash(p)),
         Undo::RestoreTrashed(p) => {
             if exists(p) {
-                return Err(OpError::Invalid(format!("{} already exists, so it cannot be restored", p.display())));
+                return Err(OpError::Invalid(format!(
+                    "{} already exists, so it cannot be restored",
+                    p.display()
+                )));
             }
             io_err(p, backend.restore(p))
         }
@@ -205,17 +232,24 @@ pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
 /// newest item at a path. So when a created item must be removed and an older one restored at
 /// the same path, the created item is first moved aside, then the old one is restored, then the
 /// aside item goes to the trash: otherwise the restore would bring back the copy.
-pub fn undo_steps(steps: &[Undo], backend: &dyn TrashBackend, cancel: &AtomicBool) -> Result<(), OpError> {
+pub fn undo_steps(
+    steps: &[Undo],
+    backend: &dyn TrashBackend,
+    cancel: &AtomicBool,
+) -> Result<(), OpError> {
     let mut i = steps.len();
     while i > 0 {
         i -= 1;
         if cancel.load(Ordering::Relaxed) {
             return Err(OpError::Cancelled);
         }
-        if let (Undo::RemoveCreated(p), Some(Undo::RestoreTrashed(q))) = (&steps[i], i.checked_sub(1).map(|j| &steps[j]))
+        if let (Undo::RemoveCreated(p), Some(Undo::RestoreTrashed(q))) =
+            (&steps[i], i.checked_sub(1).map(|j| &steps[j]))
             && p == q
         {
-            let parent = p.parent().ok_or_else(|| OpError::Invalid("cannot undo at a root".into()))?;
+            let parent = p
+                .parent()
+                .ok_or_else(|| OpError::Invalid("cannot undo at a root".into()))?;
             let aside = unique_path(parent, ".trailmix-undo");
             io_err(p, fs::rename(p, &aside))?;
             io_err(p, backend.restore(p))?;
@@ -232,16 +266,27 @@ pub fn undo_steps(steps: &[Undo], backend: &dyn TrashBackend, cancel: &AtomicBoo
 
 fn total_bytes(p: &Path) -> u64 {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::read_dir(p).map(|rd| rd.flatten().map(|e| total_bytes(&e.path())).sum()).unwrap_or(0),
+        Ok(m) if m.is_dir() => fs::read_dir(p)
+            .map(|rd| rd.flatten().map(|e| total_bytes(&e.path())).sum())
+            .unwrap_or(0),
         Ok(m) if m.is_file() => m.len(),
         _ => 0,
     }
 }
 
 fn check_not_into_self(src: &Path, dest_dir: &Path) -> Result<(), OpError> {
-    let (Ok(s), Ok(d)) = (fs::canonicalize(src), fs::canonicalize(dest_dir)) else { return Ok(()) };
-    if fs::symlink_metadata(src).map(|m| m.is_dir()).unwrap_or(false) && d.starts_with(&s) {
-        return Err(OpError::Invalid(format!("Cannot put `{}` inside itself", src.display())));
+    let (Ok(s), Ok(d)) = (fs::canonicalize(src), fs::canonicalize(dest_dir)) else {
+        return Ok(());
+    };
+    if fs::symlink_metadata(src)
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+        && d.starts_with(&s)
+    {
+        return Err(OpError::Invalid(format!(
+            "Cannot put `{}` inside itself",
+            src.display()
+        )));
     }
     Ok(())
 }
@@ -254,11 +299,20 @@ struct Run<'a, 'b> {
 
 impl Run<'_, '_> {
     fn check_cancel(&self) -> Result<(), OpError> {
-        if self.ctl.cancel.load(Ordering::Relaxed) { Err(OpError::Cancelled) } else { Ok(()) }
+        if self.ctl.cancel.load(Ordering::Relaxed) {
+            Err(OpError::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     /// Decides where `src` lands in `dest_dir`: `Ok(None)` means skip.
-    fn destination(&mut self, src: &Path, dest_dir: &Path, moving: bool) -> Result<Option<PathBuf>, OpError> {
+    fn destination(
+        &mut self,
+        src: &Path,
+        dest_dir: &Path,
+        moving: bool,
+    ) -> Result<Option<PathBuf>, OpError> {
         let name = name_of(src)?.to_string_lossy().into_owned();
         let target = dest_dir.join(&name);
         if !exists(&target) {
@@ -266,9 +320,16 @@ impl Run<'_, '_> {
         }
         // Pasting a copy next to the original is not a conflict: it makes "name (2)".
         if target == src {
-            return Ok(if moving { None } else { Some(unique_path(dest_dir, &name)) });
+            return Ok(if moving {
+                None
+            } else {
+                Some(unique_path(dest_dir, &name))
+            });
         }
-        match (self.ctl.resolve)(&Conflict { src, existing: &target }) {
+        match (self.ctl.resolve)(&Conflict {
+            src,
+            existing: &target,
+        }) {
             Resolution::Cancel => Err(OpError::Cancelled),
             Resolution::Skip => Ok(None),
             Resolution::KeepBoth => Ok(Some(unique_path(dest_dir, &name))),
@@ -287,7 +348,10 @@ impl Run<'_, '_> {
             copy_symlink(src, dest)?;
         } else if meta.is_dir() {
             io_err(dest, fs::create_dir(dest))?;
-            let mut names: Vec<_> = io_err(src, fs::read_dir(src))?.flatten().map(|e| e.file_name()).collect();
+            let mut names: Vec<_> = io_err(src, fs::read_dir(src))?
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
             names.sort();
             for n in names {
                 self.copy_tree(&src.join(&n), &dest.join(&n))?;
@@ -302,7 +366,13 @@ impl Run<'_, '_> {
 
     fn copy_file(&mut self, src: &Path, dest: &Path, meta: &fs::Metadata) -> Result<(), OpError> {
         let mut input = io_err(src, fs::File::open(src))?;
-        let mut output = io_err(dest, fs::OpenOptions::new().write(true).create_new(true).open(dest))?;
+        let mut output = io_err(
+            dest,
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dest),
+        )?;
         self.prog.current = src.to_path_buf();
         let mut buf = vec![0u8; 256 * 1024];
         let result = (|| -> Result<(), OpError> {
@@ -324,7 +394,10 @@ impl Run<'_, '_> {
             return Err(e);
         }
         let _ = fs::set_permissions(dest, meta.permissions());
-        if let (Ok(t), Ok(f)) = (meta.modified(), fs::OpenOptions::new().write(true).open(dest)) {
+        if let (Ok(t), Ok(f)) = (
+            meta.modified(),
+            fs::OpenOptions::new().write(true).open(dest),
+        ) {
             let _ = f.set_modified(t);
         }
         Ok(())
@@ -341,26 +414,55 @@ fn copy_symlink(src: &Path, dest: &Path) -> Result<(), OpError> {
 fn copy_symlink(src: &Path, dest: &Path) -> Result<(), OpError> {
     let target = io_err(src, fs::read_link(src))?;
     let is_dir = fs::metadata(src).map(|m| m.is_dir()).unwrap_or(false);
-    io_err(dest, if is_dir { std::os::windows::fs::symlink_dir(&target, dest) } else { std::os::windows::fs::symlink_file(&target, dest) })
+    io_err(
+        dest,
+        if is_dir {
+            std::os::windows::fs::symlink_dir(&target, dest)
+        } else {
+            std::os::windows::fs::symlink_file(&target, dest)
+        },
+    )
 }
 
-pub fn copy_into(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl) -> Result<Undos, (Undos, OpError)> {
+pub fn copy_into(
+    srcs: &[PathBuf],
+    dest_dir: &Path,
+    ctl: &mut Ctl,
+) -> Result<Undos, (Undos, OpError)> {
     transfer(srcs, dest_dir, ctl, false)
 }
 
-pub fn move_into(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl) -> Result<Undos, (Undos, OpError)> {
+pub fn move_into(
+    srcs: &[PathBuf],
+    dest_dir: &Path,
+    ctl: &mut Ctl,
+) -> Result<Undos, (Undos, OpError)> {
     transfer(srcs, dest_dir, ctl, true)
 }
 
 /// On failure the steps already completed come back too, so the caller can still offer undo.
-fn transfer(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl, moving: bool) -> Result<Undos, (Undos, OpError)> {
+fn transfer(
+    srcs: &[PathBuf],
+    dest_dir: &Path,
+    ctl: &mut Ctl,
+    moving: bool,
+) -> Result<Undos, (Undos, OpError)> {
     let total = srcs.iter().map(|s| total_bytes(s)).sum();
-    let mut run = Run { ctl, undos: Vec::new(), prog: Progress { bytes_total: total, ..Default::default() } };
+    let mut run = Run {
+        ctl,
+        undos: Vec::new(),
+        prog: Progress {
+            bytes_total: total,
+            ..Default::default()
+        },
+    };
     let result = (|| -> Result<(), OpError> {
         for src in srcs {
             run.check_cancel()?;
             check_not_into_self(src, dest_dir)?;
-            let Some(dest) = run.destination(src, dest_dir, moving)? else { continue };
+            let Some(dest) = run.destination(src, dest_dir, moving)? else {
+                continue;
+            };
             if moving {
                 let before = run.prog.bytes_done;
                 let cancel = run.ctl.cancel;
@@ -369,7 +471,10 @@ fn transfer(srcs: &[PathBuf], dest_dir: &Path, ctl: &mut Ctl, moving: bool) -> R
                 run.prog.bytes_done = before + bytes;
                 run.prog.current = src.clone();
                 (run.ctl.progress)(&run.prog);
-                run.undos.push(Undo::MoveBack { from: dest, to: src.clone() });
+                run.undos.push(Undo::MoveBack {
+                    from: dest,
+                    to: src.clone(),
+                });
             } else {
                 run.copy_tree(src, &dest).inspect_err(|_| {
                     // A cancelled or failed copy removes what it started, never the source.
@@ -397,7 +502,12 @@ fn remove_tree(p: &Path) -> io::Result<()> {
 /// Moves `src` to exactly `dest` (which must not exist). Renames when it can; across devices
 /// it copies and deletes the source only after the copy fully succeeded. `bytes` is told how
 /// many bytes a cross-device copy moved.
-fn move_path(src: &Path, dest: &Path, cancel: &AtomicBool, bytes: &mut dyn FnMut(u64)) -> Result<(), OpError> {
+fn move_path(
+    src: &Path,
+    dest: &Path,
+    cancel: &AtomicBool,
+    bytes: &mut dyn FnMut(u64),
+) -> Result<(), OpError> {
     match fs::rename(src, dest) {
         Ok(()) => {
             bytes(total_bytes(dest));
@@ -415,8 +525,17 @@ fn move_path(src: &Path, dest: &Path, cancel: &AtomicBool, bytes: &mut dyn FnMut
             }
             let mut sink = |p: &Progress| bytes(p.bytes_done);
             let mut deny = |_: &Conflict| Resolution::Cancel;
-            let mut ctl = Ctl { cancel, trash: &NoTrash, progress: &mut sink, resolve: &mut deny };
-            let mut run = Run { ctl: &mut ctl, undos: vec![], prog: Progress::default() };
+            let mut ctl = Ctl {
+                cancel,
+                trash: &NoTrash,
+                progress: &mut sink,
+                resolve: &mut deny,
+            };
+            let mut run = Run {
+                ctl: &mut ctl,
+                undos: vec![],
+                prog: Progress::default(),
+            };
             run.copy_tree(src, dest).inspect_err(|_| {
                 let _ = remove_tree(dest);
             })?;

@@ -25,12 +25,29 @@ pub enum MenuAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuItem {
     Separator,
-    Action { action: MenuAction, label: &'static str, shortcut: &'static str, enabled: bool, danger: bool },
+    Action {
+        action: MenuAction,
+        label: &'static str,
+        shortcut: &'static str,
+        enabled: bool,
+        danger: bool,
+    },
 }
 
 impl MenuItem {
-    fn act(action: MenuAction, label: &'static str, shortcut: &'static str, enabled: bool) -> MenuItem {
-        MenuItem::Action { action, label, shortcut, enabled, danger: false }
+    fn act(
+        action: MenuAction,
+        label: &'static str,
+        shortcut: &'static str,
+        enabled: bool,
+    ) -> MenuItem {
+        MenuItem::Action {
+            action,
+            label,
+            shortcut,
+            enabled,
+            danger: false,
+        }
     }
 }
 
@@ -63,12 +80,21 @@ impl Explorer {
                     self.update(Command::Select(Select::Only(id)));
                 }
                 let t = self.active();
-                let picked: Vec<_> = t.visible().filter(|e| t.selection.contains(&e.id)).collect();
+                let picked: Vec<_> = t
+                    .visible()
+                    .filter(|e| t.selection.contains(&e.id))
+                    .collect();
                 let one = picked.len() == 1;
                 let one_dir = one && picked[0].kind == EntryKind::Dir;
                 let one_file = one && picked[0].kind != EntryKind::Dir;
                 let one_zip = one_file && is_zip_name(&picked[0].path);
-                let danger = |action, label, shortcut| MenuItem::Action { action, label, shortcut, enabled: true, danger: true };
+                let danger = |action, label, shortcut| MenuItem::Action {
+                    action,
+                    label,
+                    shortcut,
+                    enabled: true,
+                    danger: true,
+                };
                 vec![
                     MenuItem::act(Open, "Open", "Enter", one),
                     MenuItem::act(OpenInNewTab, "Open in new tab", "", one_dir),

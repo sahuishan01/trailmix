@@ -56,7 +56,9 @@ impl Settings {
     }
 
     pub fn parse(src: &str) -> Result<Settings, String> {
-        toml::from_str::<Settings>(src).map(Settings::migrate).map_err(|e| e.to_string())
+        toml::from_str::<Settings>(src)
+            .map(Settings::migrate)
+            .map_err(|e| e.to_string())
     }
 
     pub fn load(path: &Path) -> LoadOutcome {
@@ -79,7 +81,10 @@ impl Settings {
             std::fs::create_dir_all(dir)?;
         }
         let tmp: PathBuf = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self).expect("settings serialize"))?;
+        std::fs::write(
+            &tmp,
+            toml::to_string_pretty(self).expect("settings serialize"),
+        )?;
         std::fs::rename(&tmp, path)
     }
 }
@@ -89,20 +94,27 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("trailmix-settings-{}-{name}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("trailmix-settings-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("settings.toml")
     }
 
     #[test]
     fn missing_file_gives_defaults() {
-        assert!(matches!(Settings::load(&tmp("missing")), LoadOutcome::Missing(s) if s == Settings::default()));
+        assert!(
+            matches!(Settings::load(&tmp("missing")), LoadOutcome::Missing(s) if s == Settings::default())
+        );
     }
 
     #[test]
     fn save_then_load_round_trips() {
         let p = tmp("roundtrip");
-        let s = Settings { theme: "trailmix-light".into(), show_hidden_files: true, ..Settings::default() };
+        let s = Settings {
+            theme: "trailmix-light".into(),
+            show_hidden_files: true,
+            ..Settings::default()
+        };
         s.save(&p).unwrap();
         assert!(matches!(Settings::load(&p), LoadOutcome::Loaded(l) if l == s));
         assert!(!p.with_extension("toml.tmp").exists());
@@ -113,7 +125,9 @@ mod tests {
         let p = tmp("corrupt");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, "theme = [[[").unwrap();
-        assert!(matches!(Settings::load(&p), LoadOutcome::Recovered(s, _) if s == Settings::default()));
+        assert!(
+            matches!(Settings::load(&p), LoadOutcome::Recovered(s, _) if s == Settings::default())
+        );
     }
 
     #[test]

@@ -3844,8 +3844,10 @@ name = "trailmix-app"
 version = "0.0.1"
 dependencies = [
  "rune",
+ "trailmix-archive",
  "trailmix-core",
  "trailmix-explorer",
+ "trailmix-open",
  "trailmix-settings",
  "trailmix-theme",
  "trailmix-trash",

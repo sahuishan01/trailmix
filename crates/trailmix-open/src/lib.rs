@@ -24,7 +24,10 @@ pub struct Capabilities {
 }
 
 pub fn capabilities() -> Capabilities {
-    Capabilities { list_apps: cfg!(all(unix, not(target_os = "macos"))), chooser: cfg!(any(windows, target_os = "macos")) }
+    Capabilities {
+        list_apps: cfg!(all(unix, not(target_os = "macos"))),
+        chooser: cfg!(any(windows, target_os = "macos")),
+    }
 }
 
 /// Opens `path` with the application the OS has registered for it.
@@ -55,7 +58,10 @@ pub fn open_with(path: &Path, app_id: &str) -> io::Result<()> {
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     {
         let _ = (path, app_id);
-        Err(io::Error::new(io::ErrorKind::Unsupported, "choosing a listed app is not supported on this platform"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "choosing a listed app is not supported on this platform",
+        ))
     }
 }
 
@@ -86,13 +92,18 @@ pub fn open_with_dialog(path: &Path) -> io::Result<()> {
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = path;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "this platform has no system app chooser"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this platform has no system app chooser",
+        ))
     }
 }
 
 #[allow(dead_code)]
 fn spawn_detached(argv: &[String]) -> io::Result<()> {
-    let (prog, args) = argv.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
+    let (prog, args) = argv
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
     let mut c = Command::new(prog);
     c.args(args);
     spawn_command(c)
@@ -100,7 +111,9 @@ fn spawn_detached(argv: &[String]) -> io::Result<()> {
 
 #[allow(dead_code)]
 fn spawn_command(mut c: Command) -> io::Result<()> {
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let mut child = c.spawn()?;
     // Reap the child in the background so it never lingers as a zombie.
     std::thread::spawn(move || {

@@ -38,7 +38,10 @@ fn creating_a_file_reports_the_folder() {
     let (mut w, rx) = watcher();
     assert!(w.set_dirs(&set(&[&d])).is_empty());
     fs::write(d.join("new.txt"), "x").unwrap();
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("an event"), d);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10)).expect("an event"),
+        d
+    );
 }
 
 #[test]
@@ -79,7 +82,11 @@ fn reading_the_folder_does_not_trigger_a_report() {
         let _ = fs::read_dir(&d).unwrap().count();
         let _ = fs::read_to_string(d.join("a.txt"));
     }
-    assert_eq!(count_for(&rx, Duration::from_millis(700)), 0, "listing a folder must not cause another listing");
+    assert_eq!(
+        count_for(&rx, Duration::from_millis(700)),
+        0,
+        "listing a folder must not cause another listing"
+    );
 }
 
 #[test]
@@ -91,9 +98,17 @@ fn unwatched_folders_and_other_folders_are_silent() {
     assert_eq!(count_for(&rx, Duration::from_millis(600)), 0);
     w.set_dirs(&set(&[&b]));
     fs::write(a.join("y"), "y").unwrap();
-    assert_eq!(count_for(&rx, Duration::from_millis(600)), 0, "a is no longer watched");
+    assert_eq!(
+        count_for(&rx, Duration::from_millis(600)),
+        0,
+        "a is no longer watched"
+    );
     fs::write(b.join("z"), "z").unwrap();
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("b is watched now"), b);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("b is watched now"),
+        b
+    );
 }
 
 #[test]
@@ -113,5 +128,9 @@ fn deleting_the_watched_folder_itself_is_reported() {
     let (mut w, rx) = watcher();
     w.set_dirs(&set(&[&d]));
     fs::remove_dir(&d).unwrap();
-    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("the folder vanished"), d);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the folder vanished"),
+        d
+    );
 }

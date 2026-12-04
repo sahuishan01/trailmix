@@ -3,25 +3,73 @@
 
 use crate::jobs::{self, JobId, JobKind, JobState, Outcome, PendingConflict, Trash};
 use rune::{TextEdit, Waker};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use trailmix_core::ops::{Progress, Resolution, Undos};
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use trailmix_core::ops::{Progress, Resolution, Undos};
+use trailmix_core::props::Details;
 use trailmix_core::{Entry, ListOptions, list_dir};
+use trailmix_explorer::menu::{MenuAction, MenuItem, Target};
 use trailmix_explorer::{Command, Effect, Explorer, TabId};
+use trailmix_open::AppEntry;
 use trailmix_settings::Settings;
 use trailmix_theme::Theme;
 
 pub enum Msg {
-    Chunk { tab: TabId, generation: u64, entries: Vec<Entry>, first: bool },
-    Done { tab: TabId, generation: u64, empty: bool },
-    Failed { tab: TabId, generation: u64, error: String },
-    JobProgress { job: JobId, progress: Progress },
+    Chunk {
+        tab: TabId,
+        generation: u64,
+        entries: Vec<Entry>,
+        first: bool,
+    },
+    Done {
+        tab: TabId,
+        generation: u64,
+        empty: bool,
+    },
+    Failed {
+        tab: TabId,
+        generation: u64,
+        error: String,
+    },
+    JobProgress {
+        job: JobId,
+        progress: Progress,
+    },
     JobConflict(PendingConflict),
-    JobDone { job: JobId, out: Outcome },
+    JobDone {
+        job: JobId,
+        out: Outcome,
+    },
     /// A watched folder changed on disk.
     DirChanged(PathBuf),
+    /// A message for the status bar from a background thread (usually an error).
+    Notice(String),
+    Props {
+        token: u64,
+        details: Details,
+    },
+}
+
+/// The open right-click menu.
+pub struct MenuState {
+    pub x: f32,
+    pub y: f32,
+    pub items: Vec<MenuItem>,
+    /// Apps that can open the target file (Linux); empty elsewhere.
+    pub apps: Vec<AppEntry>,
+    /// Whether the OS offers a "choose an app" dialog.
+    pub chooser: bool,
+    pub sub_open: bool,
+    pub target: Option<PathBuf>,
+}
+
+/// The Properties panel.
+pub struct Props {
+    token: u64,
+    pub details: Details,
+    cancel: Arc<AtomicBool>,
 }
 
 pub struct App {
@@ -39,6 +87,13 @@ pub struct App {
     undo_stack: Vec<Undos>,
     /// A short message about the last operation (usually an error), shown in the status bar.
     pub notice: Option<String>,
+    /// A calm message ("Copied path"), shown in the status bar.
+    pub info: Option<String>,
+    pub menu: Option<MenuState>,
+    pub props: Option<Props>,
+    props_token: u64,
+    /// Text waiting to be put on the system clipboard by the next `poll`.
+    clipboard_out: Option<String>,
     trash: Trash,
     watcher: Option<trailmix_watch::DirWatcher>,
     watching: bool,
@@ -87,6 +142,11 @@ impl App {
             conflict: None,
             undo_stack: Vec::new(),
             notice: None,
+            info: None,
+            menu: None,
+            props: None,
+            props_token: 0,
+            clipboard_out: None,
             trash,
             watcher: None,
             watching: true,
@@ -121,6 +181,7 @@ impl App {
     pub fn dispatch(&mut self, cmd: Command) {
         if !matches!(cmd, Command::Undo) {
             self.notice = None;
+            self.info = None;
         }
         for fx in self.explorer.update(cmd) {
             self.run(fx);
@@ -141,8 +202,15 @@ impl App {
 
     /// Watches exactly the folders open in tabs.
     fn sync_watches(&mut self) {
-        let Some(w) = self.watcher.as_mut() else { return };
-        let dirs: std::collections::HashSet<PathBuf> = self.explorer.tabs().iter().map(|t| t.path().to_path_buf()).collect();
+        let Some(w) = self.watcher.as_mut() else {
+            return;
+        };
+        let dirs: std::collections::HashSet<PathBuf> = self
+            .explorer
+            .tabs()
+            .iter()
+            .map(|t| t.path().to_path_buf())
+            .collect();
         if dirs == self.watched {
             return;
         }
@@ -160,20 +228,153 @@ impl App {
         }
         self.rename_for = t.renaming;
         if let Some(id) = t.renaming {
-            let name = t.visible().find(|e| e.id == id).map(|e| e.name.clone()).unwrap_or_default();
+            let name = t
+                .visible()
+                .find(|e| e.id == id)
+                .map(|e| e.name.clone())
+                .unwrap_or_default();
             self.rename_edit = TextEdit::new(&name);
         }
     }
 
+    /// Runs `work` off the UI thread; an `Err` becomes a status-bar message.
+    fn background(
+        &mut self,
+        name: &str,
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        let spawned = rune::task::spawn(name.to_string(), move || {
+            if let Err(e) = work() {
+                let _ = tx.send(Msg::Notice(e));
+                if let Some(w) = waker {
+                    w();
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            self.notice = Some(format!("Could not start a background task: {e}"));
+        }
+    }
+
+    /// Hands over text that `poll` should put on the system clipboard.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard_out.take()
+    }
+
+    fn show_properties(&mut self, paths: Vec<PathBuf>) {
+        if let Some(old) = self.props.take() {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
+        self.props_token += 1;
+        let token = self.props_token;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.props = Some(Props {
+            token,
+            details: Details::default(),
+            cancel: cancel.clone(),
+        });
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        let spawned = rune::task::spawn("trailmix-props", move || {
+            trailmix_core::props::describe(&paths, &cancel, &mut |d| {
+                let _ = tx.send(Msg::Props {
+                    token,
+                    details: d.clone(),
+                });
+                if let Some(w) = &waker {
+                    w();
+                }
+            });
+        });
+        if spawned.is_err() {
+            self.props = None;
+        }
+    }
+
+    pub fn close_properties(&mut self) {
+        if let Some(p) = self.props.take() {
+            p.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    // ---- context menu
+
+    pub fn open_menu(&mut self, x: f32, y: f32, target: Target) {
+        let items = self.explorer.context_menu(target);
+        let single_file = match self.explorer.active().selected_paths().as_slice() {
+            [one] if matches!(target, Target::Entry(_)) && !one.is_dir() => Some(one.clone()),
+            _ => None,
+        };
+        let caps = trailmix_open::capabilities();
+        let apps = match (&single_file, caps.list_apps) {
+            (Some(p), true) => trailmix_open::candidates(p),
+            _ => Vec::new(),
+        };
+        self.menu = Some(MenuState {
+            x,
+            y,
+            items,
+            apps,
+            chooser: caps.chooser,
+            sub_open: false,
+            target: single_file,
+        });
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    pub fn toggle_open_with(&mut self) {
+        if let Some(m) = self.menu.as_mut() {
+            m.sub_open = !m.sub_open;
+        }
+    }
+
+    pub fn menu_pick(&mut self, action: MenuAction) {
+        self.menu = None;
+        self.notice = None;
+        self.info = None;
+        for fx in self.explorer.menu_action(action) {
+            self.run(fx);
+        }
+        self.sync_rename_edit();
+        self.sync_watches();
+    }
+
+    /// `Some(id)` runs that app on the file; `None` shows the system chooser.
+    pub fn menu_open_with(&mut self, app_id: Option<String>) {
+        let Some(path) = self.menu.take().and_then(|m| m.target) else {
+            return;
+        };
+        self.background("trailmix-open-with", move || {
+            let r = match &app_id {
+                Some(id) => trailmix_open::open_with(&path, id),
+                None => trailmix_open::open_with_dialog(&path),
+            };
+            r.map_err(|e| format!("Could not open {}: {e}", path.display()))
+        });
+    }
+
     fn start_job(&mut self, kind: JobKind) {
-        let Some(waker) = self.waker.clone() else { return };
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
         let id = self.next_job;
         self.next_job += 1;
         let cancel = Arc::new(AtomicBool::new(false));
-        self.jobs.push(JobState { id, label: kind.label(), progress: Progress::default(), cancel: cancel.clone(), is_undo: matches!(kind, JobKind::Undo(_)) });
+        self.jobs.push(JobState {
+            id,
+            label: kind.label(),
+            progress: Progress::default(),
+            cancel: cancel.clone(),
+            is_undo: matches!(kind, JobKind::Undo(_)),
+        });
         let (trash, tx) = (self.trash.clone(), self.tx.clone());
         let name = format!("trailmix-job-{id}");
-        if let Err(e) = rune::task::spawn(name, move || jobs::run(id, kind, cancel, trash, tx, waker)) {
+        if let Err(e) =
+            rune::task::spawn(name, move || jobs::run(id, kind, cancel, trash, tx, waker))
+        {
             self.jobs.retain(|j| j.id != id);
             self.notice = Some(format!("Could not start the operation: {e}"));
         }
@@ -197,7 +398,12 @@ impl App {
 
     fn run(&mut self, fx: Effect) {
         match fx {
-            Effect::List { tab, generation, path, show_hidden } => {
+            Effect::List {
+                tab,
+                generation,
+                path,
+                show_hidden,
+            } => {
                 let tx = self.tx.clone();
                 let wake = self.waker.clone();
                 let poke = move || {
@@ -209,13 +415,26 @@ impl App {
                     let mut first = true;
                     let opts = ListOptions { show_hidden };
                     let result = list_dir(&path, &opts, 500, |entries| {
-                        let _ = tx.send(Msg::Chunk { tab, generation, entries, first });
+                        let _ = tx.send(Msg::Chunk {
+                            tab,
+                            generation,
+                            entries,
+                            first,
+                        });
                         first = false;
                         poke();
                     });
                     let _ = tx.send(match result {
-                        Ok(_) => Msg::Done { tab, generation, empty: first },
-                        Err(e) => Msg::Failed { tab, generation, error: e.to_string() },
+                        Ok(_) => Msg::Done {
+                            tab,
+                            generation,
+                            empty: first,
+                        },
+                        Err(e) => Msg::Failed {
+                            tab,
+                            generation,
+                            error: e.to_string(),
+                        },
                     });
                     poke();
                 });
@@ -223,9 +442,27 @@ impl App {
                     self.explorer.apply_error(tab, generation, e.to_string());
                 }
             }
-            // Opening a file with the OS default handler is a separate piece of work.
-            Effect::Open(_) => {}
-            Effect::Paste { sources, dest, cut } => self.start_job(JobKind::Paste { sources, dest, cut }),
+            Effect::Open(path) => self.background("trailmix-open", move || {
+                trailmix_open::open_default(&path)
+                    .map_err(|e| format!("Could not open {}: {e}", path.display()))
+            }),
+            Effect::CopyText(text) => {
+                let n = text.lines().count();
+                self.clipboard_out = Some(text);
+                self.info = Some(if n == 1 {
+                    "Copied path".into()
+                } else {
+                    format!("Copied {n} paths")
+                });
+            }
+            Effect::Compress { sources, dest_dir } => {
+                self.start_job(JobKind::Compress { sources, dest_dir })
+            }
+            Effect::Extract { zip } => self.start_job(JobKind::Extract { zip }),
+            Effect::Properties(paths) => self.show_properties(paths),
+            Effect::Paste { sources, dest, cut } => {
+                self.start_job(JobKind::Paste { sources, dest, cut })
+            }
             Effect::Trash(paths) => self.start_job(JobKind::Trash(paths)),
             Effect::NewFolder { parent } => self.start_job(JobKind::NewFolder { parent }),
             Effect::Rename { path, new_name } => self.start_job(JobKind::Rename { path, new_name }),
@@ -242,13 +479,26 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             changed = true;
             match msg {
-                Msg::Chunk { tab, generation, entries, first } => {
-                    self.explorer.apply_listing(tab, generation, entries, first, false)
-                }
-                Msg::Done { tab, generation, empty } => {
-                    self.explorer.apply_listing(tab, generation, Vec::new(), empty, true)
-                }
-                Msg::Failed { tab, generation, error } => self.explorer.apply_error(tab, generation, error),
+                Msg::Chunk {
+                    tab,
+                    generation,
+                    entries,
+                    first,
+                } => self
+                    .explorer
+                    .apply_listing(tab, generation, entries, first, false),
+                Msg::Done {
+                    tab,
+                    generation,
+                    empty,
+                } => self
+                    .explorer
+                    .apply_listing(tab, generation, Vec::new(), empty, true),
+                Msg::Failed {
+                    tab,
+                    generation,
+                    error,
+                } => self.explorer.apply_error(tab, generation, error),
                 Msg::JobProgress { job, progress } => {
                     if let Some(j) = self.jobs.iter_mut().find(|j| j.id == job) {
                         j.progress = progress;
@@ -263,6 +513,12 @@ impl App {
                     }
                 }
                 Msg::JobDone { job, out } => self.finish_job(job, out),
+                Msg::Notice(n) => self.notice = Some(n),
+                Msg::Props { token, details } => {
+                    if let Some(p) = self.props.as_mut().filter(|p| p.token == token) {
+                        p.details = details;
+                    }
+                }
                 Msg::DirChanged(dir) => {
                     for fx in self.explorer.refresh_dirs(&[dir]) {
                         self.run(fx);
@@ -276,7 +532,11 @@ impl App {
     }
 
     fn finish_job(&mut self, job: JobId, out: Outcome) {
-        let was_undo = self.jobs.iter().find(|j| j.id == job).is_some_and(|j| j.is_undo);
+        let was_undo = self
+            .jobs
+            .iter()
+            .find(|j| j.id == job)
+            .is_some_and(|j| j.is_undo);
         self.jobs.retain(|j| j.id != job);
         if !out.undos.is_empty() && !was_undo {
             self.undo_stack.push(out.undos);
@@ -284,16 +544,23 @@ impl App {
             self.undo_stack.drain(..extra);
         }
         self.notice = out.error;
+        self.info = out.info;
         for fx in self.explorer.refresh_dirs(&out.dirs) {
             self.run(fx);
         }
         if let Some(path) = out.reveal {
             self.dispatch(Command::RevealAndRename(path));
+        } else if let Some(path) = out.select {
+            self.dispatch(Command::RevealAndSelect(path));
         }
     }
 
     pub fn toggle_theme(&mut self) {
-        let next = if self.theme.dark { Theme::light() } else { Theme::dark() };
+        let next = if self.theme.dark {
+            Theme::light()
+        } else {
+            Theme::dark()
+        };
         self.settings.theme = next.id.clone();
         self.theme = next;
         // Failing to persist must never break the UI.
@@ -330,14 +597,23 @@ impl App {
         self.explorer = explorer;
         // The startup listing belonged to the explorer just replaced.
         self.startup.clear();
-        if let Some(Effect::List { tab, generation, path, show_hidden }) = fx.into_iter().next() {
+        if let Some(Effect::List {
+            tab,
+            generation,
+            path,
+            show_hidden,
+        }) = fx.into_iter().next()
+        {
             let mut first = true;
             let res = list_dir(&path, &ListOptions { show_hidden }, 500, |entries| {
-                self.explorer.apply_listing(tab, generation, entries, first, false);
+                self.explorer
+                    .apply_listing(tab, generation, entries, first, false);
                 first = false;
             });
             match res {
-                Ok(_) => self.explorer.apply_listing(tab, generation, Vec::new(), first, true),
+                Ok(_) => self
+                    .explorer
+                    .apply_listing(tab, generation, Vec::new(), first, true),
                 Err(e) => self.explorer.apply_error(tab, generation, e.to_string()),
             }
         }
@@ -349,11 +625,19 @@ impl App {
     pub fn show_demo_job(&mut self) {
         let existing = self.explorer.active().path().join("report-2024.pdf");
         let (reply, _answer) = std::sync::mpsc::channel();
-        self.conflict = Some(PendingConflict { job: 0, existing, reply });
+        self.conflict = Some(PendingConflict {
+            job: 0,
+            existing,
+            reply,
+        });
         self.jobs.push(JobState {
             id: 0,
             label: "Copying 3 items".into(),
-            progress: Progress { bytes_done: 18 << 20, bytes_total: 52 << 20, ..Default::default() },
+            progress: Progress {
+                bytes_done: 18 << 20,
+                bytes_total: 52 << 20,
+                ..Default::default()
+            },
             cancel: Arc::new(AtomicBool::new(false)),
             is_undo: false,
         });
@@ -366,13 +650,22 @@ pub fn demo_dir() -> PathBuf {
     // Unique per call so tests running in parallel never delete each other's folder.
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("trailmix-demo-{}-{n}", std::process::id())).join("Projects");
+    let d = std::env::temp_dir()
+        .join(format!("trailmix-demo-{}-{n}", std::process::id()))
+        .join("Projects");
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::create_dir_all(&d);
     for sub in ["notes", "photos", "src", "target"] {
         let _ = std::fs::create_dir(d.join(sub));
     }
-    for (name, kb) in [("README.md", 4), ("Cargo.toml", 1), ("report-2024.pdf", 2300), ("budget.xlsx", 88), ("holiday.mp4", 51200), ("todo.txt", 1)] {
+    for (name, kb) in [
+        ("README.md", 4),
+        ("Cargo.toml", 1),
+        ("report-2024.pdf", 2300),
+        ("budget.xlsx", 88),
+        ("holiday.mp4", 51200),
+        ("todo.txt", 1),
+    ] {
         let _ = std::fs::write(d.join(name), vec![b'x'; kb * 1024]);
     }
     d

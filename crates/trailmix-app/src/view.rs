@@ -3,12 +3,16 @@
 use crate::app::App;
 use rune::color::{self, Color};
 use rune::tok::type_;
-use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, spacer, text, text_input};
+use rune::{
+    Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, el, row, spacer, text,
+    text_input,
+};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use trailmix_core::fmt::{format_time, human_size};
 use trailmix_core::ops::Resolution;
 use trailmix_core::{EntryKind, SortKey};
+use trailmix_explorer::menu::{MenuAction, MenuItem, Target};
 use trailmix_explorer::{Command, Select};
 use trailmix_theme::{Hex, Tokens};
 
@@ -20,8 +24,9 @@ fn c(h: &Hex) -> Color {
     color::hex(&h.0).unwrap_or(Color::TRANSPARENT)
 }
 
-pub fn view(s: &App, _: &mut Cx<App>) -> El {
+pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = &s.theme.tokens;
+    let window = cx.window_size();
     col()
         .w_full()
         .h_full()
@@ -31,9 +36,11 @@ pub fn view(s: &App, _: &mut Cx<App>) -> El {
         .child(toolbar(s))
         .child(header(s))
         .child(conflict_banner(s))
+        .child(properties_panel(s))
         .child(list(s))
         .child(job_panel(s))
         .child(status_bar(s))
+        .child(context_menu(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {
@@ -44,21 +51,38 @@ fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App
         .size(30.0, 28.0)
         .radius(6.0)
         .center()
-        .child(text(label.to_string()).color(if enabled { c(&k.text) } else { c(&k.text_muted).alpha(0.5) }));
-    if enabled { b.focusable(true).on_press(f) } else { b }
+        .child(text(label.to_string()).color(if enabled {
+            c(&k.text)
+        } else {
+            c(&k.text_muted).alpha(0.5)
+        }));
+    if enabled {
+        b.focusable(true).on_press(f)
+    } else {
+        b
+    }
 }
 
 fn tab_bar(s: &App) -> El {
     let k = &s.theme.tokens;
     let ex = &s.explorer;
-    let mut bar = row().w_full().h(36.0).px(8.0).gap(4.0).fill(c(&k.surface)).items_center();
+    let mut bar = row()
+        .w_full()
+        .h(36.0)
+        .px(8.0)
+        .gap(4.0)
+        .fill(c(&k.surface))
+        .items_center();
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
-        let title = t.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| t.path().to_string_lossy().into_owned());
+        let title = t
+            .path()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| t.path().to_string_lossy().into_owned());
         let id = t.id;
         bar = bar.child(
-            el()
-                .key(format!("tab-{}", id.0))
+            el().key(format!("tab-{}", id.0))
                 .role("tab")
                 .label(title.clone())
                 .px(12.0)
@@ -71,9 +95,11 @@ fn tab_bar(s: &App) -> El {
                 .child(text(title).color(if active { c(&k.text) } else { c(&k.text_muted) })),
         );
     }
-    bar.child(button(k, "new-tab", "+", true, |s| s.dispatch(Command::NewTab)))
-        .child(spacer())
-        .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
+    bar.child(button(k, "new-tab", "+", true, |s| {
+        s.dispatch(Command::NewTab)
+    }))
+    .child(spacer())
+    .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
 }
 
 fn toolbar(s: &App) -> El {
@@ -86,17 +112,31 @@ fn toolbar(s: &App) -> El {
         .gap(4.0)
         .items_center()
         .fill(c(&k.bg))
-        .child(button(k, "back", "←", t.can_back(), |s| s.dispatch(Command::Back)))
-        .child(button(k, "forward", "→", t.can_forward(), |s| s.dispatch(Command::Forward)))
-        .child(button(k, "up", "↑", t.path().parent().is_some(), |s| s.dispatch(Command::Up)))
-        .child(button(k, "refresh", "↻", true, |s| s.dispatch(Command::Refresh)))
+        .child(button(k, "back", "←", t.can_back(), |s| {
+            s.dispatch(Command::Back)
+        }))
+        .child(button(k, "forward", "→", t.can_forward(), |s| {
+            s.dispatch(Command::Forward)
+        }))
+        .child(button(k, "up", "↑", t.path().parent().is_some(), |s| {
+            s.dispatch(Command::Up)
+        }))
+        .child(button(k, "refresh", "↻", true, |s| {
+            s.dispatch(Command::Refresh)
+        }))
         .child(address(s))
 }
 
 /// Clickable breadcrumb; clicking the empty space after it (or Ctrl+L) edits the path as text.
 fn address(s: &App) -> El {
     let k = &s.theme.tokens;
-    let frame = row().grow(1.0).h(30.0).px(6.0).radius(6.0).fill(c(&k.surface)).items_center();
+    let frame = row()
+        .grow(1.0)
+        .h(30.0)
+        .px(6.0)
+        .radius(6.0)
+        .fill(c(&k.surface))
+        .items_center();
     if s.editing_address {
         return frame.child(
             text_input(&s.address, type_::BODY)
@@ -128,8 +168,7 @@ fn address(s: &App) -> El {
         }
         let target = acc.clone();
         crumbs = crumbs.child(
-            el()
-                .key(format!("crumb-{i}"))
+            el().key(format!("crumb-{i}"))
                 .role("button")
                 .label(label.clone())
                 .px(6.0)
@@ -141,7 +180,12 @@ fn address(s: &App) -> El {
                 .child(text(label).color(c(&k.text))),
         );
     }
-    frame.child(crumbs).child(el().key("address-empty").grow(1.0).h_full().on_press(|s: &mut App| s.begin_address_edit()))
+    frame.child(crumbs).child(
+        el().key("address-empty")
+            .grow(1.0)
+            .h_full()
+            .on_press(|s: &mut App| s.begin_address_edit()),
+    )
 }
 
 fn sort_arrow(s: &App, key: SortKey) -> &'static str {
@@ -178,32 +222,58 @@ fn header(s: &App) -> El {
         .fill(c(&k.surface))
         .child(cell("name", "Name", SortKey::Name, None))
         .child(cell("size", "Size", SortKey::Size, Some(SIZE_W)))
-        .child(cell("modified", "Modified", SortKey::Modified, Some(DATE_W)))
+        .child(cell(
+            "modified",
+            "Modified",
+            SortKey::Modified,
+            Some(DATE_W),
+        ))
 }
 
 fn list(s: &App) -> El {
     let k = &s.theme.tokens;
     let t = s.explorer.active();
     let body = if let Some(err) = &t.error {
-        col().w_full().padding(24.0).child(text(format!("Can't open this folder: {err}")).color(c(&k.danger)))
+        col()
+            .w_full()
+            .padding(24.0)
+            .child(text(format!("Can't open this folder: {err}")).color(c(&k.danger)))
     } else if t.visible_len() == 0 && !t.loading {
-        col().w_full().padding(24.0).child(text("This folder is empty").color(c(&k.text_muted)))
+        col()
+            .w_full()
+            .padding(24.0)
+            .child(text("This folder is empty").color(c(&k.text_muted)))
     } else {
-        col().key("rows").w_full().growth(GrowthSpec::default()).virtual_rows(
-            t.visible_len(),
-            ROW_H,
-            // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
-            |s: &App, i| match s.explorer.active().visible_at(i) {
-                Some(e) => Cow::Owned(format!("{:x}", e.id.0)),
-                None => Cow::Borrowed(""),
-            },
-            |s: &App, i| match s.explorer.active().visible_at(i) {
-                Some(e) => file_row(s, e),
-                None => el(),
-            },
-        )
+        col()
+            .key("rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                t.visible_len(),
+                ROW_H,
+                // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
+                |s: &App, i| match s.explorer.active().visible_at(i) {
+                    Some(e) => Cow::Owned(format!("{:x}", e.id.0)),
+                    None => Cow::Borrowed(""),
+                },
+                |s: &App, i| match s.explorer.active().visible_at(i) {
+                    Some(e) => file_row(s, e),
+                    None => el(),
+                },
+            )
     };
-    col().key("list-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body)
+    col()
+        .key("list-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_secondary_press(|s: &mut App, press: PointerPress, _: &mut Tx| {
+            s.open_menu(press.x, press.y, Target::Background)
+        })
+        .child(body)
 }
 
 fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
@@ -212,8 +282,19 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
     let selected = t.selection.contains(&e.id);
     let id = e.id;
     let is_dir = e.kind == EntryKind::Dir;
-    let size = if is_dir { String::new() } else { human_size(e.size) };
-    let marker = el().size(10.0, 10.0).radius(if is_dir { 2.0 } else { 5.0 }).fill(if is_dir { c(&k.accent) } else { c(&k.text_muted) });
+    let size = if is_dir {
+        String::new()
+    } else {
+        human_size(e.size)
+    };
+    let marker = el()
+        .size(10.0, 10.0)
+        .radius(if is_dir { 2.0 } else { 5.0 })
+        .fill(if is_dir {
+            c(&k.accent)
+        } else {
+            c(&k.text_muted)
+        });
     row()
         .key(format!("row-{:x}", id.0))
         .role("row")
@@ -222,16 +303,38 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
         .h(ROW_H)
         .px(8.0)
         .items_center()
-        .fill(if selected { c(&k.accent).alpha(0.22) } else { Color::TRANSPARENT })
+        .fill(if selected {
+            c(&k.accent).alpha(0.22)
+        } else {
+            Color::TRANSPARENT
+        })
         .focusable(true)
         .on_press(move |s: &mut App| s.dispatch(Command::Select(Select::Only(id))))
+        .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
+            s.open_menu(press.x, press.y, Target::Entry(id))
+        })
         .on_double_press(move |s: &mut App| {
             s.dispatch(Command::Select(Select::Only(id)));
             s.dispatch(Command::OpenFocused);
         })
-        .child(row().grow(1.0).gap(8.0).items_center().child(marker).child(name_cell(s, e)))
-        .child(el().w(SIZE_W).px(8.0).child(text(size).color(c(&k.text_muted))))
-        .child(el().w(DATE_W).px(8.0).child(text(format_time(e.modified)).color(c(&k.text_muted))))
+        .child(
+            row()
+                .grow(1.0)
+                .gap(8.0)
+                .items_center()
+                .child(marker)
+                .child(name_cell(s, e)),
+        )
+        .child(
+            el().w(SIZE_W)
+                .px(8.0)
+                .child(text(size).color(c(&k.text_muted))),
+        )
+        .child(
+            el().w(DATE_W)
+                .px(8.0)
+                .child(text(format_time(e.modified)).color(c(&k.text_muted))),
+        )
 }
 
 /// The name, or the rename box when this entry is being renamed.
@@ -260,8 +363,7 @@ fn name_cell(s: &App, e: &trailmix_core::Entry) -> El {
 }
 
 fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'static) -> El {
-    el()
-        .key(key.to_string())
+    el().key(key.to_string())
         .role("button")
         .label(label.to_string())
         .px(10.0)
@@ -278,9 +380,19 @@ fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'stat
 fn conflict_banner(s: &App) -> El {
     let Some(cf) = &s.conflict else { return el() };
     let k = &s.theme.tokens;
-    let name = cf.existing.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let where_ = cf.existing.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    let ask = |key: &'static str, label: &str, r: Resolution, all: bool| small_button(k, key, label, move |s: &mut App| s.answer_conflict(r, all));
+    let name = cf
+        .existing
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let where_ = cf
+        .existing
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let ask = |key: &'static str, label: &str, r: Resolution, all: bool| {
+        small_button(k, key, label, move |s: &mut App| s.answer_conflict(r, all))
+    };
     col()
         .key("conflict")
         .role("alertdialog")
@@ -297,7 +409,12 @@ fn conflict_banner(s: &App) -> El {
                 .child(ask("cf-replace", "Replace", Resolution::Replace, false))
                 .child(ask("cf-skip", "Skip", Resolution::Skip, false))
                 .child(ask("cf-both", "Keep both", Resolution::KeepBoth, false))
-                .child(ask("cf-replace-all", "Replace all", Resolution::Replace, true))
+                .child(ask(
+                    "cf-replace-all",
+                    "Replace all",
+                    Resolution::Replace,
+                    true,
+                ))
                 .child(ask("cf-skip-all", "Skip all", Resolution::Skip, true))
                 .child(ask("cf-cancel", "Cancel", Resolution::Cancel, false)),
         )
@@ -307,7 +424,11 @@ fn job_panel(s: &App) -> El {
     let k = &s.theme.tokens;
     let mut panel = col().key("jobs").w_full();
     for j in &s.jobs {
-        let frac = if j.progress.bytes_total == 0 { 0.0 } else { (j.progress.bytes_done as f32 / j.progress.bytes_total as f32).clamp(0.0, 1.0) };
+        let frac = if j.progress.bytes_total == 0 {
+            0.0
+        } else {
+            (j.progress.bytes_done as f32 / j.progress.bytes_total as f32).clamp(0.0, 1.0)
+        };
         let id = j.id;
         panel = panel.child(
             row()
@@ -320,11 +441,27 @@ fn job_panel(s: &App) -> El {
                 .fill(c(&k.surface))
                 .child(text(j.label.clone()).color(c(&k.text)))
                 .child(
-                    el().w(160.0).h(6.0).radius(3.0).fill(c(&k.border)).child(el().w(160.0 * frac).h(6.0).radius(3.0).fill(c(&k.accent))),
+                    el().w(160.0)
+                        .h(6.0)
+                        .radius(3.0)
+                        .fill(c(&k.border))
+                        .child(el().w(160.0 * frac).h(6.0).radius(3.0).fill(c(&k.accent))),
                 )
-                .child(text(format!("{} of {}", human_size(j.progress.bytes_done), human_size(j.progress.bytes_total))).color(c(&k.text_muted)))
+                .child(
+                    text(format!(
+                        "{} of {}",
+                        human_size(j.progress.bytes_done),
+                        human_size(j.progress.bytes_total)
+                    ))
+                    .color(c(&k.text_muted)),
+                )
                 .child(spacer())
-                .child(small_button(k, &format!("job-cancel-{id}"), "Cancel", move |s: &mut App| s.cancel_job(id))),
+                .child(small_button(
+                    k,
+                    &format!("job-cancel-{id}"),
+                    "Cancel",
+                    move |s: &mut App| s.cancel_job(id),
+                )),
         );
     }
     panel
@@ -340,9 +477,296 @@ fn status_bar(s: &App) -> El {
     if t.loading {
         msg.push_str("  ·  loading…");
     }
-    let bar = row().w_full().h(26.0).px(12.0).gap(16.0).items_center().fill(c(&k.surface)).child(text(msg).color(c(&k.text_muted)));
+    let bar = row()
+        .w_full()
+        .h(26.0)
+        .px(12.0)
+        .gap(16.0)
+        .items_center()
+        .fill(c(&k.surface))
+        .child(text(msg).color(c(&k.text_muted)));
+    let bar = match &s.info {
+        Some(i) => bar.child(text(i.clone()).color(c(&k.text))),
+        None => bar,
+    };
     match &s.notice {
         Some(n) => bar.child(text(n.clone()).color(c(&k.danger))),
         None => bar,
     }
+}
+
+const MENU_W: f32 = 236.0;
+const MENU_ROW: f32 = 28.0;
+const MENU_SEP: f32 = 9.0;
+const MENU_PAD: f32 = 6.0;
+
+fn menu_height(items: &[MenuItem]) -> f32 {
+    MENU_PAD * 2.0
+        + items
+            .iter()
+            .map(|i| {
+                if matches!(i, MenuItem::Separator) {
+                    MENU_SEP
+                } else {
+                    MENU_ROW
+                }
+            })
+            .sum::<f32>()
+}
+
+/// Keeps a popup of `size` inside the window with a small margin.
+fn keep_inside(x: f32, y: f32, size: (f32, f32), window: (f32, f32)) -> (f32, f32) {
+    (
+        (x.min(window.0 - size.0 - 4.0)).max(4.0),
+        (y.min(window.1 - size.1 - 4.0)).max(4.0),
+    )
+}
+
+fn menu_row(
+    k: &Tokens,
+    key: String,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+    danger: bool,
+    submenu: bool,
+    f: impl Fn(&mut App) + 'static,
+) -> El {
+    let fg = if !enabled {
+        c(&k.text_muted).alpha(0.5)
+    } else if danger {
+        c(&k.danger)
+    } else {
+        c(&k.text)
+    };
+    let mut r = row()
+        .key(key)
+        .role("menuitem")
+        .label(label.to_string())
+        .w_full()
+        .h(MENU_ROW)
+        .px(10.0)
+        .radius(5.0)
+        .items_center()
+        .gap(8.0)
+        .child(text(label.to_string()).color(fg).grow(1.0));
+    if !shortcut.is_empty() {
+        r = r.child(text(shortcut.to_string()).color(c(&k.text_muted)));
+    }
+    if submenu {
+        r = r.child(text("▸").color(fg));
+    }
+    if enabled {
+        r.focusable(true).on_press(f)
+    } else {
+        r
+    }
+}
+
+fn menu_panel(k: &Tokens, key: &str, x: f32, y: f32, height: f32, rows: Vec<El>) -> El {
+    col()
+        .key(key.to_string())
+        .role("menu")
+        .absolute(x, y)
+        .w(MENU_W)
+        .h(height)
+        .padding(MENU_PAD)
+        .radius(8.0)
+        .fill(c(&k.surface))
+        .border(1.0, c(&k.border))
+        .children(rows)
+}
+
+/// The right-click menu. Empty (and free) when closed. A transparent layer behind it closes it
+/// on any outside click.
+fn context_menu(s: &App, window: (f32, f32)) -> El {
+    let Some(m) = &s.menu else { return el() };
+    let k = &s.theme.tokens;
+    let height = menu_height(&m.items);
+    let (x, y) = keep_inside(m.x, m.y, (MENU_W, height), window);
+    let mut rows = Vec::new();
+    let mut open_with_y = y;
+    let mut cursor = y + MENU_PAD;
+    for (i, item) in m.items.iter().enumerate() {
+        match item {
+            MenuItem::Separator => {
+                rows.push(
+                    el().key(format!("menu-sep-{i}"))
+                        .w_full()
+                        .h(MENU_SEP)
+                        .px(6.0)
+                        .items_center()
+                        .child(el().w_full().h(1.0).fill(c(&k.border))),
+                );
+                cursor += MENU_SEP;
+            }
+            MenuItem::Action {
+                action,
+                label,
+                shortcut,
+                enabled,
+                danger,
+            } => {
+                let a = *action;
+                if a == MenuAction::OpenWith {
+                    open_with_y = cursor;
+                }
+                let key = format!("menu-{}", format!("{a:?}").to_lowercase());
+                let on = move |s: &mut App| {
+                    if a == MenuAction::OpenWith {
+                        s.toggle_open_with()
+                    } else {
+                        s.menu_pick(a)
+                    }
+                };
+                rows.push(menu_row(
+                    k,
+                    key,
+                    label,
+                    shortcut,
+                    *enabled,
+                    *danger,
+                    a == MenuAction::OpenWith,
+                    on,
+                ));
+                cursor += MENU_ROW;
+            }
+        }
+    }
+    let mut layer = el()
+        .key("menu-layer")
+        .absolute(0.0, 0.0)
+        .w(window.0)
+        .h(window.1)
+        .on_press(|s: &mut App| s.close_menu())
+        .on_secondary_press(|s: &mut App, _: PointerPress, _: &mut Tx| s.close_menu())
+        .child(menu_panel(k, "context-menu", x, y, height, rows));
+    if m.sub_open {
+        let mut sub = Vec::new();
+        for (i, app) in m.apps.iter().take(12).enumerate() {
+            let id = app.id.clone();
+            sub.push(menu_row(
+                k,
+                format!("menu-app-{i}"),
+                &app.name,
+                "",
+                true,
+                false,
+                false,
+                move |s: &mut App| s.menu_open_with(Some(id.clone())),
+            ));
+        }
+        if m.chooser {
+            sub.push(menu_row(
+                k,
+                "menu-choose".into(),
+                "Choose another app…",
+                "",
+                true,
+                false,
+                false,
+                |s: &mut App| s.menu_open_with(None),
+            ));
+        }
+        if sub.is_empty() {
+            sub.push(menu_row(
+                k,
+                "menu-no-apps".into(),
+                "No apps found",
+                "",
+                false,
+                false,
+                false,
+                |_| {},
+            ));
+        }
+        let sub_h = MENU_PAD * 2.0 + MENU_ROW * sub.len() as f32;
+        // Beside the menu, or on its left when there is no room.
+        let sx = if x + MENU_W * 2.0 + 8.0 <= window.0 {
+            x + MENU_W + 2.0
+        } else {
+            (x - MENU_W - 2.0).max(4.0)
+        };
+        let (sx, sy) = keep_inside(sx, open_with_y - MENU_PAD, (MENU_W, sub_h), window);
+        layer = layer.child(menu_panel(k, "open-with-menu", sx, sy, sub_h, sub));
+    }
+    layer
+}
+
+fn properties_panel(s: &App) -> El {
+    let Some(p) = &s.props else { return el() };
+    let k = &s.theme.tokens;
+    let d = &p.details;
+    let line = |label: &str, value: String| {
+        row()
+            .gap(12.0)
+            .child(
+                el().w(90.0)
+                    .child(text(label.to_string()).color(c(&k.text_muted))),
+            )
+            .child(text(value).color(c(&k.text)))
+    };
+    let when = |t| {
+        let v = format_time(t);
+        if v.is_empty() { "—".to_string() } else { v }
+    };
+    let size = format!(
+        "{} ({} bytes){}",
+        human_size(d.size),
+        d.size,
+        if d.done { "" } else { "  counting…" }
+    );
+    let mut body = col()
+        .key("properties")
+        .role("dialog")
+        .label("Properties")
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(4.0)
+        .fill(c(&k.surface));
+    body = body.child(
+        row()
+            .items_center()
+            .child(
+                text(if d.title.is_empty() {
+                    "Properties".to_string()
+                } else {
+                    d.title.clone()
+                })
+                .font(type_::TITLE)
+                .color(c(&k.text)),
+            )
+            .child(spacer())
+            .child(small_button(k, "props-close", "Close", |s: &mut App| {
+                s.close_properties()
+            })),
+    );
+    body = body.child(line("Type", d.kind.clone()));
+    if let Some(loc) = &d.location {
+        body = body.child(line("Location", loc.clone()));
+    }
+    if let Some(t) = &d.link_target {
+        body = body.child(line("Points to", t.clone()));
+    }
+    body = body.child(line("Size", size));
+    if d.kind == "Folder" || d.kind == "Multiple items" {
+        body = body.child(line("Contains", format!("{} items", d.items)));
+    }
+    body = body
+        .child(line("Created", when(d.created)))
+        .child(line("Modified", when(d.modified)));
+    if d.read_only {
+        body = body.child(line("Attributes", "Read-only".into()));
+    }
+    if d.unreadable > 0 {
+        body = body.child(
+            text(format!(
+                "{} item(s) could not be read, so the totals may be low",
+                d.unreadable
+            ))
+            .color(c(&k.danger)),
+        );
+    }
+    body
 }

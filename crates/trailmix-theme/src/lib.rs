@@ -172,7 +172,10 @@ mod tests {
         let mut t = Theme::light();
         t.id = " ".into();
         assert_eq!(t.validate(), Err(ThemeError::EmptyId));
-        assert!(matches!(Theme::from_toml("nope"), Err(ThemeError::Parse(_))));
+        assert!(matches!(
+            Theme::from_toml("nope"),
+            Err(ThemeError::Parse(_))
+        ));
     }
 
     #[test]

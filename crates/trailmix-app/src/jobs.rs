@@ -5,29 +5,68 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
-use trailmix_core::ops::{self, Conflict, Ctl, OpError, Progress, Resolution, TrashBackend, Undo, Undos};
+use trailmix_core::ops::{
+    self, Conflict, Ctl, OpError, Progress, Resolution, TrashBackend, Undo, Undos,
+};
 
 pub type JobId = u64;
 pub type Trash = Arc<dyn TrashBackend + Send + Sync>;
 
 pub enum JobKind {
-    Paste { sources: Vec<PathBuf>, dest: PathBuf, cut: bool },
+    Paste {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        cut: bool,
+    },
     Trash(Vec<PathBuf>),
-    NewFolder { parent: PathBuf },
-    Rename { path: PathBuf, new_name: String },
+    NewFolder {
+        parent: PathBuf,
+    },
+    Rename {
+        path: PathBuf,
+        new_name: String,
+    },
     Undo(Undos),
+    Compress {
+        sources: Vec<PathBuf>,
+        dest_dir: PathBuf,
+    },
+    Extract {
+        zip: PathBuf,
+    },
 }
 
 impl JobKind {
     pub fn label(&self) -> String {
-        let n = |v: &[PathBuf]| if v.len() == 1 { v[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { format!("{} items", v.len()) };
+        let n = |v: &[PathBuf]| {
+            if v.len() == 1 {
+                v[0].file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            } else {
+                format!("{} items", v.len())
+            }
+        };
         match self {
-            JobKind::Paste { sources, cut: true, .. } => format!("Moving {}", n(sources)),
-            JobKind::Paste { sources, cut: false, .. } => format!("Copying {}", n(sources)),
+            JobKind::Paste {
+                sources, cut: true, ..
+            } => format!("Moving {}", n(sources)),
+            JobKind::Paste {
+                sources,
+                cut: false,
+                ..
+            } => format!("Copying {}", n(sources)),
             JobKind::Trash(p) => format!("Deleting {}", n(p)),
             JobKind::NewFolder { .. } => "Creating folder".into(),
             JobKind::Rename { .. } => "Renaming".into(),
             JobKind::Undo(_) => "Undoing".into(),
+            JobKind::Compress { sources, .. } => format!("Compressing {}", n(sources)),
+            JobKind::Extract { zip } => format!(
+                "Extracting {}",
+                zip.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ),
         }
     }
 }
@@ -40,7 +79,11 @@ pub struct Outcome {
     pub dirs: Vec<PathBuf>,
     /// A new item to select and rename.
     pub reveal: Option<PathBuf>,
+    /// A new item to select (not rename).
+    pub select: Option<PathBuf>,
     pub error: Option<String>,
+    /// Something worth saying that is not an error ("Skipped 2 links").
+    pub info: Option<String>,
 }
 
 /// A running job as the UI sees it.
@@ -60,7 +103,10 @@ pub struct PendingConflict {
 }
 
 fn parents(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = paths.iter().filter_map(|p| p.parent().map(PathBuf::from)).collect();
+    let mut v: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|p| p.parent().map(PathBuf::from))
+        .collect();
     v.sort();
     v.dedup();
     v
@@ -74,7 +120,14 @@ fn fail(e: OpError) -> Option<String> {
 }
 
 /// The job body. `waker` is poked after every message.
-pub fn run(id: JobId, kind: JobKind, cancel: Arc<AtomicBool>, trash: Trash, tx: Sender<Msg>, waker: Arc<dyn Fn() + Send + Sync>) {
+pub fn run(
+    id: JobId,
+    kind: JobKind,
+    cancel: Arc<AtomicBool>,
+    trash: Trash,
+    tx: Sender<Msg>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+) {
     let send = |m: Msg| {
         let _ = tx.send(m);
         waker();
@@ -82,13 +135,22 @@ pub fn run(id: JobId, kind: JobKind, cancel: Arc<AtomicBool>, trash: Trash, tx: 
     let out = match kind {
         JobKind::Paste { sources, dest, cut } => {
             let sticky: Mutex<Option<Resolution>> = Mutex::new(None);
-            let mut progress = |p: &Progress| send(Msg::JobProgress { job: id, progress: p.clone() });
+            let mut progress = |p: &Progress| {
+                send(Msg::JobProgress {
+                    job: id,
+                    progress: p.clone(),
+                })
+            };
             let mut resolve = |c: &Conflict| {
                 if let Some(r) = *sticky.lock().unwrap() {
                     return r;
                 }
                 let (reply, answer) = channel();
-                send(Msg::JobConflict(PendingConflict { job: id, existing: c.existing.to_path_buf(), reply }));
+                send(Msg::JobConflict(PendingConflict {
+                    job: id,
+                    existing: c.existing.to_path_buf(),
+                    reply,
+                }));
                 // A dropped window or a cancelled job answers Cancel.
                 let (r, all) = answer.recv().unwrap_or((Resolution::Cancel, false));
                 if all && r != Resolution::Cancel {
@@ -96,45 +158,193 @@ pub fn run(id: JobId, kind: JobKind, cancel: Arc<AtomicBool>, trash: Trash, tx: 
                 }
                 r
             };
-            let mut ctl = Ctl { cancel: &cancel, trash: trash.as_ref(), progress: &mut progress, resolve: &mut resolve };
-            let result = if cut { ops::move_into(&sources, &dest, &mut ctl) } else { ops::copy_into(&sources, &dest, &mut ctl) };
+            let mut ctl = Ctl {
+                cancel: &cancel,
+                trash: trash.as_ref(),
+                progress: &mut progress,
+                resolve: &mut resolve,
+            };
+            let result = if cut {
+                ops::move_into(&sources, &dest, &mut ctl)
+            } else {
+                ops::copy_into(&sources, &dest, &mut ctl)
+            };
             let mut dirs = vec![dest];
             if cut {
                 dirs.extend(parents(&sources));
             }
             match result {
-                Ok(undos) => Outcome { undos, dirs, reveal: None, error: None },
-                Err((undos, e)) => Outcome { undos, dirs, reveal: None, error: fail(e) },
+                Ok(undos) => Outcome {
+                    undos,
+                    dirs,
+                    reveal: None,
+                    error: None,
+                    select: None,
+                    info: None,
+                },
+                Err((undos, e)) => Outcome {
+                    undos,
+                    dirs,
+                    reveal: None,
+                    error: fail(e),
+                    select: None,
+                    info: None,
+                },
             }
         }
         JobKind::Trash(paths) => {
             let dirs = parents(&paths);
             match ops::trash_all(&paths, trash.as_ref(), &cancel) {
-                Ok(undos) => Outcome { undos, dirs, reveal: None, error: None },
-                Err((undos, e)) => Outcome { undos, dirs, reveal: None, error: fail(e) },
+                Ok(undos) => Outcome {
+                    undos,
+                    dirs,
+                    reveal: None,
+                    error: None,
+                    select: None,
+                    info: None,
+                },
+                Err((undos, e)) => Outcome {
+                    undos,
+                    dirs,
+                    reveal: None,
+                    error: fail(e),
+                    select: None,
+                    info: None,
+                },
             }
         }
         JobKind::NewFolder { parent } => match ops::create_dir(&parent, "New folder") {
-            Ok((path, undo)) => Outcome { undos: vec![undo], dirs: vec![parent], reveal: Some(path), error: None },
-            Err(e) => Outcome { undos: vec![], dirs: vec![parent], reveal: None, error: fail(e) },
+            Ok((path, undo)) => Outcome {
+                undos: vec![undo],
+                dirs: vec![parent],
+                reveal: Some(path),
+                error: None,
+                select: None,
+                info: None,
+            },
+            Err(e) => Outcome {
+                undos: vec![],
+                dirs: vec![parent],
+                reveal: None,
+                error: fail(e),
+                select: None,
+                info: None,
+            },
         },
         JobKind::Rename { path, new_name } => {
             let dirs = parents(std::slice::from_ref(&path));
             match ops::rename(&path, &new_name) {
-                Ok(u) => Outcome { undos: vec![u], dirs, reveal: None, error: None },
-                Err(e) => Outcome { undos: vec![], dirs, reveal: None, error: fail(e) },
+                Ok(u) => Outcome {
+                    undos: vec![u],
+                    dirs,
+                    reveal: None,
+                    error: None,
+                    select: None,
+                    info: None,
+                },
+                Err(e) => Outcome {
+                    undos: vec![],
+                    dirs,
+                    reveal: None,
+                    error: fail(e),
+                    select: None,
+                    info: None,
+                },
+            }
+        }
+        JobKind::Compress { sources, dest_dir } => {
+            let dest = ops::unique_path(&dest_dir, &trailmix_archive::default_zip_name(&sources));
+            let mut progress = |p: &Progress| {
+                send(Msg::JobProgress {
+                    job: id,
+                    progress: p.clone(),
+                })
+            };
+            match trailmix_archive::compress(&sources, &dest, &cancel, &mut progress) {
+                Ok(skipped) => Outcome {
+                    undos: vec![Undo::RemoveCreated(dest.clone())],
+                    dirs: vec![dest_dir],
+                    reveal: None,
+                    select: Some(dest),
+                    error: None,
+                    info: (skipped > 0).then(|| {
+                        format!("Skipped {skipped} symbolic link(s): links are not stored in zips")
+                    }),
+                },
+                Err(e) => Outcome {
+                    undos: vec![],
+                    dirs: vec![dest_dir],
+                    reveal: None,
+                    select: None,
+                    error: fail(e),
+                    info: None,
+                },
+            }
+        }
+        JobKind::Extract { zip } => {
+            let parent = zip.parent().map(PathBuf::from).unwrap_or_default();
+            let dest = trailmix_archive::extraction_dir(&zip, &parent);
+            let mut progress = |p: &Progress| {
+                send(Msg::JobProgress {
+                    job: id,
+                    progress: p.clone(),
+                })
+            };
+            match trailmix_archive::extract(&zip, &dest, &cancel, &mut progress) {
+                Ok(r) => {
+                    let mut notes = vec![];
+                    if r.skipped_unsafe > 0 {
+                        notes.push(format!(
+                            "skipped {} entries that tried to write outside the folder",
+                            r.skipped_unsafe
+                        ));
+                    }
+                    if r.skipped_links > 0 {
+                        notes.push(format!("skipped {} symbolic link(s)", r.skipped_links));
+                    }
+                    Outcome {
+                        undos: vec![Undo::RemoveCreated(dest.clone())],
+                        dirs: vec![parent],
+                        reveal: None,
+                        select: Some(dest),
+                        error: None,
+                        info: (!notes.is_empty())
+                            .then(|| format!("Extracted, but {}", notes.join(" and "))),
+                    }
+                }
+                Err(e) => Outcome {
+                    undos: vec![],
+                    dirs: vec![parent],
+                    reveal: None,
+                    select: None,
+                    error: fail(e),
+                    info: None,
+                },
             }
         }
         JobKind::Undo(steps) => {
             let mut dirs = vec![];
             for step in &steps {
                 match step {
-                    Undo::MoveBack { from, to } => dirs.extend(parents(&[from.clone(), to.clone()])),
-                    Undo::RemoveCreated(p) | Undo::RestoreTrashed(p) => dirs.extend(parents(std::slice::from_ref(p))),
+                    Undo::MoveBack { from, to } => {
+                        dirs.extend(parents(&[from.clone(), to.clone()]))
+                    }
+                    Undo::RemoveCreated(p) | Undo::RestoreTrashed(p) => {
+                        dirs.extend(parents(std::slice::from_ref(p)))
+                    }
                 }
             }
-            let error = ops::undo_steps(&steps, trash.as_ref(), &cancel).err().and_then(fail);
-            Outcome { undos: vec![], dirs, reveal: None, error }
+            let error = ops::undo_steps(&steps, trash.as_ref(), &cancel)
+                .err()
+                .and_then(fail);
+            Outcome {
+                undos: vec![],
+                dirs,
+                reveal: None,
+                error,
+                select: None,
+                info: None,
+            }
         }
     };
     send(Msg::JobDone { job: id, out });

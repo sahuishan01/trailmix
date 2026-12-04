@@ -23,7 +23,10 @@ pub struct SortSpec {
 
 impl Default for SortSpec {
     fn default() -> Self {
-        SortSpec { key: SortKey::Name, dir: SortDir::Asc }
+        SortSpec {
+            key: SortKey::Name,
+            dir: SortDir::Asc,
+        }
     }
 }
 
@@ -78,8 +81,14 @@ pub fn compare_entries(a: &Entry, b: &Entry, spec: SortSpec) -> Ordering {
         SortKey::Modified => a.modified.cmp(&b.modified),
         SortKey::Kind => natural_cmp(ext(&a.name), ext(&b.name)),
     };
-    let by_key = if spec.dir == SortDir::Desc { by_key.reverse() } else { by_key };
-    by_key.then_with(|| natural_cmp(&a.name, &b.name)).then_with(|| a.path.cmp(&b.path))
+    let by_key = if spec.dir == SortDir::Desc {
+        by_key.reverse()
+    } else {
+        by_key
+    };
+    by_key
+        .then_with(|| natural_cmp(&a.name, &b.name))
+        .then_with(|| a.path.cmp(&b.path))
 }
 
 /// Sorts in place. Folders always come first, whatever the key or direction.
@@ -95,7 +104,16 @@ mod tests {
 
     fn e(name: &str, kind: EntryKind, size: u64) -> Entry {
         let path = PathBuf::from(name);
-        Entry { id: EntryId::of(&path), path, name: name.into(), kind, is_symlink: false, hidden: false, size, modified: None }
+        Entry {
+            id: EntryId::of(&path),
+            path,
+            name: name.into(),
+            kind,
+            is_symlink: false,
+            hidden: false,
+            size,
+            modified: None,
+        }
     }
     fn names(v: &[Entry]) -> Vec<&str> {
         v.iter().map(|x| x.name.as_str()).collect()
@@ -103,28 +121,52 @@ mod tests {
 
     #[test]
     fn natural_order_and_case_insensitivity() {
-        let mut v = vec![e("file10", EntryKind::File, 0), e("File2", EntryKind::File, 0), e("file1", EntryKind::File, 0)];
+        let mut v = vec![
+            e("file10", EntryKind::File, 0),
+            e("File2", EntryKind::File, 0),
+            e("file1", EntryKind::File, 0),
+        ];
         sort_entries(&mut v, SortSpec::default());
         assert_eq!(names(&v), ["file1", "File2", "file10"]);
     }
 
     #[test]
     fn folders_first_in_both_directions() {
-        let base = vec![e("b", EntryKind::File, 1), e("a", EntryKind::Dir, 0), e("c", EntryKind::File, 9)];
+        let base = vec![
+            e("b", EntryKind::File, 1),
+            e("a", EntryKind::Dir, 0),
+            e("c", EntryKind::File, 9),
+        ];
         for dir in [SortDir::Asc, SortDir::Desc] {
             let mut v = base.clone();
-            sort_entries(&mut v, SortSpec { key: SortKey::Size, dir });
+            sort_entries(
+                &mut v,
+                SortSpec {
+                    key: SortKey::Size,
+                    dir,
+                },
+            );
             assert_eq!(v[0].name, "a");
         }
         let mut v = base;
-        sort_entries(&mut v, SortSpec { key: SortKey::Size, dir: SortDir::Desc });
+        sort_entries(
+            &mut v,
+            SortSpec {
+                key: SortKey::Size,
+                dir: SortDir::Desc,
+            },
+        );
         assert_eq!(names(&v), ["a", "c", "b"]);
     }
 
     #[test]
     fn leading_zeros_and_empty_strings_do_not_panic() {
         assert_eq!(natural_cmp("a7", "a10"), Ordering::Less);
-        assert_ne!(natural_cmp("a007", "a7"), Ordering::Equal, "distinct names never tie");
+        assert_ne!(
+            natural_cmp("a007", "a7"),
+            Ordering::Equal,
+            "distinct names never tie"
+        );
         assert_eq!(natural_cmp("", ""), Ordering::Equal);
         assert_eq!(natural_cmp("", "a"), Ordering::Less);
     }

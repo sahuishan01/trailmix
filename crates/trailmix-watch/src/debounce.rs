@@ -16,11 +16,18 @@ pub struct Debouncer {
 
 impl Debouncer {
     pub fn new(quiet: Duration, max_wait: Duration) -> Debouncer {
-        Debouncer { quiet, max_wait, pending: HashMap::new() }
+        Debouncer {
+            quiet,
+            max_wait,
+            pending: HashMap::new(),
+        }
     }
 
     pub fn push(&mut self, dir: PathBuf, now: Instant) {
-        self.pending.entry(dir).and_modify(|(_, last)| *last = now).or_insert((now, now));
+        self.pending
+            .entry(dir)
+            .and_modify(|(_, last)| *last = now)
+            .or_insert((now, now));
     }
 
     fn deadline_of(&self, first: Instant, last: Instant) -> Instant {
@@ -29,12 +36,20 @@ impl Debouncer {
 
     /// When the next folder becomes due, if any are pending.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.pending.values().map(|&(f, l)| self.deadline_of(f, l)).min()
+        self.pending
+            .values()
+            .map(|&(f, l)| self.deadline_of(f, l))
+            .min()
     }
 
     /// Takes the folders that are due at `now`.
     pub fn due(&mut self, now: Instant) -> Vec<PathBuf> {
-        let ready: Vec<PathBuf> = self.pending.iter().filter(|(_, (f, l))| self.deadline_of(*f, *l) <= now).map(|(d, _)| d.clone()).collect();
+        let ready: Vec<PathBuf> = self
+            .pending
+            .iter()
+            .filter(|(_, (f, l))| self.deadline_of(*f, *l) <= now)
+            .map(|(d, _)| d.clone())
+            .collect();
         for d in &ready {
             self.pending.remove(d);
         }
@@ -57,7 +72,10 @@ mod tests {
         for i in 0..50 {
             d.push("/a".into(), t0 + ms(i * 2));
         }
-        assert!(d.due(t0 + ms(200)).is_empty(), "still inside the quiet window of the last event");
+        assert!(
+            d.due(t0 + ms(200)).is_empty(),
+            "still inside the quiet window of the last event"
+        );
         assert_eq!(d.due(t0 + ms(98 + 150)), vec![PathBuf::from("/a")]);
         assert!(d.due(t0 + ms(5000)).is_empty(), "reported once");
         assert_eq!(d.next_deadline(), None);

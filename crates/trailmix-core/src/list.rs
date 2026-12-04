@@ -89,7 +89,11 @@ pub fn list_dir(
         };
         let is_symlink = link_meta.file_type().is_symlink();
         // For links, describe the target when it resolves; a broken link is `Other`.
-        let meta = if is_symlink { std::fs::metadata(&path).ok() } else { Some(link_meta.clone()) };
+        let meta = if is_symlink {
+            std::fs::metadata(&path).ok()
+        } else {
+            Some(link_meta.clone())
+        };
         let name = item.file_name().to_string_lossy().into_owned();
         let hidden = is_hidden(&name, &link_meta);
         if hidden && !opts.show_hidden {
@@ -101,7 +105,16 @@ pub fn list_dir(
             Some(m) => (EntryKind::Other, 0, m.modified().ok()),
             None => (EntryKind::Other, 0, None),
         };
-        batch.push(Entry { id: EntryId::of(&path), path, name, kind, is_symlink, hidden, size, modified });
+        batch.push(Entry {
+            id: EntryId::of(&path),
+            path,
+            name,
+            kind,
+            is_symlink,
+            hidden,
+            size,
+            modified,
+        });
         if batch.len() >= chunk {
             sink(std::mem::replace(&mut batch, Vec::with_capacity(chunk)));
         }
@@ -125,8 +138,8 @@ pub(crate) mod testutil {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::testutil::scratch;
+    use super::*;
 
     fn all(dir: &Path, opts: &ListOptions, chunk: usize) -> (Vec<Entry>, usize) {
         let mut out = Vec::new();
@@ -148,7 +161,10 @@ mod tests {
         let (mut e, _) = all(&d, &ListOptions::default(), 100);
         e.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(e.len(), 2);
-        assert_eq!((e[0].name.as_str(), e[0].kind, e[0].size), ("a.txt", EntryKind::File, 5));
+        assert_eq!(
+            (e[0].name.as_str(), e[0].kind, e[0].size),
+            ("a.txt", EntryKind::File, 5)
+        );
         assert_eq!((e[1].name.as_str(), e[1].kind), ("sub", EntryKind::Dir));
     }
 
@@ -201,6 +217,14 @@ mod tests {
 
     #[test]
     fn missing_dir_is_an_error_not_a_panic() {
-        assert!(list_dir(Path::new("/definitely/not/here"), &ListOptions::default(), 10, |_| {}).is_err());
+        assert!(
+            list_dir(
+                Path::new("/definitely/not/here"),
+                &ListOptions::default(),
+                10,
+                |_| {}
+            )
+            .is_err()
+        );
     }
 }

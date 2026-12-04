@@ -44,6 +44,8 @@ pub enum Command {
     Undo,
     /// Once `path` appears in this tab's listing, select it and start renaming it.
     RevealAndRename(PathBuf),
+    /// Once `path` appears in this tab's listing, select it.
+    RevealAndSelect(PathBuf),
     /// Open the focused folder in a new tab.
     OpenInNewTab,
     /// Copy the selected paths (or this folder's) as text.
@@ -65,7 +67,10 @@ pub enum Select {
     All,
     Clear,
     /// Moves focus by `delta` rows. With `extend`, selects the range from the anchor.
-    Move { delta: i32, extend: bool },
+    Move {
+        delta: i32,
+        extend: bool,
+    },
 }
 
 impl Command {
@@ -96,6 +101,7 @@ impl Command {
             Command::CancelRename => "explorer.cancel_rename",
             Command::Undo => "explorer.undo",
             Command::RevealAndRename(_) => "explorer.reveal_and_rename",
+            Command::RevealAndSelect(_) => "explorer.reveal_and_select",
             Command::OpenInNewTab => "explorer.open_in_new_tab",
             Command::CopyPath => "explorer.copy_path",
             Command::Compress => "explorer.compress",
@@ -109,18 +115,37 @@ impl Command {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// List `path` and feed the chunks back with `apply_listing(tab, generation, ..)`.
-    List { tab: TabId, generation: u64, path: PathBuf, show_hidden: bool },
+    List {
+        tab: TabId,
+        generation: u64,
+        path: PathBuf,
+        show_hidden: bool,
+    },
     /// The user activated a file.
     Open(PathBuf),
     /// Copy (or move, when `cut`) `sources` into `dest`.
-    Paste { sources: Vec<PathBuf>, dest: PathBuf, cut: bool },
+    Paste {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        cut: bool,
+    },
     Trash(Vec<PathBuf>),
-    NewFolder { parent: PathBuf },
-    Rename { path: PathBuf, new_name: String },
+    NewFolder {
+        parent: PathBuf,
+    },
+    Rename {
+        path: PathBuf,
+        new_name: String,
+    },
     Undo,
     CopyText(String),
-    Compress { sources: Vec<PathBuf>, dest_dir: PathBuf },
-    Extract { zip: PathBuf },
+    Compress {
+        sources: Vec<PathBuf>,
+        dest_dir: PathBuf,
+    },
+    Extract {
+        zip: PathBuf,
+    },
     Properties(Vec<PathBuf>),
 }
 
@@ -149,7 +174,7 @@ pub struct Tab {
     pub loading: bool,
     /// The entry being renamed in place, if any.
     pub renaming: Option<EntryId>,
-    pending_rename: Option<PathBuf>,
+    pending_rename: Option<(PathBuf, bool)>,
     /// How many entries the view was last built from; see `apply_listing`.
     built_len: usize,
     /// Why the last listing failed (permission denied, folder deleted); cleared on the next request.
@@ -203,7 +228,12 @@ impl Tab {
     }
     /// Selected paths in view order.
     pub fn selected_paths(&self) -> Vec<PathBuf> {
-        self.view.iter().map(|&i| &self.entries[i]).filter(|e| self.selection.contains(&e.id)).map(|e| e.path.clone()).collect()
+        self.view
+            .iter()
+            .map(|&i| &self.entries[i])
+            .filter(|e| self.selection.contains(&e.id))
+            .map(|e| e.path.clone())
+            .collect()
     }
     fn row_of(&self, id: EntryId) -> Option<usize> {
         self.view.iter().position(|&i| self.entries[i].id == id)
@@ -240,10 +270,20 @@ impl Tab {
 
     /// After a "new folder", the listing that finally contains it selects it and opens the editor.
     fn apply_pending_rename(&mut self) {
-        let Some(path) = self.pending_rename.take() else { return };
-        if let Some(id) = self.view.iter().map(|&i| &self.entries[i]).find(|e| e.path == path).map(|e| e.id) {
+        let Some((path, rename)) = self.pending_rename.take() else {
+            return;
+        };
+        if let Some(id) = self
+            .view
+            .iter()
+            .map(|&i| &self.entries[i])
+            .find(|e| e.path == path)
+            .map(|e| e.id)
+        {
             self.select(Select::Only(id));
-            self.renaming = Some(id);
+            if rename {
+                self.renaming = Some(id);
+            }
         }
     }
 
@@ -251,7 +291,12 @@ impl Tab {
         self.generation += 1;
         self.loading = true;
         self.error = None;
-        Effect::List { tab: self.id, generation: self.generation, path: self.path().to_path_buf(), show_hidden: self.show_hidden }
+        Effect::List {
+            tab: self.id,
+            generation: self.generation,
+            path: self.path().to_path_buf(),
+            show_hidden: self.show_hidden,
+        }
     }
 
     fn select(&mut self, s: Select) {
@@ -286,7 +331,13 @@ impl Tab {
                 // With nothing focused, moving down lands on the first row and up on the last.
                 let next = match cur {
                     Some(c) => (c + delta as i64).clamp(0, last),
-                    None => if delta >= 0 { 0 } else { last },
+                    None => {
+                        if delta >= 0 {
+                            0
+                        } else {
+                            last
+                        }
+                    }
                 } as usize;
                 let id = self.entries[self.view[next]].id;
                 if extend {
@@ -307,7 +358,10 @@ impl Tab {
         let Some(to) = self.row_of(id) else { return };
         let from = self.anchor.and_then(|a| self.row_of(a)).unwrap_or(to);
         let (lo, hi) = (from.min(to), from.max(to));
-        self.selection = self.view[lo..=hi].iter().map(|&i| self.entries[i].id).collect();
+        self.selection = self.view[lo..=hi]
+            .iter()
+            .map(|&i| self.entries[i].id)
+            .collect();
         self.focus = Some(id);
         if self.anchor.is_none() {
             self.anchor = Some(id);
@@ -341,7 +395,12 @@ pub struct Explorer {
 impl Explorer {
     /// Starts with one tab at `start`. Returns the initial listing effect too.
     pub fn new(start: PathBuf, show_hidden: bool) -> (Explorer, Vec<Effect>) {
-        let mut ex = Explorer { clipboard: None, tabs: vec![], active: 0, next_id: 0 };
+        let mut ex = Explorer {
+            clipboard: None,
+            tabs: vec![],
+            active: 0,
+            next_id: 0,
+        };
         let fx = ex.open_tab(start, show_hidden);
         (ex, fx)
     }
@@ -368,7 +427,11 @@ impl Explorer {
     /// Asks for a fresh listing of every tab showing one of `dirs` (after a file operation
     /// changed them). Selection survives, since entries keep their ids.
     pub fn refresh_dirs(&mut self, dirs: &[PathBuf]) -> Vec<Effect> {
-        self.tabs.iter_mut().filter(|t| dirs.iter().any(|d| d == t.path())).map(Tab::request_listing).collect()
+        self.tabs
+            .iter_mut()
+            .filter(|t| dirs.iter().any(|d| d == t.path()))
+            .map(Tab::request_listing)
+            .collect()
     }
 
     /// Switches to the tab at `index`; out-of-range indices are ignored.
@@ -383,9 +446,17 @@ impl Explorer {
 
     pub fn update(&mut self, cmd: Command) -> Vec<Effect> {
         let cmd_is_cut = matches!(cmd, Command::Cut);
+        let cmd_kind = if matches!(cmd, Command::RevealAndRename(_)) {
+            Reveal::Rename
+        } else {
+            Reveal::Select
+        };
         match cmd {
             Command::NewTab => {
-                let (path, hidden) = (self.active().path().to_path_buf(), self.active().show_hidden);
+                let (path, hidden) = (
+                    self.active().path().to_path_buf(),
+                    self.active().show_hidden,
+                );
                 self.open_tab(path, hidden)
             }
             Command::CloseTab => {
@@ -443,7 +514,12 @@ impl Explorer {
             Command::Refresh => vec![self.active_mut().request_listing()],
             Command::OpenFocused => {
                 let t = self.active_mut();
-                let Some(e) = t.focus.and_then(|f| t.row_of(f)).and_then(|r| t.visible_at(r)).cloned() else {
+                let Some(e) = t
+                    .focus
+                    .and_then(|f| t.row_of(f))
+                    .and_then(|r| t.visible_at(r))
+                    .cloned()
+                else {
                     return vec![];
                 };
                 if e.kind == EntryKind::Dir {
@@ -460,9 +536,19 @@ impl Explorer {
             Command::SortBy(key) => {
                 let t = self.active_mut();
                 t.sort = if t.sort.key == key {
-                    SortSpec { key, dir: if t.sort.dir == SortDir::Asc { SortDir::Desc } else { SortDir::Asc } }
+                    SortSpec {
+                        key,
+                        dir: if t.sort.dir == SortDir::Asc {
+                            SortDir::Desc
+                        } else {
+                            SortDir::Asc
+                        },
+                    }
                 } else {
-                    SortSpec { key, dir: SortDir::Asc }
+                    SortSpec {
+                        key,
+                        dir: SortDir::Asc,
+                    }
                 };
                 t.rebuild_view();
                 vec![]
@@ -482,24 +568,39 @@ impl Explorer {
             Command::Copy | Command::Cut => {
                 let paths = self.active().selected_paths();
                 if !paths.is_empty() {
-                    self.clipboard = Some(Clipboard { paths, cut: cmd_is_cut });
+                    self.clipboard = Some(Clipboard {
+                        paths,
+                        cut: cmd_is_cut,
+                    });
                 }
                 vec![]
             }
             Command::Paste => {
                 let dest = self.active().path().to_path_buf();
-                let Some(cb) = self.clipboard.clone() else { return vec![] };
+                let Some(cb) = self.clipboard.clone() else {
+                    return vec![];
+                };
                 if cb.cut {
                     // A cut is spent by pasting it; a copy can be pasted again.
                     self.clipboard = None;
                 }
-                vec![Effect::Paste { sources: cb.paths, dest, cut: cb.cut }]
+                vec![Effect::Paste {
+                    sources: cb.paths,
+                    dest,
+                    cut: cb.cut,
+                }]
             }
             Command::Trash => {
                 let paths = self.active().selected_paths();
-                if paths.is_empty() { vec![] } else { vec![Effect::Trash(paths)] }
+                if paths.is_empty() {
+                    vec![]
+                } else {
+                    vec![Effect::Trash(paths)]
+                }
             }
-            Command::NewFolder => vec![Effect::NewFolder { parent: self.active().path().to_path_buf() }],
+            Command::NewFolder => vec![Effect::NewFolder {
+                parent: self.active().path().to_path_buf(),
+            }],
             Command::BeginRename => {
                 let t = self.active_mut();
                 if let Some(f) = t.focus.filter(|f| t.row_of(*f).is_some()) {
@@ -509,12 +610,19 @@ impl Explorer {
             }
             Command::CommitRename(new_name) => {
                 let t = self.active_mut();
-                let Some(id) = t.renaming.take() else { return vec![] };
-                let Some(e) = t.row_of(id).and_then(|r| t.visible_at(r)) else { return vec![] };
+                let Some(id) = t.renaming.take() else {
+                    return vec![];
+                };
+                let Some(e) = t.row_of(id).and_then(|r| t.visible_at(r)) else {
+                    return vec![];
+                };
                 if e.name == new_name {
                     return vec![];
                 }
-                vec![Effect::Rename { path: e.path.clone(), new_name }]
+                vec![Effect::Rename {
+                    path: e.path.clone(),
+                    new_name,
+                }]
             }
             Command::CancelRename => {
                 self.active_mut().renaming = None;
@@ -523,7 +631,14 @@ impl Explorer {
             Command::Undo => vec![Effect::Undo],
             Command::OpenInNewTab => {
                 let t = self.active();
-                let Some(e) = t.focus.and_then(|f| t.row_of(f)).and_then(|r| t.visible_at(r)).cloned() else { return vec![] };
+                let Some(e) = t
+                    .focus
+                    .and_then(|f| t.row_of(f))
+                    .and_then(|r| t.visible_at(r))
+                    .cloned()
+                else {
+                    return vec![];
+                };
                 if e.kind != EntryKind::Dir {
                     return vec![];
                 }
@@ -533,13 +648,30 @@ impl Explorer {
             Command::CopyPath => {
                 let t = self.active();
                 let paths = t.selected_paths();
-                let paths = if paths.is_empty() { vec![t.path().to_path_buf()] } else { paths };
-                vec![Effect::CopyText(paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n"))]
+                let paths = if paths.is_empty() {
+                    vec![t.path().to_path_buf()]
+                } else {
+                    paths
+                };
+                vec![Effect::CopyText(
+                    paths
+                        .iter()
+                        .map(|p| p.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )]
             }
             Command::Compress => {
                 let t = self.active();
                 let sources = t.selected_paths();
-                if sources.is_empty() { vec![] } else { vec![Effect::Compress { sources, dest_dir: t.path().to_path_buf() }] }
+                if sources.is_empty() {
+                    vec![]
+                } else {
+                    vec![Effect::Compress {
+                        sources,
+                        dest_dir: t.path().to_path_buf(),
+                    }]
+                }
             }
             Command::Extract => match self.active().selected_paths().as_slice() {
                 [one] if is_zip_name(one) => vec![Effect::Extract { zip: one.clone() }],
@@ -548,11 +680,16 @@ impl Explorer {
             Command::Properties => {
                 let t = self.active();
                 let paths = t.selected_paths();
-                vec![Effect::Properties(if paths.is_empty() { vec![t.path().to_path_buf()] } else { paths })]
+                vec![Effect::Properties(if paths.is_empty() {
+                    vec![t.path().to_path_buf()]
+                } else {
+                    paths
+                })]
             }
-            Command::RevealAndRename(path) => {
+            Command::RevealAndRename(path) | Command::RevealAndSelect(path) => {
+                let rename = matches!(cmd_kind, Reveal::Rename);
                 let t = self.active_mut();
-                t.pending_rename = Some(path);
+                t.pending_rename = Some((path, rename));
                 vec![t.request_listing()]
             }
         }
@@ -561,8 +698,17 @@ impl Explorer {
     /// Feeds one chunk of a listing. Chunks from a superseded request, or for a closed tab, are
     /// ignored. `first` replaces the entries (keeping selection for ids that are still there);
     /// later chunks append. `last` marks the end of the listing.
-    pub fn apply_listing(&mut self, tab: TabId, generation: u64, chunk: Vec<Entry>, first: bool, last: bool) {
-        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+    pub fn apply_listing(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        chunk: Vec<Entry>,
+        first: bool,
+        last: bool,
+    ) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+            return;
+        };
         if generation != t.generation {
             return;
         }
@@ -590,7 +736,9 @@ impl Explorer {
     /// A listing failed. Ignored if it has been superseded. The tab shows the error and an empty
     /// folder instead of the previous folder's entries.
     pub fn apply_error(&mut self, tab: TabId, generation: u64, message: String) {
-        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+            return;
+        };
         if generation != t.generation {
             return;
         }
@@ -598,6 +746,11 @@ impl Explorer {
         t.error = Some(message);
         t.rebuild_view();
     }
+}
+
+enum Reveal {
+    Rename,
+    Select,
 }
 
 fn is_zip_name(p: &Path) -> bool {

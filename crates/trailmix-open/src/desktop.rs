@@ -16,10 +16,16 @@ pub struct AppEntry {
 #[allow(dead_code)]
 pub(crate) fn data_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    let home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    let home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
     v.extend(home);
     let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let dirs = if dirs.is_empty() { "/usr/local/share:/usr/share".to_string() } else { dirs };
+    let dirs = if dirs.is_empty() {
+        "/usr/local/share:/usr/share".to_string()
+    } else {
+        dirs
+    };
     v.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
     v
 }
@@ -54,7 +60,9 @@ pub fn parse_desktop(content: &str) -> Option<Desktop> {
         if !in_main || line.starts_with('#') {
             continue;
         }
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         match k.trim() {
             "Name" => name = Some(v.trim().to_string()),
             "Exec" => exec = Some(v.trim().to_string()),
@@ -67,7 +75,10 @@ pub fn parse_desktop(content: &str) -> Option<Desktop> {
     if !kind_ok || hidden || terminal {
         return None;
     }
-    Some(Desktop { name: name.filter(|n| !n.is_empty())?, exec: exec.filter(|e| !e.is_empty())? })
+    Some(Desktop {
+        name: name.filter(|n| !n.is_empty())?,
+        exec: exec.filter(|e| !e.is_empty())?,
+    })
 }
 
 /// Splits an `Exec` line into arguments (double quotes and backslash escapes, per the spec) and
@@ -126,7 +137,9 @@ pub fn exec_argv(exec: &str, path: &Path) -> Vec<String> {
 }
 
 fn mime_of(path: &Path) -> Option<String> {
-    mime_guess::from_path(path).first().map(|m| m.essence_str().to_string())
+    mime_guess::from_path(path)
+        .first()
+        .map(|m| m.essence_str().to_string())
 }
 
 fn read_desktop(dirs: &[PathBuf], id: &str) -> Option<Desktop> {
@@ -134,16 +147,23 @@ fn read_desktop(dirs: &[PathBuf], id: &str) -> Option<Desktop> {
     if id.contains('/') || id.contains("..") || !id.ends_with(".desktop") {
         return None;
     }
-    dirs.iter().find_map(|d| fs::read_to_string(d.join("applications").join(id)).ok()).as_deref().and_then(parse_desktop)
+    dirs.iter()
+        .find_map(|d| fs::read_to_string(d.join("applications").join(id)).ok())
+        .as_deref()
+        .and_then(parse_desktop)
 }
 
 /// Apps for `path`'s type found under `data_dirs`, de-duplicated, in the order the caches list them.
 pub fn candidates_in(path: &Path, data_dirs: &[PathBuf]) -> Vec<AppEntry> {
-    let Some(mime) = mime_of(path) else { return Vec::new() };
+    let Some(mime) = mime_of(path) else {
+        return Vec::new();
+    };
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for d in data_dirs {
-        let Ok(cache) = fs::read_to_string(d.join("applications/mimeinfo.cache")) else { continue };
+        let Ok(cache) = fs::read_to_string(d.join("applications/mimeinfo.cache")) else {
+            continue;
+        };
         for id in parse_mimeinfo(&cache, &mime) {
             if seen.insert(id.clone())
                 && let Some(app) = read_desktop(data_dirs, &id)
@@ -156,8 +176,13 @@ pub fn candidates_in(path: &Path, data_dirs: &[PathBuf]) -> Vec<AppEntry> {
 }
 
 #[allow(dead_code)]
-pub(crate) fn resolve_argv(data_dirs: &[PathBuf], id: &str, path: &Path) -> io::Result<Vec<String>> {
-    let app = read_desktop(data_dirs, id).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no application `{id}`")))?;
+pub(crate) fn resolve_argv(
+    data_dirs: &[PathBuf],
+    id: &str,
+    path: &Path,
+) -> io::Result<Vec<String>> {
+    let app = read_desktop(data_dirs, id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no application `{id}`")))?;
     Ok(exec_argv(&app.exec, path))
 }
 
@@ -168,7 +193,10 @@ mod tests {
     #[test]
     fn mimeinfo_lines_are_matched_exactly() {
         let cache = "[MIME Cache]\ntext/plain=gedit.desktop;vim.desktop;\ntext/plain-extra=nope.desktop;\nimage/png=eog.desktop;\n";
-        assert_eq!(parse_mimeinfo(cache, "text/plain"), ["gedit.desktop", "vim.desktop"]);
+        assert_eq!(
+            parse_mimeinfo(cache, "text/plain"),
+            ["gedit.desktop", "vim.desktop"]
+        );
         assert_eq!(parse_mimeinfo(cache, "image/png"), ["eog.desktop"]);
         assert!(parse_mimeinfo(cache, "video/mp4").is_empty());
     }
@@ -176,21 +204,58 @@ mod tests {
     #[test]
     fn desktop_entries_are_filtered() {
         let ok = "[Desktop Entry]\nType=Application\nName=Editor\nName[de]=Texteditor\nExec=editor %U\n[Desktop Action new]\nName=New window\nExec=editor --new\n";
-        assert_eq!(parse_desktop(ok), Some(Desktop { name: "Editor".into(), exec: "editor %U".into() }));
-        assert_eq!(parse_desktop("[Desktop Entry]\nType=Application\nName=T\nExec=t\nTerminal=true\n"), None);
-        assert_eq!(parse_desktop("[Desktop Entry]\nType=Application\nName=T\nExec=t\nNoDisplay=true\n"), None);
-        assert_eq!(parse_desktop("[Desktop Entry]\nType=Link\nName=T\nExec=t\n"), None);
-        assert_eq!(parse_desktop("[Desktop Entry]\nType=Application\nExec=t\n"), None);
+        assert_eq!(
+            parse_desktop(ok),
+            Some(Desktop {
+                name: "Editor".into(),
+                exec: "editor %U".into()
+            })
+        );
+        assert_eq!(
+            parse_desktop("[Desktop Entry]\nType=Application\nName=T\nExec=t\nTerminal=true\n"),
+            None
+        );
+        assert_eq!(
+            parse_desktop("[Desktop Entry]\nType=Application\nName=T\nExec=t\nNoDisplay=true\n"),
+            None
+        );
+        assert_eq!(
+            parse_desktop("[Desktop Entry]\nType=Link\nName=T\nExec=t\n"),
+            None
+        );
+        assert_eq!(
+            parse_desktop("[Desktop Entry]\nType=Application\nExec=t\n"),
+            None
+        );
     }
 
     #[test]
     fn exec_lines_are_split_without_a_shell() {
         let p = Path::new("/tmp/my file; rm -rf ~.txt");
-        assert_eq!(exec_argv("editor %f", p), ["editor", "/tmp/my file; rm -rf ~.txt"], "the path stays one argument");
-        assert_eq!(exec_argv(r#"/opt/my app/run --flag "two words" %U"#, p), ["/opt/my", "app/run", "--flag", "two words", "/tmp/my file; rm -rf ~.txt"]);
-        assert_eq!(exec_argv(r#""/opt/my app/run" --x=%f %i %c"#, p), ["/opt/my app/run", "--x=/tmp/my file; rm -rf ~.txt"]);
+        assert_eq!(
+            exec_argv("editor %f", p),
+            ["editor", "/tmp/my file; rm -rf ~.txt"],
+            "the path stays one argument"
+        );
+        assert_eq!(
+            exec_argv(r#"/opt/my app/run --flag "two words" %U"#, p),
+            [
+                "/opt/my",
+                "app/run",
+                "--flag",
+                "two words",
+                "/tmp/my file; rm -rf ~.txt"
+            ]
+        );
+        assert_eq!(
+            exec_argv(r#""/opt/my app/run" --x=%f %i %c"#, p),
+            ["/opt/my app/run", "--x=/tmp/my file; rm -rf ~.txt"]
+        );
         assert_eq!(exec_argv("echo 100%%", p), ["echo", "100%"]);
-        assert_eq!(exec_argv(r#"sh -c "echo \"hi\"" "#, p), ["sh", "-c", "echo \"hi\""]);
+        assert_eq!(
+            exec_argv(r#"sh -c "echo \"hi\"" "#, p),
+            ["sh", "-c", "echo \"hi\""]
+        );
     }
 
     #[test]
@@ -199,13 +264,47 @@ mod tests {
         let apps = root.join("applications");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&apps).unwrap();
-        fs::write(apps.join("mimeinfo.cache"), "text/plain=edit.desktop;gone.desktop;term.desktop;edit.desktop;\n").unwrap();
-        fs::write(apps.join("edit.desktop"), "[Desktop Entry]\nType=Application\nName=Edit\nExec=edit %f\n").unwrap();
-        fs::write(apps.join("term.desktop"), "[Desktop Entry]\nType=Application\nName=Term\nExec=vim %f\nTerminal=true\n").unwrap();
+        fs::write(
+            apps.join("mimeinfo.cache"),
+            "text/plain=edit.desktop;gone.desktop;term.desktop;edit.desktop;\n",
+        )
+        .unwrap();
+        fs::write(
+            apps.join("edit.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Edit\nExec=edit %f\n",
+        )
+        .unwrap();
+        fs::write(
+            apps.join("term.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Term\nExec=vim %f\nTerminal=true\n",
+        )
+        .unwrap();
         let found = candidates_in(Path::new("/x/notes.txt"), std::slice::from_ref(&root));
-        assert_eq!(found, [AppEntry { id: "edit.desktop".into(), name: "Edit".into() }]);
+        assert_eq!(
+            found,
+            [AppEntry {
+                id: "edit.desktop".into(),
+                name: "Edit".into()
+            }]
+        );
         assert!(candidates_in(Path::new("/x/noextension"), std::slice::from_ref(&root)).is_empty());
-        assert!(resolve_argv(std::slice::from_ref(&root), "../etc/passwd", Path::new("/x")).is_err(), "ids cannot escape");
-        assert_eq!(resolve_argv(std::slice::from_ref(&root), "edit.desktop", Path::new("/x/notes.txt")).unwrap(), ["edit", "/x/notes.txt"]);
+        assert!(
+            resolve_argv(
+                std::slice::from_ref(&root),
+                "../etc/passwd",
+                Path::new("/x")
+            )
+            .is_err(),
+            "ids cannot escape"
+        );
+        assert_eq!(
+            resolve_argv(
+                std::slice::from_ref(&root),
+                "edit.desktop",
+                Path::new("/x/notes.txt")
+            )
+            .unwrap(),
+            ["edit", "/x/notes.txt"]
+        );
     }
 }

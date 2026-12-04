@@ -32,7 +32,9 @@ fn folder_of(path: &Path, watched: &HashSet<PathBuf>) -> Option<PathBuf> {
     if watched.contains(path) {
         return Some(path.to_path_buf());
     }
-    path.parent().filter(|p| watched.contains(*p)).map(Path::to_path_buf)
+    path.parent()
+        .filter(|p| watched.contains(*p))
+        .map(Path::to_path_buf)
 }
 
 impl DirWatcher {
@@ -51,7 +53,8 @@ impl DirWatcher {
                 return;
             }
             let set = seen.lock().unwrap();
-            let folders: HashSet<PathBuf> = ev.paths.iter().filter_map(|p| folder_of(p, &set)).collect();
+            let folders: HashSet<PathBuf> =
+                ev.paths.iter().filter_map(|p| folder_of(p, &set)).collect();
             drop(set);
             for f in folders {
                 let _ = send.send(f);
@@ -64,8 +67,12 @@ impl DirWatcher {
                 let mut deb = Debouncer::new(QUIET, MAX_WAIT);
                 loop {
                     let got = match deb.next_deadline() {
-                        Some(deadline) => rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
-                        None => rx.recv().map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
+                        Some(deadline) => {
+                            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        }
+                        None => rx
+                            .recv()
+                            .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
                     };
                     match got {
                         Ok(dir) => deb.push(dir, Instant::now()),

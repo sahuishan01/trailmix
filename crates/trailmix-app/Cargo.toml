@@ -16,3 +16,5 @@ trailmix-core.workspace = true
 trailmix-explorer.workspace = true
 trailmix-trash.workspace = true
 trailmix-watch.workspace = true
+trailmix-archive.workspace = true
+trailmix-open.workspace = true

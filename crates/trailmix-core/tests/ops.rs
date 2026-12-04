@@ -14,7 +14,10 @@ impl FakeTrash {
     fn new(root: &Path) -> FakeTrash {
         let dir = root.join(".trash");
         fs::create_dir_all(&dir).unwrap();
-        FakeTrash { dir, items: RefCell::new(vec![]) }
+        FakeTrash {
+            dir,
+            items: RefCell::new(vec![]),
+        }
     }
 }
 impl TrashBackend for FakeTrash {
@@ -27,7 +30,10 @@ impl TrashBackend for FakeTrash {
     }
     fn restore(&self, original: &Path) -> io::Result<()> {
         let mut items = self.items.borrow_mut();
-        let i = items.iter().rposition(|(o, _)| o == original).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not in trash"))?;
+        let i = items
+            .iter()
+            .rposition(|(o, _)| o == original)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not in trash"))?;
         let (o, held) = items.remove(i);
         fs::rename(held, o)
     }
@@ -69,19 +75,51 @@ impl Harness {
         let mut resolve = |_: &Conflict| {
             *self.asked.borrow_mut() += 1;
             let mut a = self.answers.borrow_mut();
-            if a.is_empty() { Resolution::Cancel } else { a.remove(0) }
+            if a.is_empty() {
+                Resolution::Cancel
+            } else {
+                a.remove(0)
+            }
         };
-        let mut ctl = Ctl { cancel: &self.cancel, trash: &self.trash, progress: &mut progress, resolve: &mut resolve };
+        let mut ctl = Ctl {
+            cancel: &self.cancel,
+            trash: &self.trash,
+            progress: &mut progress,
+            resolve: &mut resolve,
+        };
         f(&mut ctl)
     }
 }
 
 #[test]
 fn names_are_validated_for_every_platform() {
-    for bad in ["", "  ", ".", "..", "a/b", "a\\b", "a:b", "what?", "star*", "tab\tname", "trail.", "trail ", "CON", "nul.txt", "com1"] {
+    for bad in [
+        "",
+        "  ",
+        ".",
+        "..",
+        "a/b",
+        "a\\b",
+        "a:b",
+        "what?",
+        "star*",
+        "tab\tname",
+        "trail.",
+        "trail ",
+        "CON",
+        "nul.txt",
+        "com1",
+    ] {
         assert!(validate_name(bad).is_err(), "{bad:?} should be rejected");
     }
-    for good in ["a.txt", "My Report (final).pdf", ".gitignore", "日本語.txt", "console", "a-b_c"] {
+    for good in [
+        "a.txt",
+        "My Report (final).pdf",
+        ".gitignore",
+        "日本語.txt",
+        "console",
+        "a-b_c",
+    ] {
         assert!(validate_name(good).is_ok(), "{good:?} should be fine");
     }
 }
@@ -94,7 +132,11 @@ fn unique_paths_count_up_and_keep_the_extension() {
     write(&d.join("a (2).txt"), "");
     assert_eq!(unique_path(&d, "a.txt"), d.join("a (3).txt"));
     write(&d.join(".env"), "");
-    assert_eq!(unique_path(&d, ".env"), d.join(".env (2)"), "a leading dot is not an extension");
+    assert_eq!(
+        unique_path(&d, ".env"),
+        d.join(".env (2)"),
+        "a leading dot is not an extension"
+    );
 }
 
 #[test]
@@ -102,9 +144,19 @@ fn rename_works_refuses_existing_names_and_undoes() {
     let d = scratch("rename");
     write(&d.join("a.txt"), "A");
     write(&d.join("b.txt"), "B");
-    assert!(matches!(rename(&d.join("a.txt"), "b.txt"), Err(OpError::Invalid(_))));
-    assert!(matches!(rename(&d.join("a.txt"), "bad/name"), Err(OpError::Invalid(_))));
-    assert_eq!(read(&d.join("b.txt")), "B", "a refused rename touches nothing");
+    assert!(matches!(
+        rename(&d.join("a.txt"), "b.txt"),
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        rename(&d.join("a.txt"), "bad/name"),
+        Err(OpError::Invalid(_))
+    ));
+    assert_eq!(
+        read(&d.join("b.txt")),
+        "B",
+        "a refused rename touches nothing"
+    );
     let u = rename(&d.join("a.txt"), "c.txt").unwrap();
     assert!(!d.join("a.txt").exists() && read(&d.join("c.txt")) == "A");
     let t = FakeTrash::new(&d);
@@ -117,7 +169,13 @@ fn create_dir_picks_free_names_and_undoes() {
     let d = scratch("mkdir");
     let (a, _) = create_dir(&d, "New folder").unwrap();
     let (b, u) = create_dir(&d, "New folder").unwrap();
-    assert_eq!((a.file_name().unwrap().to_str().unwrap(), b.file_name().unwrap().to_str().unwrap()), ("New folder", "New folder (2)"));
+    assert_eq!(
+        (
+            a.file_name().unwrap().to_str().unwrap(),
+            b.file_name().unwrap().to_str().unwrap()
+        ),
+        ("New folder", "New folder (2)")
+    );
     undo(&u, &FakeTrash::new(&d)).unwrap();
     assert!(!b.exists() && a.exists());
 }
@@ -129,7 +187,9 @@ fn copy_a_tree_reports_progress_and_undo_removes_it() {
     write(&d.join("src/sub/b.txt"), "world!");
     fs::create_dir_all(d.join("dst")).unwrap();
     let h = Harness::new(&d, &[]);
-    let undos = h.run(|ctl| copy_into(&[d.join("src")], &d.join("dst"), ctl)).unwrap();
+    let undos = h
+        .run(|ctl| copy_into(&[d.join("src")], &d.join("dst"), ctl))
+        .unwrap();
     assert_eq!(read(&d.join("dst/src/a.txt")), "hello");
     assert_eq!(read(&d.join("dst/src/sub/b.txt")), "world!");
     assert!(d.join("src/a.txt").exists(), "copy leaves the source");
@@ -163,12 +223,24 @@ fn conflicts_ask_and_each_answer_does_what_it_says() {
         write(&d.join("out/f.txt"), "old");
         let _ = fs::remove_file(d.join("out/f (2).txt"));
         let h = Harness::new(&d, &[answer]);
-        let undos = h.run(|ctl| copy_into(&[d.join("in/f.txt")], &d.join("out"), ctl)).unwrap();
+        let undos = h
+            .run(|ctl| copy_into(&[d.join("in/f.txt")], &d.join("out"), ctl))
+            .unwrap();
         assert_eq!(*h.asked.borrow(), 1);
         assert_eq!(read(&d.join("out/f.txt")), expect_out, "{answer:?}");
-        assert_eq!(d.join("out/f (2).txt").exists().then(|| read(&d.join("out/f (2).txt"))).as_deref(), expect_extra, "{answer:?}");
+        assert_eq!(
+            d.join("out/f (2).txt")
+                .exists()
+                .then(|| read(&d.join("out/f (2).txt")))
+                .as_deref(),
+            expect_extra,
+            "{answer:?}"
+        );
         if answer == Resolution::Replace {
-            assert!(undos.contains(&Undo::RestoreTrashed(d.join("out/f.txt"))), "the replaced file is recoverable");
+            assert!(
+                undos.contains(&Undo::RestoreTrashed(d.join("out/f.txt"))),
+                "the replaced file is recoverable"
+            );
             assert_eq!(read(&h.trash.dir.join("0")), "old");
         }
     }
@@ -181,9 +253,21 @@ fn cancelling_a_conflict_stops_the_whole_job_and_reports_what_finished() {
     write(&d.join("in/b.txt"), "b");
     write(&d.join("out/b.txt"), "old");
     let h = Harness::new(&d, &[Resolution::Cancel]);
-    let (done, err) = h.run(|ctl| copy_into(&[d.join("in/a.txt"), d.join("in/b.txt")], &d.join("out"), ctl)).unwrap_err();
+    let (done, err) = h
+        .run(|ctl| {
+            copy_into(
+                &[d.join("in/a.txt"), d.join("in/b.txt")],
+                &d.join("out"),
+                ctl,
+            )
+        })
+        .unwrap_err();
     assert!(matches!(err, OpError::Cancelled));
-    assert_eq!(done, vec![Undo::RemoveCreated(d.join("out/a.txt"))], "a.txt was already copied and can still be undone");
+    assert_eq!(
+        done,
+        vec![Undo::RemoveCreated(d.join("out/a.txt"))],
+        "a.txt was already copied and can still be undone"
+    );
     assert_eq!(read(&d.join("out/b.txt")), "old");
 }
 
@@ -195,7 +279,12 @@ fn cancelling_mid_copy_leaves_no_partial_file_and_never_touches_the_source() {
     let h = Harness::new(&d, &[]);
     let mut progress = |_: &Progress| h.cancel.store(true, Ordering::Relaxed);
     let mut resolve = |_: &Conflict| Resolution::Cancel;
-    let mut ctl = Ctl { cancel: &h.cancel, trash: &h.trash, progress: &mut progress, resolve: &mut resolve };
+    let mut ctl = Ctl {
+        cancel: &h.cancel,
+        trash: &h.trash,
+        progress: &mut progress,
+        resolve: &mut resolve,
+    };
     let (_, err) = copy_into(&[d.join("src")], &d.join("dst"), &mut ctl).unwrap_err();
     assert!(matches!(err, OpError::Cancelled));
     assert!(!d.join("dst/src").exists(), "the half-made copy is removed");
@@ -208,7 +297,9 @@ fn a_folder_cannot_go_into_itself() {
     write(&d.join("a/b/c.txt"), "x");
     let h = Harness::new(&d, &[]);
     for f in [copy_into, move_into] {
-        let (done, err) = h.run(|ctl| f(&[d.join("a")], &d.join("a/b"), ctl)).unwrap_err();
+        let (done, err) = h
+            .run(|ctl| f(&[d.join("a")], &d.join("a/b"), ctl))
+            .unwrap_err();
         assert!(matches!(err, OpError::Invalid(_)) && done.is_empty());
     }
     assert!(d.join("a/b/c.txt").exists());
@@ -221,7 +312,9 @@ fn move_relocates_and_undo_moves_back() {
     write(&d.join("in/dir/b.txt"), "B");
     fs::create_dir_all(d.join("out")).unwrap();
     let h = Harness::new(&d, &[]);
-    let undos = h.run(|ctl| move_into(&[d.join("in/a.txt"), d.join("in/dir")], &d.join("out"), ctl)).unwrap();
+    let undos = h
+        .run(|ctl| move_into(&[d.join("in/a.txt"), d.join("in/dir")], &d.join("out"), ctl))
+        .unwrap();
     assert!(!d.join("in/a.txt").exists() && read(&d.join("out/dir/b.txt")) == "B");
     for u in undos.iter().rev() {
         undo(u, &h.trash).unwrap();
@@ -245,7 +338,10 @@ fn undo_refuses_to_overwrite_something_that_appeared_since() {
     write(&d.join("a.txt"), "A");
     let u = rename(&d.join("a.txt"), "b.txt").unwrap();
     write(&d.join("a.txt"), "NEW");
-    assert!(matches!(undo(&u, &FakeTrash::new(&d)), Err(OpError::Invalid(_))));
+    assert!(matches!(
+        undo(&u, &FakeTrash::new(&d)),
+        Err(OpError::Invalid(_))
+    ));
     assert_eq!(read(&d.join("a.txt")), "NEW");
     assert_eq!(read(&d.join("b.txt")), "A");
 }
@@ -256,19 +352,32 @@ fn trash_and_restore_round_trip() {
     write(&d.join("a.txt"), "A");
     write(&d.join("b.txt"), "B");
     let t = FakeTrash::new(&d);
-    let undos = trash_all(&[d.join("a.txt"), d.join("b.txt")], &t, &AtomicBool::new(false)).unwrap();
+    let undos = trash_all(
+        &[d.join("a.txt"), d.join("b.txt")],
+        &t,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     assert!(!d.join("a.txt").exists() && !d.join("b.txt").exists());
     for u in &undos {
         undo(u, &t).unwrap();
     }
-    assert_eq!((read(&d.join("a.txt")), read(&d.join("b.txt"))), ("A".into(), "B".into()));
+    assert_eq!(
+        (read(&d.join("a.txt")), read(&d.join("b.txt"))),
+        ("A".into(), "B".into())
+    );
 }
 
 #[test]
 fn a_trash_failure_keeps_earlier_undo_steps() {
     let d = scratch("trashfail");
     write(&d.join("a.txt"), "A");
-    let (done, err) = trash_all(&[d.join("a.txt"), d.join("missing.txt")], &FakeTrash::new(&d), &AtomicBool::new(false)).unwrap_err();
+    let (done, err) = trash_all(
+        &[d.join("a.txt"), d.join("missing.txt")],
+        &FakeTrash::new(&d),
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
     assert!(matches!(err, OpError::Io { .. }));
     assert_eq!(done, vec![Undo::RestoreTrashed(d.join("a.txt"))]);
 }
@@ -283,9 +392,20 @@ fn symlinks_are_copied_as_links_not_followed() {
     std::os::unix::fs::symlink(&d, d.join("src/loop")).unwrap();
     fs::create_dir_all(d.join("dst")).unwrap();
     let h = Harness::new(&d, &[]);
-    h.run(|ctl| copy_into(&[d.join("src")], &d.join("dst"), ctl)).unwrap();
-    assert!(fs::symlink_metadata(d.join("dst/src/link")).unwrap().file_type().is_symlink());
-    assert!(fs::symlink_metadata(d.join("dst/src/loop")).unwrap().file_type().is_symlink());
+    h.run(|ctl| copy_into(&[d.join("src")], &d.join("dst"), ctl))
+        .unwrap();
+    assert!(
+        fs::symlink_metadata(d.join("dst/src/link"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        fs::symlink_metadata(d.join("dst/src/loop"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
 }
 
 #[test]
@@ -294,7 +414,9 @@ fn undoing_a_replace_brings_back_the_old_file_not_the_copy() {
     write(&d.join("in/f.txt"), "new");
     write(&d.join("out/f.txt"), "old");
     let h = Harness::new(&d, &[Resolution::Replace]);
-    let undos = h.run(|ctl| copy_into(&[d.join("in/f.txt")], &d.join("out"), ctl)).unwrap();
+    let undos = h
+        .run(|ctl| copy_into(&[d.join("in/f.txt")], &d.join("out"), ctl))
+        .unwrap();
     assert_eq!(read(&d.join("out/f.txt")), "new");
     undo_steps(&undos, &h.trash, &AtomicBool::new(false)).unwrap();
     assert_eq!(read(&d.join("out/f.txt")), "old");
@@ -307,7 +429,12 @@ fn undoing_a_replacing_move_puts_both_files_back() {
     write(&d.join("in/f.txt"), "new");
     write(&d.join("out/f.txt"), "old");
     let h = Harness::new(&d, &[Resolution::Replace]);
-    let undos = h.run(|ctl| move_into(&[d.join("in/f.txt")], &d.join("out"), ctl)).unwrap();
+    let undos = h
+        .run(|ctl| move_into(&[d.join("in/f.txt")], &d.join("out"), ctl))
+        .unwrap();
     undo_steps(&undos, &h.trash, &AtomicBool::new(false)).unwrap();
-    assert_eq!((read(&d.join("out/f.txt")), read(&d.join("in/f.txt"))), ("old".into(), "new".into()));
+    assert_eq!(
+        (read(&d.join("out/f.txt")), read(&d.join("in/f.txt"))),
+        ("old".into(), "new".into())
+    );
 }
