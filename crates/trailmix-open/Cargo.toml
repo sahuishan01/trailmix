@@ -1,0 +1,9 @@
+[package]
+name = "trailmix-open"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+opener = "0.8"
+mime_guess = "2"
