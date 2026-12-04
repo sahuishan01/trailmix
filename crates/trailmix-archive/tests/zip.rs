@@ -1,0 +1,179 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use trailmix_archive::*;
+use trailmix_core::ops::{OpError, Progress};
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("trailmix-zip-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+fn write(p: &Path, s: &str) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, s).unwrap();
+}
+fn no_cancel() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+/// Builds a zip by hand so tests can include entries a well-behaved tool would never write.
+fn hostile_zip(path: &Path, entries: &[(&str, &[u8], Option<u32>)]) {
+    let mut zw = ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, data, mode) in entries {
+        let mut o = SimpleFileOptions::default();
+        if let Some(m) = mode {
+            o = o.unix_permissions(*m);
+        }
+        zw.start_file(*name, o).unwrap();
+        zw.write_all(data).unwrap();
+    }
+    zw.finish().unwrap();
+}
+
+#[test]
+fn names() {
+    assert_eq!(default_zip_name(&["/a/Photos".into()]), "Photos.zip");
+    assert_eq!(default_zip_name(&["/a/x".into(), "/a/y".into()]), "Archive.zip");
+    let d = scratch("names");
+    write(&d.join("Photos/x"), "");
+    assert_eq!(extraction_dir(Path::new("/z/Photos.zip"), &d), d.join("Photos (2)"));
+    assert!(is_zip(Path::new("a.ZIP")) && !is_zip(Path::new("a.zipx")) && !is_zip(Path::new("zip")));
+}
+
+#[test]
+fn a_folder_round_trips_with_structure_empty_dirs_and_progress() {
+    let d = scratch("roundtrip");
+    write(&d.join("Photos/a.txt"), "hello");
+    write(&d.join("Photos/deep/b.txt"), "world!");
+    fs::create_dir_all(d.join("Photos/empty")).unwrap();
+    write(&d.join("note.txt"), "n");
+    let zip = d.join("out.zip");
+    let mut last = Progress::default();
+    let skipped = compress(&[d.join("Photos"), d.join("note.txt")], &zip, &no_cancel(), &mut |p| last = p.clone()).unwrap();
+    assert_eq!(skipped, 0);
+    assert_eq!((last.bytes_done, last.bytes_total), (12, 12));
+    assert!(!d.join(".out.zip.partial").exists(), "the temporary file is gone");
+
+    let dest = d.join("extracted");
+    let report = extract(&zip, &dest, &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!((report.files, report.skipped_links, report.skipped_unsafe), (3, 0, 0));
+    assert_eq!(fs::read_to_string(dest.join("Photos/a.txt")).unwrap(), "hello");
+    assert_eq!(fs::read_to_string(dest.join("Photos/deep/b.txt")).unwrap(), "world!");
+    assert!(dest.join("Photos/empty").is_dir());
+    assert_eq!(fs::read_to_string(dest.join("note.txt")).unwrap(), "n");
+}
+
+#[test]
+fn modification_times_survive_to_within_the_two_second_zip_resolution() {
+    let d = scratch("mtime");
+    write(&d.join("f.txt"), "x");
+    let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options().write(true).open(d.join("f.txt")).unwrap().set_modified(when).unwrap();
+    compress(&[d.join("f.txt")], &d.join("t.zip"), &no_cancel(), &mut |_| {}).unwrap();
+    extract(&d.join("t.zip"), &d.join("out"), &no_cancel(), &mut |_| {}).unwrap();
+    let got = fs::metadata(d.join("out/f.txt")).unwrap().modified().unwrap();
+    let diff = got.duration_since(when).unwrap_or_else(|e| e.duration());
+    assert!(diff.as_secs() <= 2, "off by {diff:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn permissions_survive_but_setuid_does_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("perm");
+    write(&d.join("run.sh"), "#!/bin/sh\n");
+    fs::set_permissions(d.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    compress(&[d.join("run.sh")], &d.join("p.zip"), &no_cancel(), &mut |_| {}).unwrap();
+    extract(&d.join("p.zip"), &d.join("out"), &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!(fs::metadata(d.join("out/run.sh")).unwrap().permissions().mode() & 0o7777, 0o755);
+
+    hostile_zip(&d.join("suid.zip"), &[("tool", b"x", Some(0o4755))]);
+    extract(&d.join("suid.zip"), &d.join("out2"), &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!(fs::metadata(d.join("out2/tool")).unwrap().permissions().mode() & 0o7777, 0o755, "setuid is dropped");
+}
+
+#[test]
+fn zip_slip_entries_never_leave_the_destination() {
+    let d = scratch("slip");
+    hostile_zip(
+        &d.join("evil.zip"),
+        &[("../escaped.txt", b"bad", None), ("a/../../escaped2.txt", b"bad", None), ("/abs/escaped3.txt", b"bad", None), ("ok.txt", b"fine", None)],
+    );
+    let dest = d.join("dest");
+    let report = extract(&d.join("evil.zip"), &dest, &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!((report.files, report.skipped_unsafe), (1, 3));
+    assert_eq!(fs::read_to_string(dest.join("ok.txt")).unwrap(), "fine");
+    assert!(!d.join("escaped.txt").exists() && !d.join("escaped2.txt").exists());
+    assert!(!Path::new("/abs/escaped3.txt").exists());
+    let all: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(all.iter().all(|n| matches!(n.as_str(), "evil.zip" | "dest")), "nothing else appeared next to the archive: {all:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_entries_are_skipped_not_created() {
+    let d = scratch("symlink");
+    let mut zw = ZipWriter::new(fs::File::create(d.join("l.zip")).unwrap());
+    zw.add_symlink("link", "/etc/passwd", SimpleFileOptions::default()).unwrap();
+    zw.start_file("real.txt", SimpleFileOptions::default()).unwrap();
+    zw.write_all(b"r").unwrap();
+    zw.finish().unwrap();
+    let report = extract(&d.join("l.zip"), &d.join("out"), &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!((report.files, report.skipped_links), (1, 1));
+    assert!(!d.join("out/link").exists() && fs::symlink_metadata(d.join("out/link")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_skipped_when_compressing_and_counted() {
+    let d = scratch("clink");
+    write(&d.join("dir/f.txt"), "f");
+    std::os::unix::fs::symlink(&d, d.join("dir/loop")).unwrap();
+    let skipped = compress(&[d.join("dir")], &d.join("d.zip"), &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!(skipped, 1);
+    let r = extract(&d.join("d.zip"), &d.join("out"), &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!(r.files, 1);
+}
+
+#[test]
+fn cancelling_leaves_nothing_behind_in_either_direction() {
+    let d = scratch("cancel");
+    write(&d.join("src/big.bin"), &"x".repeat(3 * 1024 * 1024));
+    let cancel = AtomicBool::new(false);
+    let r = compress(&[d.join("src")], &d.join("c.zip"), &cancel, &mut |_| cancel.store(true, Ordering::Relaxed));
+    assert!(matches!(r, Err(OpError::Cancelled)));
+    assert!(!d.join("c.zip").exists() && !d.join(".c.zip.partial").exists());
+
+    compress(&[d.join("src")], &d.join("good.zip"), &no_cancel(), &mut |_| {}).unwrap();
+    let cancel = AtomicBool::new(false);
+    let r = extract(&d.join("good.zip"), &d.join("out"), &cancel, &mut |_| cancel.store(true, Ordering::Relaxed));
+    assert!(matches!(r, Err(OpError::Cancelled)));
+    assert!(!d.join("out").exists(), "a cancelled extraction removes its folder");
+    assert!(d.join("src/big.bin").exists() && d.join("good.zip").exists(), "originals untouched");
+}
+
+#[test]
+fn refuses_to_overwrite_and_reports_bad_archives() {
+    let d = scratch("refuse");
+    write(&d.join("a.txt"), "a");
+    write(&d.join("exists.zip"), "not a zip");
+    assert!(matches!(compress(&[d.join("a.txt")], &d.join("exists.zip"), &no_cancel(), &mut |_| {}), Err(OpError::Invalid(_))));
+    assert_eq!(fs::read_to_string(d.join("exists.zip")).unwrap(), "not a zip");
+    assert!(extract(&d.join("exists.zip"), &d.join("out"), &no_cancel(), &mut |_| {}).is_err());
+    assert!(!d.join("out").exists(), "a bad archive leaves no folder");
+    fs::create_dir(d.join("taken")).unwrap();
+    assert!(matches!(extract(&d.join("exists.zip"), &d.join("taken"), &no_cancel(), &mut |_| {}), Err(OpError::Invalid(_))));
+}
+
+#[test]
+fn archiving_a_missing_file_fails_cleanly() {
+    let d = scratch("missing");
+    let r = compress(&[d.join("nope.txt")], &d.join("m.zip"), &no_cancel(), &mut |_| {});
+    assert!(r.is_err());
+    assert!(!d.join("m.zip").exists() && !d.join(".m.zip.partial").exists());
+}

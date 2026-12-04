@@ -1,0 +1,10 @@
+[package]
+name = "trailmix-archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+trailmix-core.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+jiff = "1.1.0"
