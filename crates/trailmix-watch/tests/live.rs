@@ -32,6 +32,12 @@ fn count_for(rx: &Receiver<PathBuf>, wait: Duration) -> usize {
     n
 }
 
+/// macOS delivers events for changes made just before a watch started; wait them out.
+fn settle(rx: &Receiver<PathBuf>) {
+    std::thread::sleep(Duration::from_millis(500));
+    while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
+}
+
 #[test]
 fn creating_a_file_reports_the_folder() {
     let d = scratch("create");
@@ -77,7 +83,7 @@ fn reading_the_folder_does_not_trigger_a_report() {
     fs::write(d.join("a.txt"), "x").unwrap();
     let (mut w, rx) = watcher();
     w.set_dirs(&set(&[&d]));
-    std::thread::sleep(Duration::from_millis(300));
+    settle(&rx);
     for _ in 0..20 {
         let _ = fs::read_dir(&d).unwrap().count();
         let _ = fs::read_to_string(d.join("a.txt"));
@@ -94,9 +100,11 @@ fn unwatched_folders_and_other_folders_are_silent() {
     let (a, b) = (scratch("silent-a"), scratch("silent-b"));
     let (mut w, rx) = watcher();
     w.set_dirs(&set(&[&a]));
+    settle(&rx);
     fs::write(b.join("x"), "x").unwrap();
     assert_eq!(count_for(&rx, Duration::from_millis(600)), 0);
     w.set_dirs(&set(&[&b]));
+    settle(&rx);
     fs::write(a.join("y"), "y").unwrap();
     assert_eq!(
         count_for(&rx, Duration::from_millis(600)),

@@ -600,7 +600,9 @@ mod menu_tests {
         ex.context_menu(Target::Entry(id("a b.txt")));
         assert_eq!(
             ex.menu_action(MenuAction::CopyPath),
-            vec![Effect::CopyText("/r/a b.txt".into())]
+            vec![Effect::CopyText(
+                Path::new("/r").join("a b.txt").display().to_string()
+            )]
         );
         assert_eq!(
             ex.menu_action(MenuAction::Compress),
@@ -639,7 +641,11 @@ mod menu_tests {
         ex.update(Command::Select(Select::All));
         assert_eq!(
             ex.update(Command::CopyPath),
-            vec![Effect::CopyText("/r/a\n/r/b".into())]
+            vec![Effect::CopyText(format!(
+                "{}\n{}",
+                Path::new("/r").join("a").display(),
+                Path::new("/r").join("b").display()
+            ))]
         );
     }
 
