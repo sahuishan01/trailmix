@@ -352,9 +352,11 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(
                 row().w_full().child(el().w(162.0)).child(
                     text(format!(
-                        "This system: {:?} · {}",
+                        "This system: {:?} · {} · window reports {:?} · focused {}",
                         s.os,
-                        trailmix_material::status()
+                        trailmix_material::status(),
+                        s.seen_backdrop.get(),
+                        s.focused
                     ))
                     .font(type_::LABEL)
                     .color(c(&k.text_muted))

@@ -48,7 +48,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(crate::glass::root_fill(s, cx.window_backdrop()))
+        .fill({
+            s.seen_backdrop.set(cx.window_backdrop());
+            crate::glass::root_fill(s, cx.window_backdrop())
+        })
         .children(crate::glass::wash(s, window, cx.window_backdrop()))
         .child(tab_bar(s))
         .child(toolbar(s))
