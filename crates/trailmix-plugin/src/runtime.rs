@@ -3,7 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use wasmtime::{Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{
+    Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder,
+};
 
 /// Wasm instructions one call may run, roughly. Enough for real work, small enough to stop a
 /// runaway loop in well under a second.
@@ -54,9 +57,14 @@ pub struct Running {
 
 /// Reads and compiles the wasm file at `path` (already known to be inside the plugin folder).
 pub fn load(engine: &Engine, path: &Path) -> Result<Module, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if meta.len() > MAX_WASM_BYTES {
-        return Err(format!("{} is larger than {} MiB", path.display(), MAX_WASM_BYTES >> 20));
+        return Err(format!(
+            "{} is larger than {} MiB",
+            path.display(),
+            MAX_WASM_BYTES >> 20
+        ));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     Module::new(engine, &bytes).map_err(|e| format!("not a valid plugin module: {e}"))
@@ -74,26 +82,53 @@ impl Running {
             .instances(1)
             .trap_on_grow_failure(false)
             .build();
-        let mut store = Store::new(engine, Ctx { limits, logs: Vec::new() });
+        let mut store = Store::new(
+            engine,
+            Ctx {
+                limits,
+                logs: Vec::new(),
+            },
+        );
         store.limiter(|c| &mut c.limits);
         store.set_fuel(FUEL_PER_CALL).map_err(|e| e.to_string())?;
         let mut linker: Linker<Ctx> = Linker::new(engine);
         linker
-            .func_wrap("host", "log", |mut caller: Caller<'_, Ctx>, ptr: i32, len: i32| {
-                let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory()) else { return };
-                let (ptr, len) = (ptr as u32 as usize, (len as u32 as usize).min(MAX_LOG_BYTES));
-                let line = mem.data(&caller).get(ptr..ptr.saturating_add(len)).map(|b| String::from_utf8_lossy(b).into_owned());
-                if let Some(line) = line {
-                    let logs = &mut caller.data_mut().logs;
-                    if logs.len() < MAX_LOG_LINES {
-                        logs.push(line);
+            .func_wrap(
+                "host",
+                "log",
+                |mut caller: Caller<'_, Ctx>, ptr: i32, len: i32| {
+                    let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory())
+                    else {
+                        return;
+                    };
+                    let (ptr, len) = (
+                        ptr as u32 as usize,
+                        (len as u32 as usize).min(MAX_LOG_BYTES),
+                    );
+                    let line = mem
+                        .data(&caller)
+                        .get(ptr..ptr.saturating_add(len))
+                        .map(|b| String::from_utf8_lossy(b).into_owned());
+                    if let Some(line) = line {
+                        let logs = &mut caller.data_mut().logs;
+                        if logs.len() < MAX_LOG_LINES {
+                            logs.push(line);
+                        }
                     }
-                }
-            })
+                },
+            )
             .map_err(|e| e.to_string())?;
-        let instance = linker.instantiate(&mut store, module).map_err(|e| format!("cannot start: {}", e.root_cause()))?;
-        let memory = instance.get_memory(&mut store, "memory").ok_or("the plugin exports no `memory`")?;
-        Ok(Running { store, instance, memory })
+        let instance = linker
+            .instantiate(&mut store, module)
+            .map_err(|e| format!("cannot start: {}", e.root_cause()))?;
+        let memory = instance
+            .get_memory(&mut store, "memory")
+            .ok_or("the plugin exports no `memory`")?;
+        Ok(Running {
+            store,
+            instance,
+            memory,
+        })
     }
 
     fn put(&mut self, bytes: &[u8]) -> Result<(i32, i32), String> {
@@ -111,7 +146,9 @@ impl Running {
     }
 
     fn refuel(&mut self) -> Result<(), String> {
-        self.store.set_fuel(FUEL_PER_CALL).map_err(|e| e.to_string())
+        self.store
+            .set_fuel(FUEL_PER_CALL)
+            .map_err(|e| e.to_string())
     }
 
     /// Runs `on_command` with a JSON request and returns the actions it asks for.
@@ -129,12 +166,18 @@ impl Running {
         } else {
             serde_json::from_str(&reply).map_err(|e| format!("bad reply from the plugin: {e}"))?
         };
-        Ok((reply.actions, std::mem::take(&mut self.store.data_mut().logs)))
+        Ok((
+            reply.actions,
+            std::mem::take(&mut self.store.data_mut().logs),
+        ))
     }
 
     /// Tells the plugin the theme (JSON). Plugins without `on_theme` simply ignore it.
     pub fn theme(&mut self, json: &str) -> Result<(), String> {
-        let Ok(f) = self.instance.get_typed_func::<(i32, i32), ()>(&mut self.store, "on_theme") else {
+        let Ok(f) = self
+            .instance
+            .get_typed_func::<(i32, i32), ()>(&mut self.store, "on_theme")
+        else {
             return Ok(());
         };
         self.refuel()?;
@@ -143,7 +186,10 @@ impl Running {
     }
 
     fn take(&mut self, packed: i64) -> Result<String, String> {
-        let (ptr, len) = (((packed as u64) >> 32) as usize, (packed as u64 & 0xffff_ffff) as usize);
+        let (ptr, len) = (
+            ((packed as u64) >> 32) as usize,
+            (packed as u64 & 0xffff_ffff) as usize,
+        );
         if len == 0 {
             return Ok(String::new());
         }
@@ -151,7 +197,9 @@ impl Running {
             return Err(format!("reply larger than {} KiB", MAX_REPLY_BYTES >> 10));
         }
         let data = self.memory.data(&self.store);
-        let bytes = data.get(ptr..ptr.checked_add(len).ok_or("bad reply pointer")?).ok_or("the plugin's reply points outside its memory")?;
+        let bytes = data
+            .get(ptr..ptr.checked_add(len).ok_or("bad reply pointer")?)
+            .ok_or("the plugin's reply points outside its memory")?;
         String::from_utf8(bytes.to_vec()).map_err(|_| "the plugin's reply is not UTF-8".to_string())
     }
 }

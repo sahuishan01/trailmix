@@ -50,6 +50,7 @@ pub enum Msg {
         token: u64,
         details: Details,
     },
+    Plugin(trailmix_plugin::Event),
     SearchBatch {
         token: u64,
         hits: Vec<trailmix_core::search::Hit>,
@@ -102,6 +103,8 @@ pub struct App {
     /// A calm message ("Copied path"), shown in the status bar.
     pub info: Option<String>,
     pub menu: Option<MenuState>,
+    pub plugins: Option<Arc<trailmix_plugin::Host>>,
+    pub plugin_problems: Vec<String>,
     pub search: Option<crate::find::SearchUi>,
     /// A control `poll` should focus as soon as it exists in the tree.
     pub want_focus: Option<(&'static str, u8)>,
@@ -111,7 +114,7 @@ pub struct App {
     pub props: Option<Props>,
     props_token: u64,
     /// Text waiting to be put on the system clipboard by the next `poll`.
-    clipboard_out: Option<String>,
+    pub(crate) clipboard_out: Option<String>,
     trash: Trash,
     watcher: Option<trailmix_watch::DirWatcher>,
     watching: bool,
@@ -186,6 +189,8 @@ impl App {
             notice: None,
             info: None,
             menu: None,
+            plugins: None,
+            plugin_problems: Vec::new(),
             search: None,
             want_focus: None,
             keymap: Default::default(),
@@ -225,6 +230,9 @@ impl App {
         for fx in std::mem::take(&mut self.startup) {
             self.run(fx);
         }
+        // Plugins: manifests only. No plugin code runs until one of its commands does.
+        let dir = self.plugins_dir();
+        self.start_plugins(&dir);
     }
 
     pub fn dispatch(&mut self, cmd: Command) {
@@ -610,6 +618,7 @@ impl App {
                         p.details = details;
                     }
                 }
+                Msg::Plugin(e) => self.plugin_event(e),
                 Msg::SearchBatch { token, hits } => self.search_batch(token, hits),
                 Msg::SearchDone { token, end } => self.search_done(token, end),
                 Msg::DirChanged(dir) => {
@@ -656,6 +665,7 @@ impl App {
         };
         self.settings.theme = next.id.clone();
         self.theme = next;
+        self.push_theme_to_plugins();
         // Failing to persist must never break the UI.
         let _ = self.settings.save(&self.config_path);
     }

@@ -1,0 +1,18 @@
+[package]
+name = "hello-plugin"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Not part of the app's workspace: plugins are built separately for wasm32-unknown-unknown.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true

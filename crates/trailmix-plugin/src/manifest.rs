@@ -37,7 +37,11 @@ impl Permission {
     }
 
     pub fn name(self) -> &'static str {
-        Self::ALL.iter().find(|(_, p)| *p == self).map(|(n, _)| *n).unwrap_or("?")
+        Self::ALL
+            .iter()
+            .find(|(_, p)| *p == self)
+            .map(|(n, _)| *n)
+            .unwrap_or("?")
     }
 }
 
@@ -84,7 +88,10 @@ impl Manifest {
         let raw: Raw = toml::from_str(src).map_err(|e| format!("plugin.toml: {e}"))?;
         validate_id(&raw.id)?;
         if raw.api_version != API_VERSION {
-            return Err(format!("needs plugin API {} but this app speaks {API_VERSION}", raw.api_version));
+            return Err(format!(
+                "needs plugin API {} but this app speaks {API_VERSION}",
+                raw.api_version
+            ));
         }
         if raw.name.trim().is_empty() || raw.name.chars().count() > 60 {
             return Err("`name` must be 1-60 characters".into());
@@ -106,14 +113,22 @@ impl Manifest {
             if !c.id.starts_with(&prefix) || c.id.len() == prefix.len() {
                 return Err(format!("command `{}` must start with `{prefix}`", c.id));
             }
-            if !c.id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '-' | '_')) {
-                return Err(format!("command id `{}` may only use a-z, 0-9, `.`, `-`, `_`", c.id));
+            if !c.id.chars().all(|ch| {
+                ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '-' | '_')
+            }) {
+                return Err(format!(
+                    "command id `{}` may only use a-z, 0-9, `.`, `-`, `_`",
+                    c.id
+                ));
             }
             if commands.iter().any(|o| o.id == c.id) {
                 return Err(format!("command `{}` is listed twice", c.id));
             }
             if c.title.trim().is_empty() || c.title.chars().count() > 80 {
-                return Err(format!("command `{}` needs a title of 1-80 characters", c.id));
+                return Err(format!(
+                    "command `{}` needs a title of 1-80 characters",
+                    c.id
+                ));
             }
             if c.keys.len() > 3 {
                 return Err(format!("command `{}` has more than 3 shortcuts", c.id));
@@ -121,21 +136,36 @@ impl Manifest {
             for k in &c.keys {
                 Chord::parse(k).map_err(|e| format!("command `{}`: {e}", c.id))?;
             }
-            commands.push(ExtraCommand { id: c.id, title: c.title, keys: c.keys });
+            commands.push(ExtraCommand {
+                id: c.id,
+                title: c.title,
+                keys: c.keys,
+            });
         }
-        Ok(Manifest { id: raw.id, name: raw.name, version: raw.version, entry, permissions, commands })
+        Ok(Manifest {
+            id: raw.id,
+            name: raw.name,
+            version: raw.version,
+            entry,
+            permissions,
+            commands,
+        })
     }
 }
 
 /// Namespaces the app's own commands use; a plugin may not take them.
 fn reserved(id: &str) -> bool {
-    trailmix_commands::BUILTIN.iter().any(|c| c.id.split('.').next() == Some(id))
+    trailmix_commands::BUILTIN
+        .iter()
+        .any(|c| c.id.split('.').next() == Some(id))
 }
 
 fn validate_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
         && id.len() <= 40
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !id.starts_with('-');
     if !ok {
         return Err("`id` must be 1-40 characters of a-z, 0-9 and `-`".into());

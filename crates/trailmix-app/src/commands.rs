@@ -79,7 +79,6 @@ impl App {
         self.keymap = Keymap::build(&self.settings.keybindings, &self.extra_commands);
     }
 
-    #[allow(dead_code)] // used by the plugin host
     pub fn set_extra_commands(&mut self, extra: Vec<ExtraCommand>) {
         self.extra_commands = extra;
         self.rebuild_keymap();
@@ -138,8 +137,8 @@ impl App {
     }
 
     /// Hook for commands that plugins add.
-    fn run_extra_command(&mut self, _id: &str) -> bool {
-        false
+    fn run_extra_command(&mut self, id: &str) -> bool {
+        self.run_plugin_command(id)
     }
 
     // ---- palette
@@ -277,6 +276,7 @@ impl App {
         if let Some(t) = Theme::find_builtin(id) {
             self.settings.theme = t.id.clone();
             self.theme = t;
+            self.push_theme_to_plugins();
             self.save_settings();
         }
     }

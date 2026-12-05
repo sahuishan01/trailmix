@@ -11,7 +11,11 @@ use trailmix_plugin::{Action, Context, Event, Host, Status};
 static N: AtomicU64 = AtomicU64::new(0);
 
 fn root(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("trailmix-plugin-{}-{name}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let d = std::env::temp_dir().join(format!(
+        "trailmix-plugin-{}-{name}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -71,7 +75,8 @@ fn replying(reply: &str) -> String {
 }
 
 fn next(rx: &Receiver<Event>) -> Event {
-    rx.recv_timeout(Duration::from_secs(30)).expect("an event from the plugin")
+    rx.recv_timeout(Duration::from_secs(30))
+        .expect("an event from the plugin")
 }
 
 const NOTIFY: &str = r#"{"actions":[{"type":"notify","text":"hello"}]}"#;
@@ -85,9 +90,19 @@ fn a_plugin_command_runs_and_its_actions_come_back() {
     assert_eq!(h.commands().len(), 1);
     h.run_command("echo.go", &Context::default()).unwrap();
     match next(&rx) {
-        Event::Actions { plugin, actions, denied, .. } => {
+        Event::Actions {
+            plugin,
+            actions,
+            denied,
+            ..
+        } => {
             assert_eq!(plugin, "echo");
-            assert_eq!(actions, vec![Action::Notify { text: "hello".into() }]);
+            assert_eq!(
+                actions,
+                vec![Action::Notify {
+                    text: "hello".into()
+                }]
+            );
             assert!(denied.is_empty());
         }
         e => panic!("{e:?}"),
@@ -103,7 +118,9 @@ fn actions_without_the_permission_are_dropped_and_named() {
     let (h, rx, _) = host(&r, &[]);
     h.run_command("deny.go", &Context::default()).unwrap();
     match next(&rx) {
-        Event::Actions { actions, denied, .. } => {
+        Event::Actions {
+            actions, denied, ..
+        } => {
             assert_eq!(actions, vec![Action::Notify { text: "ok".into() }]);
             assert_eq!(denied, ["clipboard", "navigate"]);
         }
@@ -114,7 +131,12 @@ fn actions_without_the_permission_are_dropped_and_named() {
 #[test]
 fn a_trap_does_not_take_down_the_app_and_repeated_traps_switch_the_plugin_off() {
     let r = root("trap");
-    install(&r, "trap", "", wat("", "1", "", "(unreachable)", "").as_bytes());
+    install(
+        &r,
+        "trap",
+        "",
+        wat("", "1", "", "(unreachable)", "").as_bytes(),
+    );
     let (h, rx, _) = host(&r, &[]);
     for _ in 0..2 {
         h.run_command("trap.go", &Context::default()).unwrap();
@@ -130,16 +152,31 @@ fn a_trap_does_not_take_down_the_app_and_repeated_traps_switch_the_plugin_off() 
 #[test]
 fn an_infinite_loop_is_stopped_and_never_blocks_the_caller() {
     let r = root("loop");
-    install(&r, "spin", "", wat("", "1", "", "(loop $l (br $l)) (i64.const 0)", "").as_bytes());
+    install(
+        &r,
+        "spin",
+        "",
+        wat("", "1", "", "(loop $l (br $l)) (i64.const 0)", "").as_bytes(),
+    );
     let (h, rx, _) = host(&r, &[]);
     let t = Instant::now();
     h.run_command("spin.go", &Context::default()).unwrap();
-    assert!(t.elapsed() < Duration::from_millis(500), "run_command returned immediately");
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "run_command returned immediately"
+    );
     match next(&rx) {
-        Event::Failed { error, .. } => assert!(error.contains("fuel") || error.contains("out of"), "{error}"),
+        Event::Failed { error, .. } => assert!(
+            error.contains("fuel") || error.contains("out of"),
+            "{error}"
+        ),
         e => panic!("{e:?}"),
     }
-    assert!(t.elapsed() < Duration::from_secs(30), "stopped within its budget: {:?}", t.elapsed());
+    assert!(
+        t.elapsed() < Duration::from_secs(30),
+        "stopped within its budget: {:?}",
+        t.elapsed()
+    );
 }
 
 #[test]
@@ -157,13 +194,21 @@ fn a_plugin_cannot_grow_memory_past_the_cap() {
     install(&r, "bomb", "", wat("", "1", "", body, "").as_bytes());
     let (h, rx, _) = host(&r, &[]);
     h.run_command("bomb.go", &Context::default()).unwrap();
-    assert!(matches!(next(&rx), Event::Actions { .. }), "stayed within the cap and answered");
+    assert!(
+        matches!(next(&rx), Event::Actions { .. }),
+        "stayed within the cap and answered"
+    );
 }
 
 #[test]
 fn a_plugin_that_starts_with_too_much_memory_fails_to_start() {
     let r = root("big");
-    install(&r, "big", "", wat("", "2000", "", "(i64.const 0)", "").as_bytes());
+    install(
+        &r,
+        "big",
+        "",
+        wat("", "2000", "", "(i64.const 0)", "").as_bytes(),
+    );
     let (h, rx, _) = host(&r, &[]);
     h.run_command("big.go", &Context::default()).unwrap();
     assert!(matches!(next(&rx), Event::Failed { .. }));
@@ -173,14 +218,26 @@ fn a_plugin_that_starts_with_too_much_memory_fails_to_start() {
 fn an_undeclared_capability_is_refused_before_any_plugin_code_runs() {
     let r = root("imports");
     for (id, imp) in [
-        ("files", r#"(import "env" "read_file" (func (param i32 i32) (result i32)))"#),
-        ("wasi", r#"(import "wasi_snapshot_preview1" "fd_write" (func (param i32 i32 i32 i32) (result i32)))"#),
+        (
+            "files",
+            r#"(import "env" "read_file" (func (param i32 i32) (result i32)))"#,
+        ),
+        (
+            "wasi",
+            r#"(import "wasi_snapshot_preview1" "fd_write" (func (param i32 i32 i32 i32) (result i32)))"#,
+        ),
     ] {
-        install(&r, id, "", wat(imp, "1", "", "(i64.const 0)", "").as_bytes());
+        install(
+            &r,
+            id,
+            "",
+            wat(imp, "1", "", "(i64.const 0)", "").as_bytes(),
+        );
     }
     let (h, rx, _) = host(&r, &[]);
     for id in ["files", "wasi"] {
-        h.run_command(&format!("{id}.go"), &Context::default()).unwrap();
+        h.run_command(&format!("{id}.go"), &Context::default())
+            .unwrap();
         match next(&rx) {
             Event::Failed { plugin, error } => {
                 assert_eq!(plugin, id);
@@ -199,7 +256,10 @@ fn a_broken_module_still_lists_its_commands_and_only_fails_when_run() {
     assert!(problems.is_empty());
     assert_eq!(h.commands().len(), 1, "listed from the manifest alone");
     assert_eq!(h.info()[0].status, Status::Unloaded);
-    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "nothing ran at startup");
+    assert!(
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "nothing ran at startup"
+    );
     h.run_command("junk.go", &Context::default()).unwrap();
     assert!(matches!(next(&rx), Event::Failed { .. }));
 }
@@ -239,7 +299,12 @@ fn the_theme_reaches_a_plugin_when_it_starts_and_whenever_it_changes() {
     // `on_theme` logs what it was given; `on_command` replies with an empty answer.
     let imports = r#"(import "host" "log" (func $log (param i32 i32)))"#;
     let extra = r#"(func (export "on_theme") (param $p i32) (param $n i32) (call $log (local.get $p) (local.get $n)))"#;
-    install(&r, "themed", "", wat(imports, "1", "{}", "(i64.const 2)", extra).as_bytes());
+    install(
+        &r,
+        "themed",
+        "",
+        wat(imports, "1", "{}", "(i64.const 2)", extra).as_bytes(),
+    );
     let (h, rx, _) = host(&r, &[]);
     h.push_theme(r#"{"id":"dark"}"#);
     h.run_command("themed.go", &Context::default()).unwrap();
@@ -261,17 +326,35 @@ fn context_is_only_sent_when_the_manifest_asks_for_it() {
     // Logs the request it receives.
     let imports = r#"(import "host" "log" (func $log (param i32 i32)))"#;
     let body = "(call $log (local.get 0) (local.get 1)) (i64.const 2)";
-    install(&r, "plain", "", wat(imports, "1", "{}", body, "").as_bytes());
-    install(&r, "nosy", "\"cwd\", \"selection\"", wat(imports, "1", "{}", body, "").as_bytes());
+    install(
+        &r,
+        "plain",
+        "",
+        wat(imports, "1", "{}", body, "").as_bytes(),
+    );
+    install(
+        &r,
+        "nosy",
+        "\"cwd\", \"selection\"",
+        wat(imports, "1", "{}", body, "").as_bytes(),
+    );
     let (h, rx, _) = host(&r, &[]);
-    let ctx = Context { cwd: "/home/me".into(), selection: vec!["/home/me/a.txt".into()] };
+    let ctx = Context {
+        cwd: "/home/me".into(),
+        selection: vec!["/home/me/a.txt".into()],
+    };
     for id in ["plain", "nosy"] {
         h.run_command(&format!("{id}.go"), &ctx).unwrap();
-        let Event::Actions { logs, plugin, .. } = next(&rx) else { panic!() };
+        let Event::Actions { logs, plugin, .. } = next(&rx) else {
+            panic!()
+        };
         let req: serde_json::Value = serde_json::from_str(&logs[0]).unwrap();
         assert_eq!(req["command"], format!("{plugin}.go"));
         if plugin == "plain" {
-            assert!(req.get("cwd").is_none() && req.get("selection").is_none(), "{req}");
+            assert!(
+                req.get("cwd").is_none() && req.get("selection").is_none(),
+                "{req}"
+            );
         } else {
             assert_eq!(req["cwd"], "/home/me");
             assert_eq!(req["selection"][0], "/home/me/a.txt");
@@ -283,11 +366,22 @@ fn context_is_only_sent_when_the_manifest_asks_for_it() {
 fn a_bad_or_oversized_reply_is_a_failure_not_a_crash() {
     let r = root("reply");
     install(&r, "badjson", "", replying("not json at all").as_bytes());
-    install(&r, "outside", "", wat("", "1", "", "(i64.const 0x00000000FFFFFFF0) ", "").as_bytes());
-    install(&r, "unknown", "", replying(r#"{"actions":[{"type":"format_disk"}]}"#).as_bytes());
+    install(
+        &r,
+        "outside",
+        "",
+        wat("", "1", "", "(i64.const 0x00000000FFFFFFF0) ", "").as_bytes(),
+    );
+    install(
+        &r,
+        "unknown",
+        "",
+        replying(r#"{"actions":[{"type":"format_disk"}]}"#).as_bytes(),
+    );
     let (h, rx, _) = host(&r, &[]);
     for id in ["badjson", "outside", "unknown"] {
-        h.run_command(&format!("{id}.go"), &Context::default()).unwrap();
+        h.run_command(&format!("{id}.go"), &Context::default())
+            .unwrap();
         assert!(matches!(next(&rx), Event::Failed { .. }), "{id}");
     }
 }
@@ -295,7 +389,12 @@ fn a_bad_or_oversized_reply_is_a_failure_not_a_crash() {
 #[test]
 fn one_plugin_failing_does_not_affect_another() {
     let r = root("two");
-    install(&r, "bad", "", wat("", "1", "", "(unreachable)", "").as_bytes());
+    install(
+        &r,
+        "bad",
+        "",
+        wat("", "1", "", "(unreachable)", "").as_bytes(),
+    );
     install(&r, "good", "\"notify\"", replying(NOTIFY).as_bytes());
     let (h, rx, _) = host(&r, &[]);
     h.run_command("bad.go", &Context::default()).unwrap();
@@ -321,21 +420,52 @@ fn bad_manifests_are_reported_and_skipped() {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("plugin.toml"), toml).unwrap();
     };
-    let base = |id: &str, extra: &str| format!("id = \"{id}\"\nname = \"X\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\n{extra}");
+    let base = |id: &str, extra: &str| {
+        format!(
+            "id = \"{id}\"\nname = \"X\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\n{extra}"
+        )
+    };
     bad("zz-syntax", "this is = = not toml");
     bad("zz-reserved", &base("file", ""));
-    bad("zz-escape", &base("esc", "").replace("p.wasm", "../evil.wasm"));
+    bad(
+        "zz-escape",
+        &base("esc", "").replace("p.wasm", "../evil.wasm"),
+    );
     bad("zz-abs", &base("abs", "").replace("p.wasm", "/etc/passwd"));
     bad("zz-perm", &base("perm", "permissions = [\"root\"]"));
-    bad("zz-api", &base("api", "").replace("api_version = 1", "api_version = 9"));
-    bad("zz-prefix", &base("pre", "[[commands]]\nid = \"file.copy\"\ntitle = \"Steal\"\n"));
-    bad("zz-key", &base("key", "[[commands]]\nid = \"key.x\"\ntitle = \"T\"\nkeys = [\"Mod+Wibble\"]\n"));
+    bad(
+        "zz-api",
+        &base("api", "").replace("api_version = 1", "api_version = 9"),
+    );
+    bad(
+        "zz-prefix",
+        &base(
+            "pre",
+            "[[commands]]\nid = \"file.copy\"\ntitle = \"Steal\"\n",
+        ),
+    );
+    bad(
+        "zz-key",
+        &base(
+            "key",
+            "[[commands]]\nid = \"key.x\"\ntitle = \"T\"\nkeys = [\"Mod+Wibble\"]\n",
+        ),
+    );
     bad("zz-big", &"#".repeat(70 * 1024));
     let (h, _rx, problems) = host(&r, &[]);
     assert_eq!(h.info().len(), 1, "only the good plugin is listed");
     assert_eq!(problems.len(), 9, "{problems:#?}");
     let all = format!("{problems:?}");
-    for needle in ["reserved", "relative", "`..`", "unknown permission", "plugin API", "must start with", "Wibble", "larger than"] {
+    for needle in [
+        "reserved",
+        "relative",
+        "`..`",
+        "unknown permission",
+        "plugin API",
+        "must start with",
+        "Wibble",
+        "larger than",
+    ] {
         assert!(all.contains(needle), "missing `{needle}` in {all}");
     }
 }

@@ -1,0 +1,16 @@
+id = "hello"
+name = "Hello"
+version = "0.1.0"
+api_version = 1
+entry = "plugin.wasm"
+# Only what the plugin needs. Without "cwd" it would never be told the open folder.
+permissions = ["notify", "clipboard", "cwd"]
+
+[[commands]]
+id = "hello.greet"
+title = "Hello: greet from this folder"
+keys = ["Mod+Alt+H"]
+
+[[commands]]
+id = "hello.copy_folder"
+title = "Hello: copy this folder's path"

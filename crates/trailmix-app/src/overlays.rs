@@ -283,6 +283,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 })),
         )
         .child(appearance)
+        .child(plugins_section(s))
         .child(heading("Shortcuts"))
         .child(
             col()
@@ -409,4 +410,63 @@ pub fn search_results(s: &App) -> El {
             stick_bottom: false,
         })
         .child(list)
+}
+
+fn plugins_section(s: &App) -> El {
+    let k = &s.theme.tokens;
+    let mut sec = col()
+        .w_full()
+        .gap(6.0)
+        .child(text("Plugins".to_string()).color(c(&k.text_muted)));
+    let infos = s.plugins.as_ref().map(|h| h.info()).unwrap_or_default();
+    if infos.is_empty() && s.plugin_problems.is_empty() {
+        sec = sec.child(
+            text(format!(
+                "None installed. Put plugins in {}",
+                s.plugins_dir().display()
+            ))
+            .color(c(&k.text_muted)),
+        );
+    }
+    for p in infos {
+        use trailmix_plugin::Status;
+        let status = match &p.status {
+            Status::Unloaded if p.enabled => "not loaded yet".to_string(),
+            Status::Unloaded => "off".to_string(),
+            Status::Running => "running".to_string(),
+            Status::Failed(e) => format!("last call failed: {e}"),
+            Status::Tripped(e) => format!("switched off: {e}"),
+        };
+        let perms = if p.permissions.is_empty() {
+            "no permissions".to_string()
+        } else {
+            p.permissions.join(", ")
+        };
+        let id = p.id.clone();
+        let on = p.enabled;
+        sec = sec.child(
+            row()
+                .key(format!("plugin-{}", p.id))
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .child(text(format!("{} {}", p.name, p.version)).color(c(&k.text)))
+                        .child(text(format!("{status} · {perms}")).color(c(&k.text_muted))),
+                )
+                .child(chip(
+                    k,
+                    format!("plugin-toggle-{}", p.id),
+                    if on { "On" } else { "Off" },
+                    on,
+                    move |s| s.set_plugin_enabled(&id, !on),
+                )),
+        );
+    }
+    for e in &s.plugin_problems {
+        sec = sec.child(text(e.clone()).color(c(&k.danger)));
+    }
+    sec
 }

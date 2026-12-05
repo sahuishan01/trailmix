@@ -7,6 +7,7 @@ mod commands;
 mod find;
 mod jobs;
 mod overlays;
+mod plugins;
 mod view;
 
 use app::{App, config_path, home_dir};
@@ -1161,5 +1162,145 @@ mod tests {
         rt.state.search.as_mut().unwrap().query = rune::TextEdit::new("*.txt");
         rt.state.sync_overlays();
         assert_eq!(names(&rt), ["a.txt", "b.txt"]);
+    }
+
+    // ---- plugins
+
+    fn example_plugin_dir(name: &str) -> std::path::PathBuf {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/hello");
+        let root = app::demo_dir().parent().unwrap().join(name);
+        let dst = root.join("hello");
+        std::fs::create_dir_all(&dst).unwrap();
+        for f in ["plugin.toml", "plugin.wasm"] {
+            std::fs::copy(src.join(f), dst.join(f)).unwrap();
+        }
+        root
+    }
+
+    fn wait_for(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
+        for _ in 0..1000 {
+            rt.state.drain();
+            if done(&rt.state) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    #[test]
+    fn the_example_plugin_adds_palette_commands_loads_lazily_and_answers() {
+        let (mut rt, work) = ops_runtime();
+        let dir = example_plugin_dir("lazy");
+        rt.state.start_plugins(&dir);
+        let info = rt.state.plugins.as_ref().unwrap().info();
+        assert_eq!(info.len(), 1);
+        assert_eq!(
+            info[0].status,
+            trailmix_plugin::Status::Unloaded,
+            "nothing ran at startup"
+        );
+        // Its commands are in the palette, with their shortcut.
+        rt.state.open_palette();
+        rt.state.overlays.palette.as_mut().unwrap().query = rune::TextEdit::new("hello greet");
+        rt.state.palette_refresh();
+        let top = rt.state.overlays.palette.as_ref().unwrap().items[0].clone();
+        assert_eq!(top.id, "hello.greet");
+        assert!(top.keys.contains("Alt+H"), "{}", top.keys);
+        rt.state.palette_run();
+        wait_for(&mut rt, "the plugin's answer", |s| s.info.is_some());
+        let msg = rt.state.info.clone().unwrap();
+        assert!(msg.starts_with("Hello from a Rust plugin!"), "{msg}");
+        assert!(
+            msg.contains(work.file_name().unwrap().to_str().unwrap()),
+            "it was told the open folder: {msg}"
+        );
+        assert_eq!(
+            rt.state.plugins.as_ref().unwrap().info()[0].status,
+            trailmix_plugin::Status::Running
+        );
+        // A second command goes to the clipboard.
+        assert!(rt.state.run_command("hello.copy_folder"));
+        wait_for(&mut rt, "the copy", |s| s.clipboard_out.is_some());
+        assert_eq!(
+            rt.state.take_clipboard().as_deref(),
+            Some(work.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn switching_a_plugin_off_removes_its_commands_and_is_remembered() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.start_plugins(&example_plugin_dir("toggle"));
+        assert!(rt.state.keymap.chords_for("hello.greet").len() == 1);
+        rt.state.set_plugin_enabled("hello", false);
+        assert!(rt.state.extra_commands.is_empty());
+        assert!(rt.state.keymap.chords_for("hello.greet").is_empty());
+        assert_eq!(
+            Settings::load(&rt.state.config_path)
+                .settings()
+                .disabled_plugins,
+            ["hello"]
+        );
+        rt.state.run_command("hello.greet");
+        assert!(rt.state.info.is_none(), "nothing ran");
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("switched off")),
+            "{:?}",
+            rt.state.notice
+        );
+        rt.state.set_plugin_enabled("hello", true);
+        assert_eq!(rt.state.extra_commands.len(), 2);
+    }
+
+    #[test]
+    fn a_plugin_that_spins_forever_never_freezes_the_app_and_is_reported() {
+        let (mut rt, _work) = ops_runtime();
+        let root = app::demo_dir().parent().unwrap().join("spin");
+        let d = root.join("spin");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("plugin.toml"),
+            "id = \"spin\"\nname = \"Spin\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\n[[commands]]\nid = \"spin.go\"\ntitle = \"Spin\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("p.wasm"),
+            r#"(module (memory (export "memory") 1) (func (export "alloc") (param i32) (result i32) (i32.const 0))
+               (func (export "on_command") (param i32 i32) (result i64) (loop $l (br $l)) (i64.const 0)))"#,
+        )
+        .unwrap();
+        rt.state.start_plugins(&root);
+        let t = std::time::Instant::now();
+        assert!(rt.state.run_command("spin.go"));
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(500),
+            "the UI thread was not held up"
+        );
+        // The rest of the app keeps working meanwhile.
+        pick(&mut rt, &["a.txt"]);
+        rt.state.run_command("file.copy_path");
+        assert!(rt.state.take_clipboard().is_some());
+        wait_for(&mut rt, "the failure notice", |s| {
+            s.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("spin failed"))
+        });
+    }
+
+    #[test]
+    fn a_theme_change_reaches_running_plugins_without_breaking_anything() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.start_plugins(&example_plugin_dir("theme"));
+        rt.state.run_command("hello.greet");
+        wait_for(&mut rt, "the plugin to answer", |s| s.info.is_some());
+        rt.state.set_theme_by_id("trailmix-light");
+        rt.state.run_command("hello.greet");
+        rt.state.info = None;
+        wait_for(&mut rt, "the second answer", |s| s.info.is_some());
+        assert!(rt.state.notice.is_none(), "{:?}", rt.state.notice);
     }
 }

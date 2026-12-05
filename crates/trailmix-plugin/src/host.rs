@@ -27,10 +27,21 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// What a command asked for. `denied` names requests dropped for lack of permission.
-    Actions { plugin: String, actions: Vec<Action>, denied: Vec<String>, logs: Vec<String> },
-    Failed { plugin: String, error: String },
+    Actions {
+        plugin: String,
+        actions: Vec<Action>,
+        denied: Vec<String>,
+        logs: Vec<String>,
+    },
+    Failed {
+        plugin: String,
+        error: String,
+    },
     /// Too many failures: the plugin's commands are no longer available.
-    Tripped { plugin: String, reason: String },
+    Tripped {
+        plugin: String,
+        reason: String,
+    },
 }
 
 /// What the app tells a plugin about where the user is. Parts are only sent if permitted.
@@ -56,6 +67,9 @@ pub struct PluginInfo {
     pub enabled: bool,
     pub status: Status,
 }
+
+/// A command's actions and the log lines it wrote.
+type Answer = (Vec<Action>, Vec<String>);
 
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -99,11 +113,24 @@ impl Host {
     /// Reads every `*/plugin.toml` under `dir`. Nothing else is opened. `disabled` lists ids the
     /// user switched off.
     pub fn scan(dir: &Path, disabled: &[String], sink: Sink) -> (Host, Vec<Problem>) {
-        let shared = Arc::new(Shared { engine: OnceLock::new(), sink, theme: Mutex::new(None) });
-        let mut host = Host { plugins: Vec::new(), shared };
+        let shared = Arc::new(Shared {
+            engine: OnceLock::new(),
+            sink,
+            theme: Mutex::new(None),
+        });
+        let mut host = Host {
+            plugins: Vec::new(),
+            shared,
+        };
         let mut problems = Vec::new();
-        let Ok(rd) = std::fs::read_dir(dir) else { return (host, problems) };
-        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return (host, problems);
+        };
+        let mut dirs: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
         dirs.sort();
         for d in dirs {
             let file = d.join("plugin.toml");
@@ -113,7 +140,10 @@ impl Host {
             match read_manifest(&file) {
                 Ok(m) => {
                     if host.plugins.iter().any(|p| p.manifest.id == m.id) {
-                        problems.push(Problem { dir: d, error: format!("another plugin already uses the id `{}`", m.id) });
+                        problems.push(Problem {
+                            dir: d,
+                            error: format!("another plugin already uses the id `{}`", m.id),
+                        });
                         continue;
                     }
                     let enabled = !disabled.contains(&m.id);
@@ -151,7 +181,9 @@ impl Host {
     pub fn commands(&self) -> Vec<ExtraCommand> {
         self.plugins
             .iter()
-            .filter(|p| p.enabled.load(Ordering::Relaxed) && !matches!(*lock(&p.status), Status::Tripped(_)))
+            .filter(|p| {
+                p.enabled.load(Ordering::Relaxed) && !matches!(*lock(&p.status), Status::Tripped(_))
+            })
             .flat_map(|p| p.manifest.commands.iter().cloned())
             .collect()
     }
@@ -169,7 +201,9 @@ impl Host {
 
     /// Whether `command` belongs to a plugin.
     pub fn owns(&self, command: &str) -> bool {
-        self.plugins.iter().any(|p| p.manifest.commands.iter().any(|c| c.id == command))
+        self.plugins
+            .iter()
+            .any(|p| p.manifest.commands.iter().any(|c| c.id == command))
     }
 
     /// Starts `command` and returns at once. The answer comes through the sink.
@@ -183,9 +217,13 @@ impl Host {
             return Err(format!("{} is switched off", p.manifest.name));
         }
         if let Status::Tripped(why) = &*lock(&p.status) {
-            return Err(format!("{} is off for this session: {why}", p.manifest.name));
+            return Err(format!(
+                "{} is off for this session: {why}",
+                p.manifest.name
+            ));
         }
-        let mut req = serde_json::json!({ "api": crate::manifest::API_VERSION, "command": command });
+        let mut req =
+            serde_json::json!({ "api": crate::manifest::API_VERSION, "command": command });
         if p.manifest.has(Permission::Cwd) {
             req["cwd"] = ctx.cwd.clone().into();
         }
@@ -222,14 +260,20 @@ impl Host {
         self.start_worker(p, &mut slot, req)
     }
 
-    fn start_worker(&self, p: &Arc<Plugin>, slot: &mut Option<Sender<Req>>, first: Req) -> Result<(), String> {
+    fn start_worker(
+        &self,
+        p: &Arc<Plugin>,
+        slot: &mut Option<Sender<Req>>,
+        first: Req,
+    ) -> Result<(), String> {
         let (tx, rx) = channel::<Req>();
         let (plugin, shared) = (p.clone(), self.shared.clone());
         std::thread::Builder::new()
             .name(format!("plugin-{}", p.manifest.id))
             .spawn(move || worker(plugin, shared, rx))
             .map_err(|e| format!("cannot start the plugin's thread: {e}"))?;
-        tx.send(first).map_err(|_| "the plugin's thread stopped at once".to_string())?;
+        tx.send(first)
+            .map_err(|_| "the plugin's thread stopped at once".to_string())?;
         *slot = Some(tx);
         Ok(())
     }
@@ -238,7 +282,10 @@ impl Host {
 fn read_manifest(file: &Path) -> Result<Manifest, String> {
     let meta = std::fs::metadata(file).map_err(|e| e.to_string())?;
     if meta.len() > MAX_MANIFEST_BYTES {
-        return Err(format!("plugin.toml is larger than {} KiB", MAX_MANIFEST_BYTES >> 10));
+        return Err(format!(
+            "plugin.toml is larger than {} KiB",
+            MAX_MANIFEST_BYTES >> 10
+        ));
     }
     let src = std::fs::read_to_string(file).map_err(|e| format!("cannot read plugin.toml: {e}"))?;
     Manifest::parse(&src)
@@ -248,7 +295,10 @@ fn read_manifest(file: &Path) -> Result<Manifest, String> {
 /// (a symlink, say).
 fn entry_path(p: &Plugin) -> Result<PathBuf, String> {
     let base = p.dir.canonicalize().map_err(|e| e.to_string())?;
-    let full = base.join(&p.manifest.entry).canonicalize().map_err(|e| format!("cannot find {}: {e}", p.manifest.entry.display()))?;
+    let full = base
+        .join(&p.manifest.entry)
+        .canonicalize()
+        .map_err(|e| format!("cannot find {}: {e}", p.manifest.entry.display()))?;
     if !full.starts_with(&base) {
         return Err("the plugin's `entry` points outside its folder".into());
     }
@@ -277,16 +327,22 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
         if n >= FAILURE_LIMIT {
             let reason = format!("{error} (failed {n} times)");
             *lock(&p.status) = Status::Tripped(reason.clone());
-            (shared.sink)(Event::Tripped { plugin: id.clone(), reason });
+            (shared.sink)(Event::Tripped {
+                plugin: id.clone(),
+                reason,
+            });
             true
         } else {
             *lock(&p.status) = Status::Failed(error.clone());
-            (shared.sink)(Event::Failed { plugin: id.clone(), error });
+            (shared.sink)(Event::Failed {
+                plugin: id.clone(),
+                error,
+            });
             false
         }
     };
     while let Ok(req) = rx.recv() {
-        let result = catch_unwind(AssertUnwindSafe(|| -> Result<Option<(Vec<Action>, Vec<String>)>, String> {
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<Option<Answer>, String> {
             if instance.is_none() {
                 instance = Some(load_instance(&p, &shared)?);
                 *lock(&p.status) = Status::Running;
@@ -304,7 +360,12 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
         match outcome {
             Ok(Some((actions, logs))) => {
                 let (allowed, denied) = filter(&p.manifest, actions);
-                (shared.sink)(Event::Actions { plugin: id.clone(), actions: allowed, denied, logs });
+                (shared.sink)(Event::Actions {
+                    plugin: id.clone(),
+                    actions: allowed,
+                    denied,
+                    logs,
+                });
             }
             Ok(None) => {}
             Err(e) => {
