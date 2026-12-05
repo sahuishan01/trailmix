@@ -1409,7 +1409,8 @@ mod tests {
         search(&mut rt, "theme");
         assert!(rt.find("theme-trailmix-dark").is_some());
         assert!(rt.find("shortcut-file.copy").is_none());
-        search(&mut rt, "ctrl+shift+n");
+        let keys = rt.state.shortcut_text("file.new_folder");
+        search(&mut rt, &keys);
         assert!(
             rt.find("shortcut-file.new_folder").is_some(),
             "searching by the key itself works"
