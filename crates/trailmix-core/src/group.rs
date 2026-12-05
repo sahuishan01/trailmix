@@ -34,6 +34,21 @@ impl GroupBy {
         }
     }
 
+    /// The name used in saved files.
+    pub fn id(self) -> &'static str {
+        match self {
+            GroupBy::None => "none",
+            GroupBy::Kind => "kind",
+            GroupBy::Modified => "modified",
+            GroupBy::Size => "size",
+            GroupBy::Name => "name",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<GroupBy> {
+        GroupBy::ALL.into_iter().find(|g| g.id() == id)
+    }
+
     /// The next choice, wrapping: for a button that cycles.
     pub fn next(self) -> GroupBy {
         let i = Self::ALL.iter().position(|g| *g == self).unwrap_or(0);

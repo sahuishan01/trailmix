@@ -8,6 +8,7 @@ mod app;
 mod bulk;
 mod commands;
 mod find;
+mod folder_view;
 mod glass;
 mod icons;
 mod jobs;
@@ -61,11 +62,16 @@ fn init() -> App {
     // Before the window opens, so the first frame already carries it.
     app.apply_icon();
     app.refresh_material();
+    app.folder_views = trailmix_settings::views::FolderViews::load(
+        &app.config_path.with_file_name("folder_views.toml"),
+    );
+    app.sync_views();
     app
 }
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.save_session(now);
+    s.sync_views();
     let mut changed = false;
     if let Some(b) = s.pending_backdrop.take() {
         tx.set_window_backdrop(b);
@@ -1587,8 +1593,15 @@ mod tests {
             rt.find("glass-wash-a").is_some(),
             "the colour wash is drawn"
         );
+        // The list of settings is longer than the dialog: narrow it to reach the row.
+        let search = |rt: &mut Runtime<App>, q: &str| {
+            rt.state.overlays.settings.as_mut().unwrap().query = rune::TextEdit::new(q);
+            rt.invalidate();
+        };
+        search(&mut rt, "tint");
         click(&mut rt, "tint-off");
         assert!(!rt.state.settings.color_code_rows);
+        search(&mut rt, "");
         click(&mut rt, "glass-off");
         assert!(rt.find("glass-wash-a").is_none());
         let saved = Settings::load(&rt.state.config_path).settings();
@@ -1607,6 +1620,71 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert!(rt.find("props-layer").is_none());
+    }
+
+    #[test]
+    fn sorting_and_grouping_are_per_folder_over_global_defaults() {
+        let (mut rt, work) = ops_runtime();
+        let a = rt.state.explorer.active().path().to_path_buf();
+        let b = work.join("other");
+        std::fs::create_dir_all(&b).unwrap();
+        // Choose a sort and a grouping in folder A.
+        rt.state
+            .dispatch(Command::SortBy(trailmix_core::SortKey::Size));
+        rt.state
+            .dispatch(Command::SetGroup(trailmix_core::group::GroupBy::Kind));
+        assert_eq!(
+            rt.state.explorer.active().sort.key,
+            trailmix_core::SortKey::Size
+        );
+        // Folder B has no choices of its own: it shows the defaults.
+        rt.state.dispatch(Command::Navigate(b.clone()));
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.explorer.active().sort.key,
+            trailmix_core::SortKey::Name
+        );
+        assert_eq!(
+            rt.state.explorer.active().group,
+            trailmix_core::group::GroupBy::None
+        );
+        // Back in A, its own choices return.
+        rt.state.dispatch(Command::Navigate(a.clone()));
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.explorer.active().sort.key,
+            trailmix_core::SortKey::Size
+        );
+        assert_eq!(
+            rt.state.explorer.active().group,
+            trailmix_core::group::GroupBy::Kind
+        );
+        // And they survive a restart.
+        let file = rt.state.config_path.with_file_name("folder_views.toml");
+        let again = trailmix_settings::views::FolderViews::load(&file);
+        assert!(again.get(&a).is_some() && again.get(&b).is_none());
+        // Changing the global default moves folders that have no choice of their own.
+        rt.state
+            .set_default_group(trailmix_core::group::GroupBy::Name);
+        rt.state.dispatch(Command::Navigate(b.clone()));
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.explorer.active().group,
+            trailmix_core::group::GroupBy::Name
+        );
+        // Choosing the default again in a folder drops its own choice.
+        rt.state
+            .dispatch(Command::SetGroup(trailmix_core::group::GroupBy::Name));
+        assert!(rt.state.folder_views.get(&b).is_none());
+        // Reset returns folder A to the defaults.
+        rt.state.dispatch(Command::Navigate(a.clone()));
+        settle(&mut rt);
+        rt.state.run_command("view.reset_folder");
+        assert_eq!(
+            rt.state.explorer.active().sort.key,
+            trailmix_core::SortKey::Name
+        );
+        assert!(rt.state.folder_views.get(&a).is_none());
     }
 
     #[test]

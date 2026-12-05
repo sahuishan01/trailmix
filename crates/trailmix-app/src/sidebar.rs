@@ -189,6 +189,9 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
             let name = text(label.to_string())
                 .color(c(&k.text_primary))
                 .truncate()
+                // The name gives way to the free-space figure, never the other way round.
+                .shrink()
+                .min_w(0.0)
                 .grow(1.0);
             if let Some((f, tone, sp)) = usage {
                 // Name left, free space right, the bar directly beneath.

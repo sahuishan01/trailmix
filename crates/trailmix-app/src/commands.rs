@@ -143,6 +143,7 @@ impl App {
                 let next = self.explorer.active().group.next();
                 self.dispatch(C::SetGroup(next));
             }
+            "view.reset_folder" => self.reset_folder_view(),
             "view.group_none" => self.dispatch(C::SetGroup(GroupBy::None)),
             "view.group_kind" => self.dispatch(C::SetGroup(GroupBy::Kind)),
             "view.group_modified" => self.dispatch(C::SetGroup(GroupBy::Modified)),

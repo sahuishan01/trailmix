@@ -536,6 +536,27 @@ impl Explorer {
 
     /// Opens `paths` as tabs after the first one (which `new` already holds), then picks the
     /// active tab and the split partner by index. Returns the listings to run.
+    /// Sets how one tab is sorted and grouped (not through the active-tab commands), e.g. to
+    /// apply a folder's remembered view. Folds are forgotten when the grouping changes.
+    pub fn set_view(
+        &mut self,
+        id: TabId,
+        sort: trailmix_core::SortSpec,
+        group: trailmix_core::group::GroupBy,
+    ) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            if t.sort == sort && t.group == group {
+                return;
+            }
+            if t.group != group {
+                t.collapsed.clear();
+            }
+            t.sort = sort;
+            t.group = group;
+            t.rebuild_view();
+        }
+    }
+
     pub fn restore_tabs(
         &mut self,
         paths: &[PathBuf],

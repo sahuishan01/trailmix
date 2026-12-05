@@ -147,6 +147,10 @@ pub struct App {
     pub win_size: std::cell::Cell<[f32; 2]>,
     last_session: Option<trailmix_settings::session::Session>,
     session_saved_at: f64,
+    /// Per-folder sort and grouping the user chose.
+    pub folder_views: trailmix_settings::views::FolderViews,
+    /// The folder each tab's view was last set for.
+    pub(crate) view_applied: std::collections::HashMap<TabId, PathBuf>,
     /// Decodes images for the preview pane; set once the window can be woken.
     pub(crate) images: Option<rune::ImageCache>,
     props_token: u64,
@@ -255,6 +259,8 @@ impl App {
             win_size: std::cell::Cell::new([0.0, 0.0]),
             last_session: None,
             session_saved_at: 0.0,
+            folder_views: trailmix_settings::views::FolderViews::default(),
+            view_applied: std::collections::HashMap::new(),
             images: None,
             props_token: 0,
             clipboard_out: None,
@@ -311,9 +317,15 @@ impl App {
             self.notice = None;
             self.info = None;
         }
+        let view_cmd = matches!(cmd, Command::SortBy(_) | Command::SetGroup(_));
+        let cmd_copy = view_cmd.then(|| cmd.clone());
         for fx in self.explorer.update(cmd) {
             self.run(fx);
         }
+        if let Some(c) = cmd_copy {
+            self.remember_view_change(&c);
+        }
+        self.sync_views();
         self.sync_rename_edit();
         self.sync_watches();
     }

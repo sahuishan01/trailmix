@@ -204,6 +204,7 @@ cmds! {
     ("view.group_modified", "Group by: date modified", []),
     ("view.group_size", "Group by: size", []),
     ("view.group_name", "Group by: name", []),
+    ("view.reset_folder", "Reset this folder's sorting and grouping", []),
     ("view.theme", "Switch between light and dark theme", []),
     ("menu.context", "Open context menu", ["Shift+F10", "ContextMenu"]),
     ("search.focus", "Search in this folder", ["Mod+F"]),

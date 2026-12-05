@@ -9,6 +9,28 @@ pub enum SortKey {
     Kind,
 }
 
+impl SortKey {
+    /// The name used in saved files.
+    pub fn id(self) -> &'static str {
+        match self {
+            SortKey::Name => "name",
+            SortKey::Size => "size",
+            SortKey::Modified => "modified",
+            SortKey::Kind => "kind",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<SortKey> {
+        Some(match id {
+            "name" => SortKey::Name,
+            "size" => SortKey::Size,
+            "modified" => SortKey::Modified,
+            "kind" => SortKey::Kind,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortDir {
     Asc,

@@ -7,6 +7,8 @@ use crate::view::c;
 use rune::tok::type_;
 use rune::{Cursor, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, spacer, text, text_input};
 use trailmix_commands::{BUILTIN, fuzzy};
+use trailmix_core::group::GroupBy;
+use trailmix_core::{SortDir, SortKey};
 use trailmix_theme::Tokens;
 
 const PALETTE_W: f32 = 560.0;
@@ -236,6 +238,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_glass = hit("Glass effect blur translucent frosted");
     let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
+    let show_sort = hit("Sort order default folders name size modified type ascending descending");
+    let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
         crate::ui::segmented(
             k,
@@ -253,6 +257,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         || show_side
         || show_tint
         || show_glass
+        || show_sort
+        || show_group
         || show_material;
     if any_appearance {
         appearance = appearance.child(heading("Appearance"));
@@ -392,6 +398,79 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(
                 row().w_full().child(el().w(162.0)).child(
                     text("Lower opacity lets more of the window material show through the panels. Tint strength darkens or lightens the Windows 10 blur and acrylic.")
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted))
+                        .wrap()
+                        .grow(1.0),
+                ),
+            );
+    }
+    if show_sort {
+        let cur = s.global_view();
+        let opts = [
+            (SortKey::Name, "Name"),
+            (SortKey::Size, "Size"),
+            (SortKey::Modified, "Modified"),
+            (SortKey::Kind, "Type"),
+        ]
+        .into_iter()
+        .map(|(key, label)| {
+            let desc = cur.0.dir == SortDir::Desc;
+            Seg::new(
+                format!("defsort-{}", key.id()),
+                label,
+                cur.0.key == key,
+                move |s| s.set_default_sort(key, desc),
+            )
+        })
+        .collect();
+        let key = cur.0.key;
+        appearance = appearance
+            .child(form_row(
+                k,
+                "Sort folders by",
+                crate::ui::segmented(k, opts),
+            ))
+            .child(form_row(
+                k,
+                "Order",
+                crate::ui::segmented(
+                    k,
+                    vec![
+                        Seg::new(
+                            "deforder-asc",
+                            "Ascending",
+                            cur.0.dir == SortDir::Asc,
+                            move |s| s.set_default_sort(key, false),
+                        ),
+                        Seg::new(
+                            "deforder-desc",
+                            "Descending",
+                            cur.0.dir == SortDir::Desc,
+                            move |s| s.set_default_sort(key, true),
+                        ),
+                    ],
+                ),
+            ));
+    }
+    if show_group {
+        let cur = s.global_view().1;
+        let opts = GroupBy::ALL
+            .into_iter()
+            .map(|g| {
+                Seg::new(
+                    format!("defgroup-{}", g.id()),
+                    g.label(),
+                    cur == g,
+                    move |s| s.set_default_group(g),
+                )
+            })
+            .collect();
+        appearance = appearance
+            .child(form_row(k, "Group folders by", crate::ui::segmented(k, opts)))
+            .child(
+                row().w_full().child(el().w(162.0)).child(
+                    text("The default for every folder. Changing sorting or grouping inside a folder applies to that folder only; \"Reset this folder's sorting and grouping\" in the command palette returns it to these.")
                         .font(type_::LABEL)
                         .color(c(&k.text_muted))
                         .wrap()
