@@ -44,6 +44,10 @@ pub struct Settings {
     pub tint_strength: u8,
     /// Tint the Size and Modified cells in three steps so big and recent files stand out.
     pub color_code_rows: bool,
+    /// Look for a newer release on GitHub a few seconds after start.
+    pub check_updates: bool,
+    /// Also offer the automatic builds of `main` (pre-releases), not only tagged releases.
+    pub update_prereleases: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
     pub show_sidebar: bool,
     /// Folders the user pinned to the sidebar.
@@ -61,6 +65,8 @@ impl Default for Settings {
             theme: "trailmix-dark".into(),
             show_hidden_files: false,
             show_preview: false,
+            check_updates: true,
+            update_prereleases: true,
             preview_width: 320.0,
             sidebar_width: 176.0,
             default_sort: "name".into(),

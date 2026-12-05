@@ -934,9 +934,36 @@ fn status_bar(s: &App) -> El {
         Some(i) => bar.child(text(i.clone()).color(c(&k.text_primary))),
         None => bar,
     };
-    match &s.notice {
+    let bar = match &s.notice {
         Some(n) => bar.child(text(n.clone()).color(c(&k.danger_text))),
         None => bar,
+    };
+    match &s.update {
+        crate::update::Update::Idle => bar,
+        crate::update::Update::Downloading(r) => bar.child(
+            text(format!("Downloading {}…", r.version))
+                .font(type_::LABEL)
+                .color(c(&k.accent)),
+        ),
+        crate::update::Update::Available(r) => bar.child(
+            el().key("update-install")
+                .role("button")
+                .label(format!("Install update {}", r.version))
+                .px(8.0)
+                .h(20.0)
+                .radius(6.0)
+                .center()
+                .fill(c(&k.accent).alpha(0.18))
+                .hover_fill(c(&k.accent).alpha(0.3))
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .on_press(|s: &mut App| s.install_update())
+                .child(
+                    text(format!("Update to {} available · Install", r.version))
+                        .font(type_::LABEL)
+                        .color(c(&k.accent)),
+                ),
+        ),
     }
 }
 

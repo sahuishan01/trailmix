@@ -143,6 +143,8 @@ impl App {
                 let next = self.explorer.active().group.next();
                 self.dispatch(C::SetGroup(next));
             }
+            "app.check_updates" => self.check_for_updates(true),
+            "app.install_update" => self.install_update(),
             "view.reset_folder" => self.reset_folder_view(),
             "view.group_none" => self.dispatch(C::SetGroup(GroupBy::None)),
             "view.group_kind" => self.dispatch(C::SetGroup(GroupBy::Kind)),

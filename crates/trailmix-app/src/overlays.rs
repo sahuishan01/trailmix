@@ -238,6 +238,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_glass = hit("Glass effect blur translucent frosted");
     let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
+    let show_update =
+        hit("Updates check automatically github releases new version prerelease builds");
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
@@ -253,6 +255,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let any_appearance = show_theme
         || show_hidden
         || show_prev
+        || show_update
         || show_anim
         || show_side
         || show_tint
@@ -498,6 +501,29 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 |s, v| s.set_sidebar(v),
             ),
         ));
+    }
+    if show_update {
+        appearance = appearance
+            .child(form_row(
+                k,
+                "Check for updates",
+                onoff(
+                    "update-on",
+                    "update-off",
+                    s.settings.check_updates,
+                    |s, v| s.set_check_updates(v),
+                ),
+            ))
+            .child(form_row(
+                k,
+                "Include test builds",
+                onoff(
+                    "prerelease-on",
+                    "prerelease-off",
+                    s.settings.update_prereleases,
+                    |s, v| s.set_update_prereleases(v),
+                ),
+            ));
     }
     if show_prev {
         appearance = appearance.child(form_row(

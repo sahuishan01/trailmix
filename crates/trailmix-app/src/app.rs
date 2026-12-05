@@ -53,6 +53,11 @@ pub enum Msg {
         details: Details,
     },
     DriveSpace(Vec<(PathBuf, trailmix_core::places::Space)>),
+    UpdateChecked {
+        release: Option<trailmix_update::Release>,
+        manual: bool,
+    },
+    UpdateInstalled(Result<(), String>),
     Preview {
         token: u64,
         content: trailmix_core::preview::Preview,
@@ -143,6 +148,7 @@ pub struct App {
     pub pending_backdrop: Option<rune::WindowBackdrop>,
     pub places: Vec<trailmix_core::places::Place>,
     pub drive_space: std::collections::HashMap<PathBuf, trailmix_core::places::Space>,
+    pub update: crate::update::Update,
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
     pub win_size: std::cell::Cell<[f32; 2]>,
     last_session: Option<trailmix_settings::session::Session>,
@@ -256,6 +262,7 @@ impl App {
             pending_backdrop: None,
             places: Vec::new(),
             drive_space: Default::default(),
+            update: Default::default(),
             win_size: std::cell::Cell::new([0.0, 0.0]),
             last_session: None,
             session_saved_at: 0.0,
@@ -778,6 +785,14 @@ impl App {
                     if let Some(p) = self.props.as_mut().filter(|p| p.token == token) {
                         p.details = details;
                     }
+                }
+                Msg::UpdateChecked { release, manual } => {
+                    self.on_update_checked(release, manual);
+                    changed = true;
+                }
+                Msg::UpdateInstalled(res) => {
+                    self.on_update_installed(res);
+                    changed = true;
                 }
                 Msg::DriveSpace(v) => {
                     self.drive_space.extend(v);

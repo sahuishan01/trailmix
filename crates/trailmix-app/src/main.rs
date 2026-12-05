@@ -17,6 +17,7 @@ mod plugins;
 mod preview;
 mod sidebar;
 mod ui;
+mod update;
 mod view;
 
 use app::{App, config_path, home_dir};
@@ -66,6 +67,9 @@ fn init() -> App {
         &app.config_path.with_file_name("folder_views.toml"),
     );
     app.sync_views();
+    if app.settings.check_updates {
+        app.check_for_updates(false);
+    }
     app
 }
 
@@ -1685,6 +1689,44 @@ mod tests {
             trailmix_core::SortKey::Name
         );
         assert!(rt.state.folder_views.get(&a).is_none());
+    }
+
+    #[test]
+    fn an_available_update_is_offered_in_the_status_bar() {
+        let (mut rt, _w) = ops_runtime();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("update-install").is_none());
+        let r = trailmix_update::Release {
+            version: trailmix_update::Version(9, 9, 9, 0),
+            tag: "v9.9.9".into(),
+            page: String::new(),
+            installer_name: "Trailmix-Setup-9.9.9.exe".into(),
+            installer_url: String::new(),
+            sha256_url: String::new(),
+        };
+        rt.state
+            .tx
+            .send(app::Msg::UpdateChecked {
+                release: Some(r),
+                manual: false,
+            })
+            .unwrap();
+        wait_for(&mut rt, "the update", |s| {
+            matches!(s.update, update::Update::Available(_))
+        });
+        // Input makes the runtime rebuild the view with the new state.
+        let (hx, hy) = rt.find("place-0").expect("a sidebar place");
+        rt.pointer_move(hx, hy);
+        rt.pointer_down(hx, hy);
+        rt.pointer_up(hx, hy);
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (x, y) = rt.find("update-install").expect("update chip");
+        rt.pointer_move(x, y);
+        rt.pointer_up(x, y);
+        // Without a Windows installer the chip opens the release page instead of downloading.
+        assert!(!cfg!(windows) || matches!(rt.state.update, update::Update::Downloading(_)));
     }
 
     #[test]

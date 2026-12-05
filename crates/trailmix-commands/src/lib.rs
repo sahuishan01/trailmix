@@ -191,6 +191,8 @@ cmds! {
     ("view.sort_name", "Sort by name", []),
     ("view.sort_size", "Sort by size", []),
     ("view.sort_modified", "Sort by date modified", []),
+    ("app.check_updates", "Check for updates", []),
+    ("app.install_update", "Install the available update", []),
     ("view.preview", "Show or hide the preview pane", ["Alt+P"]),
     ("view.sidebar", "Show or hide the sidebar", ["Mod+B"]),
     ("view.glass", "Glass effect: on or off", []),

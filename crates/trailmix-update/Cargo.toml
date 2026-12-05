@@ -1,0 +1,10 @@
+[package]
+name = "trailmix-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sha2 = "0.10"
+ureq = { version = "2", default-features = false, features = ["tls"] }
