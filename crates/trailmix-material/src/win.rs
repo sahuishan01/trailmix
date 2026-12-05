@@ -12,6 +12,12 @@ pub fn build_number() -> Option<u32> {
     None
 }
 
+/// One line saying what the Windows backend did, for the Settings screen and bug reports.
+#[cfg(not(windows))]
+pub fn status() -> String {
+    "no Windows backend on this system".into()
+}
+
 /// Remembers the window to draw behind. On Windows, extends the frame, hooks the resize
 /// messages and applies what was asked for before the window existed.
 #[cfg(not(windows))]
@@ -24,7 +30,7 @@ pub fn set_accent(_wanted: Wanted) -> bool {
 }
 
 #[cfg(windows)]
-pub use imp::{attach, build_number, set_accent};
+pub use imp::{attach, build_number, set_accent, status};
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -108,6 +114,8 @@ mod imp {
         /// True between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
         dragging: bool,
         applied: bool,
+        /// What the last call to the OS returned: `None` if never called.
+        last_write: Option<bool>,
     }
 
     static STATE: Mutex<State> = Mutex::new(State {
@@ -115,6 +123,7 @@ mod imp {
         wanted: None,
         dragging: false,
         applied: false,
+        last_write: None,
     });
 
     /// The window procedure ours replaced. Kept out of `STATE` because applying a material makes
@@ -123,6 +132,30 @@ mod imp {
 
     fn lock() -> std::sync::MutexGuard<'static, State> {
         STATE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn status() -> String {
+        let st = lock();
+        format!(
+            "build {} · window {} · asked for {} · OS {}",
+            build_number().map_or("?".into(), |b| b.to_string()),
+            if st.hwnd == 0 {
+                "not attached"
+            } else {
+                "attached"
+            },
+            match st.wanted {
+                None => "nothing",
+                Some((Accent::Blur, _)) => "blur",
+                Some((Accent::Acrylic, _)) => "acrylic",
+                Some((Accent::MicaWash, _)) => "tinted blur",
+            },
+            match st.last_write {
+                None => "not called yet",
+                Some(true) => "accepted it",
+                Some(false) => "refused it",
+            }
+        )
     }
 
     pub fn build_number() -> Option<u32> {
@@ -216,6 +249,7 @@ mod imp {
                     extend_frame(st.hwnd, true);
                 }
                 st.applied = write(st.hwnd, Some((state, tint)));
+                st.last_write = Some(st.applied);
                 st.applied
             }
         }

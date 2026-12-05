@@ -14,7 +14,7 @@
 
 mod win;
 
-pub use win::{attach, set_accent};
+pub use win::{attach, set_accent, status};
 
 /// A choice in the Window setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

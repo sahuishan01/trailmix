@@ -348,6 +348,19 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                         .wrap()
                         .grow(1.0),
                 ),
+            )
+            .child(
+                row().w_full().child(el().w(162.0)).child(
+                    text(format!(
+                        "This system: {:?} · {}",
+                        s.os,
+                        trailmix_material::status()
+                    ))
+                    .font(type_::LABEL)
+                    .color(c(&k.text_muted))
+                    .wrap()
+                    .grow(1.0),
+                ),
             );
     }
     if show_tint {
