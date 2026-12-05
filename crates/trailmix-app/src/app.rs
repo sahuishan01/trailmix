@@ -500,6 +500,7 @@ impl App {
             return;
         };
         self.notice = None;
+        raise_window();
         self.dispatch(Command::NewTab);
         if meta.is_dir() {
             self.dispatch(Command::Navigate(path));
@@ -890,4 +891,21 @@ pub fn demo_dir() -> PathBuf {
 /// Sets the app icon from `theme` (a no-op where the platform has no such thing, and headless).
 pub fn apply_icon(theme: &Theme) {
     let _ = rune::set_app_icon(trailmix_icon::icon_png(theme, 256));
+}
+
+thread_local! {
+    static RAISE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Registers how to bring the window to the front (set once at startup, UI thread).
+pub fn set_raise(f: impl Fn() + 'static) {
+    RAISE.with(|r| *r.borrow_mut() = Some(Box::new(f)));
+}
+
+fn raise_window() {
+    RAISE.with(|r| {
+        if let Some(f) = r.borrow().as_ref() {
+            f();
+        }
+    });
 }

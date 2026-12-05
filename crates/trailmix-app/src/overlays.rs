@@ -119,7 +119,7 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
                 .child(text("No matching command").color(c(&k.text_muted))),
         );
     }
-    let input = text_input(&p.query, type_::BODY)
+    let input = crate::view::ink(text_input(&p.query, type_::BODY), k)
         .key("palette-input")
         .label("Command")
         .single_line()
@@ -325,7 +325,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 })),
         )
         .child(
-            text_input(&ui.query, type_::BODY)
+            crate::view::ink(text_input(&ui.query, type_::BODY), k)
                 .key("settings-search")
                 .label("Search settings")
                 .single_line()
@@ -385,7 +385,7 @@ pub fn search_bar(s: &App) -> El {
         .fill(c(&k.surface))
         .child(text("Search").color(c(&k.text_muted)))
         .child(
-            text_input(&f.query, type_::BODY)
+            crate::view::ink(text_input(&f.query, type_::BODY), k)
                 .key("search-input")
                 .label("Search")
                 .single_line()

@@ -171,7 +171,7 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                 .items_center()
                 .fill(c(&k.surface_hover))
                 .child(
-                    text_input(value, type_::BODY)
+                    crate::view::ink(text_input(value, type_::BODY), k)
                         .key(key)
                         .label(name.to_string())
                         .single_line()

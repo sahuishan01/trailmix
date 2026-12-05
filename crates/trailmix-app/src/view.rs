@@ -20,6 +20,15 @@ const ROW_H: f32 = 28.0;
 const SIZE_W: f32 = 90.0;
 const DATE_W: f32 = 150.0;
 
+/// Text-field colours from the theme: without them a field keeps the toolkit's own (light text
+/// in a dark scheme), which disappears on a light theme.
+pub(crate) fn ink(field: El, k: &Tokens) -> El {
+    field
+        .color(c(&k.text))
+        .caret_color(c(&k.accent))
+        .selection_color(c(&k.selection))
+}
+
 pub(crate) fn c(h: &Hex) -> Color {
     color::hex(&h.0).unwrap_or(Color::TRANSPARENT)
 }
@@ -159,7 +168,7 @@ fn address(s: &App) -> El {
         .items_center();
     if s.editing_address {
         return frame.child(
-            text_input(&s.address, type_::BODY)
+            ink(text_input(&s.address, type_::BODY), k)
                 .key("address-edit")
                 .label("Path")
                 .single_line()
@@ -614,7 +623,7 @@ fn name_cell(s: &App, e: &trailmix_core::Entry) -> El {
     if s.explorer.active().renaming != Some(e.id) {
         return text(e.name.clone()).color(c(&k.text));
     }
-    text_input(&s.rename_edit, type_::BODY)
+    ink(text_input(&s.rename_edit, type_::BODY), k)
         .key("rename-edit")
         .label("New name")
         .single_line()

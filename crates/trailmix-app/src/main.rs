@@ -142,7 +142,7 @@ fn main() {
             return;
         }
     }
-    rune::run(AppSpec::<App> {
+    let app = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
         setup: Some(|s, waker| s.attach(waker)),
@@ -282,6 +282,11 @@ fn main() {
                     &d.join("src"),
                 ))));
             }),
+            ("address-light", |s| {
+                s.theme = trailmix_theme::Theme::light();
+                s.show_sync(app::demo_dir());
+                s.begin_address_edit();
+            }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
                 s.show_sync(app::demo_dir());
@@ -289,6 +294,11 @@ fn main() {
         ],
         ..AppSpec::new("Trailmix", (1000.0, 640.0), init, view::view)
     });
+    // So `tm <path>` can bring this window to the front. Everything that uses it runs on this
+    // (the UI) thread, hence a thread-local rather than a shared handle.
+    let handle = app.handle();
+    app::set_raise(move || handle.focus());
+    app.run();
 }
 
 #[cfg(test)]
