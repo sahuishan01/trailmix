@@ -1,0 +1,98 @@
+//! What the window looked like when it closed: size, tabs, split. Kept apart from settings
+//! because it changes constantly and nothing here is a preference. A missing or broken file
+//! just means a fresh start.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    /// Window size in points.
+    pub window: [f32; 2],
+    pub tabs: Vec<PathBuf>,
+    pub active: usize,
+    /// Index of the tab shown as the second pane, if split.
+    pub partner: Option<usize>,
+    /// Share of the list area the left pane takes.
+    pub split_ratio: f32,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session {
+            window: [1000.0, 640.0],
+            tabs: Vec::new(),
+            active: 0,
+            partner: None,
+            split_ratio: 0.5,
+        }
+    }
+}
+
+impl Session {
+    pub fn load(path: &Path) -> Session {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| toml::from_str::<Session>(&s).ok())
+            .map(Session::sane)
+            .unwrap_or_default()
+    }
+
+    /// Clamps values from a hand-edited or damaged file into usable ranges.
+    pub fn sane(mut self) -> Session {
+        let ok = |v: f32| v.is_finite();
+        if !(ok(self.window[0]) && ok(self.window[1])) {
+            self.window = Session::default().window;
+        }
+        self.window = [
+            self.window[0].clamp(400.0, 8000.0),
+            self.window[1].clamp(300.0, 6000.0),
+        ];
+        if !ok(self.split_ratio) {
+            self.split_ratio = 0.5;
+        }
+        self.split_ratio = self.split_ratio.clamp(0.15, 0.85);
+        self.tabs.truncate(64);
+        self
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(
+            &tmp,
+            toml::to_string_pretty(self).expect("session serializes"),
+        )?;
+        std::fs::rename(&tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_repairs_bad_values() {
+        let d = std::env::temp_dir().join(format!("tm-session-{}", std::process::id()));
+        let p = d.join("session.toml");
+        let s = Session {
+            window: [1234.0, 700.0],
+            tabs: vec!["/a".into(), "/b".into()],
+            active: 1,
+            partner: Some(0),
+            split_ratio: 0.3,
+        };
+        s.save(&p).unwrap();
+        assert_eq!(Session::load(&p), s);
+        std::fs::write(&p, "window = [1.0, 99999.0]\nsplit_ratio = 9.0\n").unwrap();
+        let r = Session::load(&p);
+        assert_eq!(r.window, [400.0, 6000.0]);
+        assert_eq!(r.split_ratio, 0.85);
+        std::fs::write(&p, "not toml {{").unwrap();
+        assert_eq!(Session::load(&p), Session::default());
+        assert_eq!(Session::load(&d.join("missing")), Session::default());
+    }
+}

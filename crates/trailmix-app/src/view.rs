@@ -36,6 +36,7 @@ pub(crate) fn c(h: &Hex) -> Color {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = &s.theme.tokens;
     let window = cx.window_size();
+    s.win_size.set([window.0, window.1]);
     match s.settings.animation_speed {
         v if v <= 0.0 => cx.reduced_motion(true),
         v => cx.time_scale(v.clamp(0.25, 10.0)),

@@ -28,7 +28,12 @@ fn cli_path() -> Option<std::path::PathBuf> {
 
 fn init() -> App {
     let settings = Settings::load(&config_path()).settings();
-    let start = cli_path()
+    let session = trailmix_settings::session::Session::load(&app::session_path());
+    let cli = cli_path();
+    // With a path on the command line that folder is shown; otherwise the last tabs return.
+    let restored = cli.is_none() && session.tabs.first().is_some_and(|p| p.is_dir());
+    let start = cli
+        .filter(|_| !restored)
         .and_then(|p| std::fs::canonicalize(p).ok())
         .map(|p| {
             if p.is_dir() {
@@ -38,13 +43,23 @@ fn init() -> App {
             }
         })
         .unwrap_or_else(home_dir);
-    let app = App::new(start, settings);
+    let start = if restored {
+        session.tabs[0].clone()
+    } else {
+        start
+    };
+    let mut app = App::new(start, settings);
+    app.split_ratio = session.split_ratio;
+    if restored {
+        app.restore_session(&session);
+    }
     // Before the window opens, so the first frame already carries it.
     app.apply_icon();
     app
 }
 
-fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    s.save_session(now);
     let mut changed = s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
@@ -310,7 +325,15 @@ fn main() {
                 s.show_sync(app::demo_dir());
             }),
         ],
-        ..AppSpec::new("Trailmix", (1000.0, 640.0), init, view::view)
+        ..AppSpec::new(
+            "Trailmix",
+            {
+                let w = trailmix_settings::session::Session::load(&app::session_path()).window;
+                (w[0], w[1])
+            },
+            init,
+            view::view,
+        )
     });
     // So `tm <path>` can bring this window to the front. Everything that uses it runs on this
     // (the UI) thread, hence a thread-local rather than a shared handle.
@@ -1379,6 +1402,37 @@ mod tests {
         let saved = Settings::load(&rt.state.config_path).settings();
         assert_eq!(saved.animation_speed, 4.0);
         rt.frame(1.0 / 60.0); // the view applies it without trouble
+    }
+
+    #[test]
+    fn a_session_restores_tabs_split_and_ratio_and_skips_vanished_folders() {
+        let (mut rt, work) = ops_runtime();
+        let gone = work.join("gone");
+        std::fs::create_dir_all(&gone).unwrap();
+        let sess = trailmix_settings::session::Session {
+            window: [900.0, 600.0],
+            tabs: vec![work.clone(), gone.clone(), work.join("dst")],
+            active: 2,
+            partner: Some(0),
+            split_ratio: 0.3,
+        };
+        std::fs::remove_dir(&gone).unwrap();
+        rt.state.restore_session(&sess);
+        let fx: Vec<_> = std::mem::take(&mut rt.state.startup);
+        assert!(!fx.is_empty());
+        let ex = &rt.state.explorer;
+        assert_eq!(ex.tabs().len(), 2, "the vanished folder is skipped");
+        assert_eq!(ex.active().path(), work.join("dst"));
+        assert_eq!(ex.partner().unwrap().path(), work.as_path());
+        assert_eq!(rt.state.split_ratio, 0.3);
+        // Saving writes next to the settings file and only when something changed.
+        rt.state.win_size.set([900.0, 600.0]);
+        rt.state.save_session(10.0);
+        let saved = trailmix_settings::session::Session::load(
+            &rt.state.config_path.with_file_name("session.toml"),
+        );
+        assert_eq!(saved.tabs.len(), 2);
+        assert_eq!(saved.split_ratio, 0.3);
     }
 
     // ---- preview pane

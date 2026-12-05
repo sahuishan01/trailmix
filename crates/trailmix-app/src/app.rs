@@ -130,6 +130,10 @@ pub struct App {
     pub(crate) preview_token: u64,
     /// Share of the list area the left pane takes in split view.
     pub split_ratio: f32,
+    /// Window size as the last frame saw it (written by the view, hence a `Cell`).
+    pub win_size: std::cell::Cell<[f32; 2]>,
+    last_session: Option<trailmix_settings::session::Session>,
+    session_saved_at: f64,
     /// Decodes images for the preview pane; set once the window can be woken.
     pub(crate) images: Option<rune::ImageCache>,
     props_token: u64,
@@ -143,7 +147,7 @@ pub struct App {
     pub(crate) tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pub(crate) waker: Option<Waker>,
-    startup: Vec<Effect>,
+    pub(crate) startup: Vec<Effect>,
 }
 
 /// Production: the user's config file. Tests: a private file per app, so they never touch the
@@ -176,6 +180,10 @@ pub fn config_path() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(std::env::temp_dir);
     base.join("trailmix").join("settings.toml")
+}
+
+pub fn session_path() -> PathBuf {
+    config_path().with_file_name("session.toml")
 }
 
 pub fn home_dir() -> PathBuf {
@@ -224,6 +232,9 @@ impl App {
             preview: None,
             preview_token: 0,
             split_ratio: 0.5,
+            win_size: std::cell::Cell::new([0.0, 0.0]),
+            last_session: None,
+            session_saved_at: 0.0,
             images: None,
             props_token: 0,
             clipboard_out: None,
@@ -930,4 +941,53 @@ fn raise_window() {
             f();
         }
     });
+}
+
+impl App {
+    fn session_file(&self) -> PathBuf {
+        self.config_path.with_file_name("session.toml")
+    }
+
+    pub fn session_snapshot(&self) -> trailmix_settings::session::Session {
+        let w = self.win_size.get();
+        let tabs = self.explorer.tabs();
+        trailmix_settings::session::Session {
+            window: if w[0] > 0.0 { w } else { [1000.0, 640.0] },
+            tabs: tabs.iter().map(|t| t.path().to_path_buf()).collect(),
+            active: self.explorer.active_index(),
+            partner: self.explorer.partner_index(),
+            split_ratio: self.split_ratio,
+        }
+        .sane()
+    }
+
+    /// Opens the tabs of a previous session after the first (which `new` already shows).
+    pub fn restore_session(&mut self, s: &trailmix_settings::session::Session) {
+        self.split_ratio = s.split_ratio;
+        // Folders that vanished are skipped; indices follow the surviving tabs.
+        let alive: Vec<usize> = (0..s.tabs.len()).filter(|&i| s.tabs[i].is_dir()).collect();
+        let pos = |old: usize| alive.iter().position(|&i| i == old);
+        if alive.first() != Some(&0) || alive.len() < 2 {
+            return;
+        }
+        let rest: Vec<PathBuf> = alive[1..].iter().map(|&i| s.tabs[i].clone()).collect();
+        let fx =
+            self.explorer
+                .restore_tabs(&rest, pos(s.active).unwrap_or(0), s.partner.and_then(pos));
+        self.startup.extend(fx);
+    }
+
+    /// Saves the window layout when it changed, at most about once a second.
+    pub fn save_session(&mut self, now: f64) {
+        if now - self.session_saved_at < 1.0 {
+            return;
+        }
+        let snap = self.session_snapshot();
+        if self.last_session.as_ref() == Some(&snap) {
+            return;
+        }
+        self.session_saved_at = now;
+        let _ = snap.save(&self.session_file());
+        self.last_session = Some(snap);
+    }
 }

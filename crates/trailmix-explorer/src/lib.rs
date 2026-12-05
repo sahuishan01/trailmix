@@ -534,6 +534,26 @@ impl Explorer {
         vec![fx]
     }
 
+    /// Opens `paths` as tabs after the first one (which `new` already holds), then picks the
+    /// active tab and the split partner by index. Returns the listings to run.
+    pub fn restore_tabs(
+        &mut self,
+        paths: &[PathBuf],
+        active: usize,
+        partner: Option<usize>,
+    ) -> Vec<Effect> {
+        let hidden = self.active().show_hidden;
+        let mut fx = Vec::new();
+        for p in paths {
+            fx.extend(self.open_tab(p.clone(), hidden));
+        }
+        self.active = active.min(self.tabs.len() - 1);
+        self.partner = partner
+            .filter(|&i| i < self.tabs.len() && i != self.active)
+            .map(|i| self.tabs[i].id);
+        fx
+    }
+
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
     }

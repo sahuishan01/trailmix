@@ -1,6 +1,8 @@
 //! Global settings: a versioned TOML file with defaults, migration and atomic writes.
 //! A missing or corrupt file never stops the app: it falls back to defaults.
 
+pub mod session;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
