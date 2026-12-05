@@ -195,7 +195,12 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
                             .child(el().grow((1.0 - f).max(0.0001)).h_full()),
                     )
             } else {
-                col().grow(1.0).min_w(0.0).child(name)
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .items_center()
+                    .child(name)
             }
         });
     if pinned {

@@ -75,7 +75,7 @@ pub fn drives() -> Vec<Place> {
             .map(|l| PathBuf::from(format!("{l}:\\")))
             .filter(|p| p.exists())
             .map(|p| Place {
-                name: format!("{} drive", &p.to_string_lossy()[..2]),
+                name: p.to_string_lossy()[..2].to_string(),
                 path: p,
             })
             .collect()
