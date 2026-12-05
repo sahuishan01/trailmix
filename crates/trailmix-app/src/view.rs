@@ -255,6 +255,9 @@ fn panes(s: &App) -> El {
     if s.explorer.partner().is_none() {
         return list(s, false);
     }
+    // Panes keep their screen positions when focus moves: the one whose tab comes first stays
+    // on the left, whichever of the two is focused.
+    let left_is_partner = s.explorer.partner_index() < Some(s.explorer.active_index());
     let one = |passive: bool| {
         let focused = !passive;
         col()
@@ -286,9 +289,9 @@ fn panes(s: &App) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(one(false))
+        .child(one(left_is_partner))
         .child(el().w(1.0).h_full().fill(c(&k.border)))
-        .child(one(true))
+        .child(one(!left_is_partner))
 }
 
 fn sort_arrow(s: &App, passive: bool, key: SortKey) -> &'static str {

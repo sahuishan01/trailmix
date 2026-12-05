@@ -1500,6 +1500,27 @@ mod tests {
     }
 
     #[test]
+    fn panes_keep_their_screen_sides_when_focus_moves() {
+        let (mut rt, work) = split_with_dst_on_the_left();
+        let a = trailmix_core::EntryId::of(&work.join("a.txt")).0;
+        let (x0, _) = rt.find(&format!("p-{a:x}")).expect("a.txt, right pane");
+        assert!(x0 > 500.0, "the original folder sits on the right");
+        rt.pointer_move(x0, 200.0);
+        rt.state.run_command("pane.swap");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        // Now focused, its rows lose the `p-` prefix but must not change sides.
+        rt.frame(0.5); // let any layout animation finish
+        rt.frame(0.5);
+        let (x1, _) = rt.find(&format!("{a:x}")).expect("a.txt, focused");
+        assert!(
+            x1 > 500.0,
+            "still on the right after taking focus: {x1} {x0}"
+        );
+        assert_eq!(rt.state.explorer.active().path(), work.as_path());
+    }
+
+    #[test]
     fn copy_to_the_other_pane_lands_in_its_folder_and_move_removes_the_source() {
         let (mut rt, work) = split_with_dst_on_the_left();
         rt.state.run_command("pane.swap"); // focus the pane showing `work`
