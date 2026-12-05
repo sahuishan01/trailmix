@@ -1,0 +1,6 @@
+[package]
+name = "trailmix-material"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Which window material each OS can draw, and the Windows 10 blur/acrylic backend."

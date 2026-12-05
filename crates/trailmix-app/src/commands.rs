@@ -302,6 +302,7 @@ impl App {
             self.settings.theme = t.id.clone();
             self.theme = t;
             self.apply_icon();
+            self.refresh_material();
             self.push_theme_to_plugins();
             self.save_settings();
         }
@@ -309,7 +310,38 @@ impl App {
 
     pub fn set_window_material(&mut self, name: &str) {
         self.settings.window_material = name.to_string();
+        self.refresh_material();
         self.save_settings();
+    }
+
+    /// What the Window setting means on this machine.
+    pub fn material_plan(&self) -> trailmix_material::Resolved {
+        trailmix_material::resolve(
+            self.os,
+            trailmix_material::Kind::parse(&self.settings.window_material),
+        )
+    }
+
+    /// Applies the Window setting live: a native backdrop through Rune (queued for the next
+    /// poll), or Windows' blur/acrylic behind the window, tinted by the theme.
+    pub fn refresh_material(&mut self) {
+        use trailmix_material::{Accent, Resolved, abgr};
+        let k = &self.theme.tokens;
+        let (native, accent) = match self.material_plan() {
+            Resolved::Plain => (rune::WindowBackdrop::None, None),
+            Resolved::Native(kind) => (crate::glass::material_of(kind), None),
+            Resolved::Accent(a) => {
+                let tint = match a {
+                    Accent::Acrylic => abgr(&k.glass_tint.0, None),
+                    Accent::Blur => abgr(&k.bg_window.0, Some(0x66)),
+                    // Mica is muted and nearly flat: a calm, fairly opaque wash.
+                    Accent::MicaWash => abgr(&k.bg_window.0, Some(0xb8)),
+                };
+                (rune::WindowBackdrop::None, Some((a, tint)))
+            }
+        };
+        self.accent_on = trailmix_material::set_accent(accent);
+        self.pending_backdrop = Some(native);
     }
 
     pub fn set_glass(&mut self, on: bool) {

@@ -47,6 +47,8 @@ pub struct Seg {
     pub key: String,
     pub label: String,
     pub active: bool,
+    /// False: shown dimmed and not pressable (the choice does not exist on this system).
+    pub enabled: bool,
     pub pick: Pick,
 }
 
@@ -61,8 +63,14 @@ impl Seg {
             key: key.into(),
             label: label.into(),
             active,
+            enabled: true,
             pick: Box::new(pick),
         }
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Seg {
+        self.enabled = enabled;
+        self
     }
 }
 
@@ -84,18 +92,24 @@ pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
             .px(8.0)
             .radius(6.0)
             .center()
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .on_press(o.pick)
             .child(
                 text(o.label)
                     .font(rune::tok::type_::LABEL)
-                    .color(if o.active {
+                    .color(if !o.enabled {
+                        c(&k.text_muted).alpha(0.6)
+                    } else if o.active {
                         c(&k.text_primary)
                     } else {
                         c(&k.text_secondary)
                     }),
             );
+        let pill = if o.enabled {
+            pill.focusable(true)
+                .cursor(Cursor::Pointer)
+                .on_press(o.pick)
+        } else {
+            pill.hit().cursor(Cursor::NotAllowed)
+        };
         track = track.child(if o.active {
             pill.fill(c(&k.bg_elevated))
                 .border(1.0, c(&k.border_strong))
@@ -106,8 +120,10 @@ pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
                         .unwrap_or(Color::TRANSPARENT)
                         .alpha(0.28),
                 )
-        } else {
+        } else if o.enabled {
             pill.fill(Color::TRANSPARENT).hover_fill(c(&k.row_hover))
+        } else {
+            pill.fill(Color::TRANSPARENT)
         });
     }
     track

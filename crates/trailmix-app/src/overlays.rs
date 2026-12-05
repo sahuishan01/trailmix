@@ -327,19 +327,22 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         ]
         .into_iter()
         .map(|(id, label)| {
+            let ok = trailmix_material::support(s.os, trailmix_material::Kind::parse(id))
+                != trailmix_material::Support::No;
             Seg::new(
                 format!("material-{id}"),
                 label,
                 s.settings.window_material == id,
                 move |s| s.set_window_material(id),
             )
+            .enabled(ok)
         })
         .collect();
         appearance = appearance
             .child(form_row(k, "Window", crate::ui::segmented(k, opts)))
             .child(
                 row().w_full().child(el().w(162.0)).child(
-                    text("Mica and Acrylic need Windows 11, Blur needs a Wayland compositor with blur. Applies after restart; elsewhere the window stays plain.")
+                    text("Window material: Mica needs Windows 11; Acrylic and Blur work on Windows 10/11; Blur also works on Wayland compositors with blur. Unsupported modes fall back cleanly.")
                         .font(type_::LABEL)
                         .color(c(&k.text_muted))
                         .wrap()

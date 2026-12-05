@@ -24,6 +24,7 @@ trailmix-commands.workspace = true
 trailmix-plugin.workspace = true
 trailmix-icon.workspace = true
 trailmix-instance.workspace = true
+trailmix-material.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]

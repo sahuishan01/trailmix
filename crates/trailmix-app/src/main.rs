@@ -60,12 +60,18 @@ fn init() -> App {
     }
     // Before the window opens, so the first frame already carries it.
     app.apply_icon();
+    app.refresh_material();
     app
 }
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.save_session(now);
-    let mut changed = s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
+    let mut changed = false;
+    if let Some(b) = s.pending_backdrop.take() {
+        tx.set_window_backdrop(b);
+        changed = true;
+    }
+    changed |= s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
         if tx.focused() == Some(key.as_str()) || tries >= 5 {
@@ -163,7 +169,15 @@ fn main() {
             return;
         }
     }
-    let material = glass::material(&Settings::load(&config_path()).settings().window_material);
+    // What Rune draws itself (a DWM backdrop on Windows 11, compositor blur on Wayland);
+    // Windows' accent blur is applied by `App::refresh_material` once the window exists.
+    let material = match trailmix_material::resolve(
+        trailmix_material::Os::detect(),
+        trailmix_material::Kind::parse(&Settings::load(&config_path()).settings().window_material),
+    ) {
+        trailmix_material::Resolved::Native(kind) => glass::material_of(kind),
+        _ => rune::WindowBackdrop::None,
+    };
     let mut app = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -383,16 +397,32 @@ fn main() {
         )
     });
     app = app.on_focus(|s, focused, _| s.focused = focused);
-    if material.is_active() {
-        // A system material shows through a transparent window; where the system cannot draw
-        // it, Rune falls back to an opaque theme-coloured window by itself.
-        app = app
-            .window_options(rune::WindowOptions {
-                transparent: true,
-                ..Default::default()
-            })
-            .window_backdrop(material);
+    // A material shows through a transparent window, and the setting changes live, so the
+    // window is transparent from the start wherever any material can exist. Our root fill is
+    // opaque unless a material is really active, so a plain window looks the same.
+    if cfg!(any(windows, target_os = "linux")) {
+        app = app.window_options(rune::WindowOptions {
+            transparent: true,
+            ..Default::default()
+        });
     }
+    if material.is_active() {
+        app = app.window_backdrop(material);
+    }
+    // Windows 10 blur and acrylic are applied to the native window: hook it up as it appears.
+    app = app.on_window(|w| {
+        use rune::raw_window_handle::RawWindowHandle;
+        let hwnd = w
+            .with_raw_handle(|h| match h.as_raw() {
+                RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+                _ => None,
+            })
+            .ok()
+            .flatten();
+        if let Some(hwnd) = hwnd {
+            trailmix_material::attach(hwnd);
+        }
+    });
     // So `tm <path>` can bring this window to the front. Everything that uses it runs on this
     // (the UI) thread, hence a thread-local rather than a shared handle.
     let handle = app.handle();
@@ -1582,17 +1612,24 @@ mod tests {
         rt.state.open_settings();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
-        click(&mut rt, "material-mica");
-        assert_eq!(rt.state.settings.window_material, "mica");
+        click(&mut rt, "material-blur");
+        assert_eq!(rt.state.settings.window_material, "blur");
         assert_eq!(
             Settings::load(&rt.state.config_path)
                 .settings()
                 .window_material,
-            "mica"
+            "blur"
         );
-        assert!(glass::material("mica").is_active() && !glass::material("none").is_active());
+        // A material this system lacks cannot be chosen.
+        #[cfg(target_os = "linux")]
+        {
+            click(&mut rt, "material-mica");
+            assert_eq!(rt.state.settings.window_material, "blur");
+        }
+        // Choosing one queues the backdrop for the window and asks for no restart.
+        assert!(rt.state.pending_backdrop.is_some());
         assert!(
-            !glass::material("typo").is_active(),
+            !glass::material_of(trailmix_material::Kind::parse("typo")).is_active(),
             "unknown names are plain windows"
         );
         // The aurora themes exist and are selectable.

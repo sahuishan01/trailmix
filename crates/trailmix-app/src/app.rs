@@ -133,6 +133,12 @@ pub struct App {
     pub split_ratio: f32,
     /// Whether the window has focus (a system material is drawn only while it does).
     pub focused: bool,
+    /// What this machine can draw behind the window.
+    pub os: trailmix_material::Os,
+    /// A material the OS draws behind our transparent window (Windows accent blur/acrylic) is on.
+    pub accent_on: bool,
+    /// A window backdrop for Rune to apply on the next poll (a live change from Settings).
+    pub pending_backdrop: Option<rune::WindowBackdrop>,
     pub places: Vec<trailmix_core::places::Place>,
     pub drive_space: std::collections::HashMap<PathBuf, trailmix_core::places::Space>,
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
@@ -238,6 +244,9 @@ impl App {
             preview_token: 0,
             split_ratio: 0.5,
             focused: true,
+            os: trailmix_material::Os::detect(),
+            accent_on: false,
+            pending_backdrop: None,
             places: Vec::new(),
             drive_space: Default::default(),
             win_size: std::cell::Cell::new([0.0, 0.0]),
@@ -827,6 +836,7 @@ impl App {
         self.settings.theme = next.id.clone();
         self.theme = next;
         self.apply_icon();
+        self.refresh_material();
         self.push_theme_to_plugins();
         // Failing to persist must never break the UI.
         let _ = self.settings.save(&self.config_path);

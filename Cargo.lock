@@ -4318,6 +4318,7 @@ dependencies = [
  "trailmix-explorer",
  "trailmix-icon",
  "trailmix-instance",
+ "trailmix-material",
  "trailmix-open",
  "trailmix-plugin",
  "trailmix-settings",
@@ -4375,6 +4376,10 @@ version = "0.0.1"
 dependencies = [
  "getrandom",
 ]
+
+[[package]]
+name = "trailmix-material"
+version = "0.0.1"
 
 [[package]]
 name = "trailmix-open"

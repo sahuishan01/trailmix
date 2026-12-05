@@ -79,6 +79,9 @@ pub struct Tokens {
     pub glass_border_outer: Hex,
     /// 1px highlight along the top inner edge of floating surfaces.
     pub glass_specular_top: Hex,
+    /// The window colour with the alpha the operating system's acrylic tint should use
+    /// (Windows 10's `ACCENT_ENABLE_ACRYLICBLURBEHIND` gradient colour).
+    pub glass_tint: Hex,
 }
 
 impl Tokens {
@@ -189,6 +192,7 @@ impl Palette {
             } else {
                 alpha("#000000", 8)
             },
+            glass_tint: alpha(self.window, if self.dark { 62 } else { 66 }),
             glass_specular_top: if self.dark {
                 alpha("#ffffff", 18)
             } else {

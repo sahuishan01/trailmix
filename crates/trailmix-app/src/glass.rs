@@ -82,14 +82,15 @@ pub fn float(s: &App, panel: El, radius: f32, width: f32) -> El {
     )
 }
 
-/// The system backdrop a setting value asks for.
-pub fn material(name: &str) -> rune::WindowBackdrop {
-    match name {
-        "mica" => rune::WindowBackdrop::Mica,
-        "mica-alt" => rune::WindowBackdrop::MicaAlt,
-        "acrylic" => rune::WindowBackdrop::Acrylic,
-        "blur" => rune::WindowBackdrop::Blur,
-        _ => rune::WindowBackdrop::None,
+/// The Rune backdrop for a material the windowing layer draws.
+pub fn material_of(kind: trailmix_material::Kind) -> rune::WindowBackdrop {
+    use trailmix_material::Kind;
+    match kind {
+        Kind::Mica => rune::WindowBackdrop::Mica,
+        Kind::MicaAlt => rune::WindowBackdrop::MicaAlt,
+        Kind::Acrylic => rune::WindowBackdrop::Acrylic,
+        Kind::Blur => rune::WindowBackdrop::Blur,
+        Kind::None => rune::WindowBackdrop::None,
     }
 }
 
@@ -98,6 +99,11 @@ pub fn material(name: &str) -> rune::WindowBackdrop {
 /// the material with a flat grey then.
 pub fn root_fill(s: &App, active: rune::WindowBackdrop) -> Color {
     let bg = c(&s.theme.tokens.bg_primary);
+    // Windows' own blur/acrylic sits behind a fully clear window; it does not grey out when the
+    // window loses focus the way Mica does.
+    if s.accent_on {
+        return Color::TRANSPARENT;
+    }
     if !active.is_active() || !s.focused {
         return bg;
     }
@@ -114,7 +120,7 @@ pub fn root_fill(s: &App, active: rune::WindowBackdrop) -> Color {
 pub fn wash(s: &App, window: (f32, f32), backdrop: rune::WindowBackdrop) -> Vec<El> {
     // With a system material behind the window that is the depth; the wash is only for the
     // plain window.
-    if !s.settings.glass || backdrop.is_active() {
+    if !s.settings.glass || backdrop.is_active() || s.accent_on {
         return Vec::new();
     }
     let k = &s.theme.tokens;
