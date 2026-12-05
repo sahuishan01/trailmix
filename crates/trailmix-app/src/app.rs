@@ -424,6 +424,13 @@ impl App {
         self.menu = None;
     }
 
+    /// Mouse press: always opens (never closes), so a repeated press event can't undo it.
+    pub fn show_open_with(&mut self) {
+        if let Some(m) = self.menu.as_mut() {
+            m.sub_open = true;
+        }
+    }
+
     pub fn toggle_open_with(&mut self) {
         if let Some(m) = self.menu.as_mut() {
             m.sub_open = !m.sub_open;

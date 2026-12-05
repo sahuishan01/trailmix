@@ -1468,7 +1468,7 @@ mod tests {
                     .find("menu-choose")
                     .unwrap_or_else(|| panic!("no chooser entry at {x},{y}"));
                 assert!(
-                    cx >= 0.0 && cx <= 1000.0 && cy >= 0.0 && cy <= 640.0,
+                    (0.0..=1000.0).contains(&cx) && (0.0..=640.0).contains(&cy),
                     "off screen at {x},{y}: {cx},{cy}"
                 );
                 rt.state.close_menu();

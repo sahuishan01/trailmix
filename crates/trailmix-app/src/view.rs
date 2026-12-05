@@ -657,7 +657,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                 let key = format!("menu-{}", format!("{a:?}").to_lowercase());
                 let on = move |s: &mut App| {
                     if a == MenuAction::OpenWith {
-                        s.toggle_open_with()
+                        s.show_open_with()
                     } else {
                         s.menu_pick(a)
                     }
