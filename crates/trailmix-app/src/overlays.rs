@@ -225,7 +225,13 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         (window.0 - 32.0).clamp(320.0, 720.0),
         (window.1 - 48.0).clamp(240.0, 600.0),
     );
-    let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
+    let (x, y) = crate::ui::dialog_origin(
+        s,
+        "settings",
+        ((window.0 - w) / 2.0, (window.1 - h) / 2.0),
+        (w, h),
+        window,
+    );
 
     let heading = |t: &str| crate::ui::section_label(k, t);
     let q = ui.query.text.trim().to_string();
@@ -535,6 +541,16 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             ))
             .child(form_row(
                 k,
+                "Download updates automatically",
+                onoff(
+                    "autodl-on",
+                    "autodl-off",
+                    s.settings.auto_download_updates,
+                    |s, v| s.set_auto_download_updates(v),
+                ),
+            ))
+            .child(form_row(
+                k,
                 "Include test builds",
                 onoff(
                     "prerelease-on",
@@ -653,7 +669,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             crate::glass::Surface::Elevated,
         ))
         .backdrop_blur(crate::glass::blur(s))
-        .child(
+        .child(crate::ui::drag_handle(
             row()
                 .w_full()
                 .h(48.0)
@@ -673,7 +689,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     false,
                     |s| s.close_settings(),
                 )),
-        )
+            "settings",
+        ))
         .child(
             col()
                 .key("settings-scroll")

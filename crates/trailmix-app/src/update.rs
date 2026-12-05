@@ -10,6 +10,8 @@ pub enum Update {
     Idle,
     Available(Release),
     Downloading(Release),
+    /// Downloaded and verified: Install starts it at once.
+    Ready(Release, std::path::PathBuf),
 }
 
 impl App {
@@ -33,26 +35,63 @@ impl App {
         });
     }
 
-    /// Downloads the offered installer, verifies it and starts it.
+    /// Installs the offered update: instantly when it is already downloaded, otherwise it is
+    /// downloaded and verified first.
     pub fn install_update(&mut self) {
-        let Update::Available(rel) = self.update.clone() else {
-            return;
-        };
-        if !cfg!(windows) {
-            let _ = trailmix_open::open_default(std::path::Path::new(&rel.page));
-            return;
+        match self.update.clone() {
+            Update::Ready(rel, path) => {
+                let res = trailmix_update::launch(&path);
+                if res.is_err() {
+                    self.update = Update::Available(rel);
+                }
+                self.on_update_installed(res);
+            }
+            Update::Available(rel) => {
+                if !cfg!(windows) {
+                    let _ = trailmix_open::open_default(std::path::Path::new(&rel.page));
+                    return;
+                }
+                self.start_download(rel, true);
+            }
+            _ => {}
         }
+    }
+
+    fn start_download(&mut self, rel: Release, then_install: bool) {
         self.update = Update::Downloading(rel.clone());
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
-        let _ = rune::task::spawn("trailmix-update-install", move || {
+        let _ = rune::task::spawn("trailmix-update-download", move || {
             let dir = std::env::temp_dir().join("trailmix-update");
-            let res =
-                trailmix_update::download(&rel, &dir).and_then(|p| trailmix_update::launch(&p));
-            let _ = tx.send(Msg::UpdateInstalled(res));
+            let res = trailmix_update::download(&rel, &dir);
+            let _ = tx.send(Msg::UpdateDownloaded {
+                release: rel,
+                res,
+                then_install,
+            });
             if let Some(w) = &waker {
                 w();
             }
         });
+    }
+
+    pub fn on_update_downloaded(
+        &mut self,
+        release: Release,
+        res: Result<std::path::PathBuf, String>,
+        then_install: bool,
+    ) {
+        match res {
+            Ok(path) => {
+                self.update = Update::Ready(release, path);
+                if then_install {
+                    self.install_update();
+                }
+            }
+            Err(e) => {
+                self.notice = Some(e);
+                self.update = Update::Available(release);
+            }
+        }
     }
 
     pub fn on_update_checked(&mut self, release: Option<Release>, manual: bool) {
@@ -61,7 +100,13 @@ impl App {
                 if manual {
                     self.info = Some(format!("Trailmix {} is available", r.version));
                 }
-                self.update = Update::Available(r);
+                let fresh = !matches!(&self.update, Update::Available(o) | Update::Ready(o, _) | Update::Downloading(o) if o.version == r.version);
+                if fresh {
+                    self.update = Update::Available(r.clone());
+                    if self.settings.auto_download_updates && cfg!(windows) {
+                        self.start_download(r, false);
+                    }
+                }
             }
             None => {
                 if manual {
@@ -77,7 +122,7 @@ impl App {
             Err(e) => {
                 self.notice = Some(e);
                 // Back to the offer so the user can retry.
-                if let Update::Downloading(r) = self.update.clone() {
+                if let Update::Downloading(r) | Update::Ready(r, _) = self.update.clone() {
                     self.update = Update::Available(r);
                 }
             }
@@ -87,6 +132,15 @@ impl App {
     pub fn set_check_updates(&mut self, on: bool) {
         self.settings.check_updates = on;
         self.save_settings();
+    }
+
+    pub fn set_auto_download_updates(&mut self, on: bool) {
+        self.settings.auto_download_updates = on;
+        self.save_settings();
+        // Turning it on fetches an update that is already on offer.
+        if let (true, true, Update::Available(r)) = (on, cfg!(windows), self.update.clone()) {
+            self.start_download(r, false);
+        }
     }
 
     pub fn set_update_prereleases(&mut self, on: bool) {

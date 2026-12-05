@@ -1706,6 +1706,66 @@ mod tests {
     }
 
     #[test]
+    fn popup_windows_can_be_moved_by_their_title_and_stay_on_screen() {
+        let (mut rt, _w) = ops_runtime();
+        rt.state.open_settings();
+        rt.frame(1.0 / 60.0);
+        rt.invalidate();
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let before = rt.find("settings").expect("settings dialog");
+        let (x, y) = rt.find("settings-handle").expect("title handle");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 60.0, y + 10.0);
+        rt.pointer_up(x + 60.0, y + 10.0);
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let after = rt.find("settings").expect("settings dialog");
+        assert!(
+            (after.0 - before.0 - 60.0).abs() < 2.0,
+            "{before:?} -> {after:?}"
+        );
+        assert!((after.1 - before.1 - 10.0).abs() < 2.0);
+        // Dragged far outside the window, it is held inside.
+        rt.state
+            .dialog_offsets
+            .insert("settings", (-9999.0, 9999.0));
+        rt.invalidate();
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (px, py) = rt.find("settings").expect("settings dialog");
+        assert!(px > 0.0 && py < 640.0);
+    }
+
+    #[test]
+    fn a_downloaded_update_becomes_ready_to_install() {
+        let (mut rt, _w) = ops_runtime();
+        let r = trailmix_update::Release {
+            version: trailmix_update::Version(9, 9, 9, 0),
+            tag: "v9.9.9".into(),
+            page: "https://example.invalid".into(),
+            installer_name: "x.exe".into(),
+            installer_url: String::new(),
+            sha256_url: String::new(),
+        };
+        rt.state
+            .tx
+            .send(app::Msg::UpdateDownloaded {
+                release: r,
+                res: Ok(std::path::PathBuf::from("x.exe")),
+                then_install: false,
+            })
+            .unwrap();
+        wait_for(&mut rt, "the download", |s| {
+            matches!(s.update, update::Update::Ready(..))
+        });
+    }
+
+    #[test]
     fn an_available_update_is_offered_in_the_status_bar() {
         let (mut rt, _w) = ops_runtime();
         rt.frame(1.0 / 60.0);

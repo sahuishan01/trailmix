@@ -945,6 +945,25 @@ fn status_bar(s: &App) -> El {
                 .font(type_::LABEL)
                 .color(c(&k.accent)),
         ),
+        crate::update::Update::Ready(r, _) => bar.child(
+            el().key("update-install")
+                .role("button")
+                .label(format!("Install update {}", r.version))
+                .px(8.0)
+                .h(20.0)
+                .radius(6.0)
+                .center()
+                .fill(c(&k.accent).alpha(0.18))
+                .hover_fill(c(&k.accent).alpha(0.3))
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .on_press(|s: &mut App| s.install_update())
+                .child(
+                    text(format!("Update {} ready · Install now", r.version))
+                        .font(type_::LABEL)
+                        .color(c(&k.accent)),
+                ),
+        ),
         crate::update::Update::Available(r) => bar.child(
             el().key("update-install")
                 .role("button")
@@ -1205,11 +1224,18 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
         if d.done { "" } else { "  counting…" }
     );
     let w = (window.0 - 32.0).clamp(300.0, 480.0);
+    let (props_x, props_y) = crate::ui::dialog_origin(
+        s,
+        "props",
+        ((window.0 - w) / 2.0, (window.1 / 2.0 - 190.0).max(24.0)),
+        (w, 220.0),
+        window,
+    );
     let mut body = col()
         .key("properties")
         .role("dialog")
         .label("Properties")
-        .absolute((window.0 - w) / 2.0, (window.1 / 2.0 - 190.0).max(24.0))
+        .absolute(props_x, props_y)
         .w(w)
         .px(16.0)
         .py(14.0)
@@ -1218,7 +1244,7 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
         .fill(crate::glass::fill(s, &k.bg_elevated, Surface::Elevated))
         .backdrop_blur(crate::glass::blur(s));
     body = crate::glass::float(s, body, 10.0, w);
-    body = body.child(
+    body = body.child(crate::ui::drag_handle(
         row()
             .items_center()
             .child(
@@ -1234,7 +1260,8 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
             .child(small_button(k, "props-close", "Close", |s: &mut App| {
                 s.close_properties()
             })),
-    );
+        "props",
+    ));
     body = body.child(line("Type", d.kind.clone()));
     if let Some(loc) = &d.location {
         body = body.child(line("Location", loc.clone()));

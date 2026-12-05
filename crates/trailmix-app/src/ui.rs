@@ -171,3 +171,37 @@ pub fn form_row(k: &Tokens, label: &str, control: El) -> El {
         )
         .child(control)
 }
+
+/// Where a movable dialog sits: its centred `base` position plus what the user dragged it by,
+/// kept fully inside the window so it can always be grabbed again.
+pub fn dialog_origin(
+    s: &App,
+    id: &'static str,
+    base: (f32, f32),
+    size: (f32, f32),
+    window: (f32, f32),
+) -> (f32, f32) {
+    let (dx, dy) = s.dialog_offsets.get(id).copied().unwrap_or_default();
+    (
+        (base.0 + dx).clamp(0.0, (window.0 - size.0).max(0.0)),
+        (base.1 + dy).clamp(0.0, (window.1 - size.1).max(0.0)),
+    )
+}
+
+/// Makes `title` (a dialog's header) a handle that moves the dialog `id` when dragged.
+pub fn drag_handle(title: El, id: &'static str) -> El {
+    title
+        .key(format!("{id}-handle"))
+        .cursor(Cursor::Move)
+        .on_drag(
+            move |s: &mut App, d: &mut rune::Drag, _: &mut rune::Tx| match d.phase {
+                rune::Phase::Down => {
+                    s.dialog_drag_from = s.dialog_offsets.get(id).copied().unwrap_or_default();
+                }
+                rune::Phase::Move | rune::Phase::Up => {
+                    let (ox, oy) = s.dialog_drag_from;
+                    s.dialog_offsets.insert(id, (ox + d.dx, oy + d.dy));
+                }
+            },
+        )
+}

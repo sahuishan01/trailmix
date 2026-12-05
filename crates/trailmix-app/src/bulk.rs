@@ -155,7 +155,13 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
     let k = &s.theme.tokens;
     let w = (window.0 - 32.0).clamp(360.0, W);
     let h = (window.1 - 40.0).clamp(300.0, 640.0);
-    let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
+    let (x, y) = crate::ui::dialog_origin(
+        s,
+        "bulk",
+        ((window.0 - w) / 2.0, (window.1 - h) / 2.0),
+        (w, h),
+        window,
+    );
     let label = |t: &str| text(t.to_string()).color(c(&k.text_secondary)).w(84.0);
     let field = |key: &'static str,
                  name: &str,
@@ -303,7 +309,12 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                 .w_full()
                 .padding(14.0)
                 .gap(8.0)
-                .child(text(format!("Rename {} items", ui.paths.len())).color(c(&k.text_primary)))
+                .child(crate::ui::drag_handle(
+                    row().w_full().h(22.0).items_center().child(
+                        text(format!("Rename {} items", ui.paths.len())).color(c(&k.text_primary)),
+                    ),
+                    "bulk",
+                ))
                 .child(field(
                     "bulk-find",
                     "Find",

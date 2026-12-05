@@ -57,7 +57,11 @@ pub enum Msg {
         release: Option<trailmix_update::Release>,
         manual: bool,
     },
-    UpdateInstalled(Result<(), String>),
+    UpdateDownloaded {
+        release: trailmix_update::Release,
+        res: Result<PathBuf, String>,
+        then_install: bool,
+    },
     Preview {
         token: u64,
         content: trailmix_core::preview::Preview,
@@ -149,6 +153,9 @@ pub struct App {
     pub places: Vec<trailmix_core::places::Place>,
     pub drive_space: std::collections::HashMap<PathBuf, trailmix_core::places::Space>,
     pub update: crate::update::Update,
+    /// How far the user dragged each popup window from its centred spot (by dialog id).
+    pub dialog_offsets: std::collections::HashMap<&'static str, (f32, f32)>,
+    pub dialog_drag_from: (f32, f32),
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
     pub win_size: std::cell::Cell<[f32; 2]>,
     last_session: Option<trailmix_settings::session::Session>,
@@ -263,6 +270,8 @@ impl App {
             places: Vec::new(),
             drive_space: Default::default(),
             update: Default::default(),
+            dialog_offsets: Default::default(),
+            dialog_drag_from: (0.0, 0.0),
             win_size: std::cell::Cell::new([0.0, 0.0]),
             last_session: None,
             session_saved_at: 0.0,
@@ -790,8 +799,12 @@ impl App {
                     self.on_update_checked(release, manual);
                     changed = true;
                 }
-                Msg::UpdateInstalled(res) => {
-                    self.on_update_installed(res);
+                Msg::UpdateDownloaded {
+                    release,
+                    res,
+                    then_install,
+                } => {
+                    self.on_update_downloaded(release, res, then_install);
                     changed = true;
                 }
                 Msg::DriveSpace(v) => {
