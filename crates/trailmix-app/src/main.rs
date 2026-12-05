@@ -5,6 +5,7 @@
 mod app;
 mod commands;
 mod find;
+mod icons;
 mod jobs;
 mod overlays;
 mod plugins;
@@ -23,11 +24,11 @@ fn init() -> App {
 fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.drain() | s.sync_overlays();
     // Focus a control that was just opened, once the view has built it.
-    if let Some((key, tries)) = s.want_focus {
-        if tx.focused() == Some(key) || tries >= 5 {
+    if let Some((key, tries)) = s.want_focus.clone() {
+        if tx.focused() == Some(key.as_str()) || tries >= 5 {
             s.want_focus = None;
         } else {
-            tx.focus(key, false);
+            tx.focus(key.clone(), false);
             s.want_focus = Some((key, tries + 1));
             changed = true;
         }
@@ -204,6 +205,19 @@ fn main() {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
+            }),
+            ("grouped", |s| {
+                s.theme = trailmix_theme::Theme::midnight();
+                s.show_sync(app::demo_dir());
+                s.run_command("view.group_kind");
+            }),
+            ("demo-sand", |s| {
+                s.theme = trailmix_theme::Theme::sand();
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                    &d.join("src"),
+                ))));
             }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
@@ -1302,5 +1316,133 @@ mod tests {
         rt.state.info = None;
         wait_for(&mut rt, "the second answer", |s| s.info.is_some());
         assert!(rt.state.notice.is_none(), "{:?}", rt.state.notice);
+    }
+
+    // ---- feedback round
+
+    fn hover(rt: &mut Runtime<App>, key: &str) -> rune::Cursor {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element `{key}`"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.cursor()
+    }
+
+    #[test]
+    fn the_pointer_changes_shape_over_buttons_but_not_over_plain_rows() {
+        let (mut rt, _work) = ops_runtime();
+        assert_eq!(hover(&mut rt, "new-tab"), rune::Cursor::Pointer);
+        assert_eq!(hover(&mut rt, "refresh"), rune::Cursor::Pointer);
+        assert_eq!(hover(&mut rt, "group"), rune::Cursor::Pointer);
+        assert_eq!(
+            hover(&mut rt, "forward"),
+            rune::Cursor::NotAllowed,
+            "nothing to go forward to"
+        );
+        let key = format!("{:x}", entry_id(&rt, "a.txt").0);
+        assert_eq!(
+            hover(&mut rt, &key),
+            rune::Cursor::Default,
+            "file rows keep the arrow"
+        );
+    }
+
+    #[test]
+    fn group_commands_work_from_the_palette_and_the_button() {
+        let (mut rt, _work) = ops_runtime();
+        assert_eq!(
+            rt.state.explorer.active().display_len(),
+            rt.state.explorer.active().visible_len()
+        );
+        assert!(rt.state.run_command("view.group_kind"));
+        let t = rt.state.explorer.active();
+        assert_eq!(t.group, trailmix_core::group::GroupBy::Kind);
+        assert!(t.display_len() > t.visible_len(), "headings were added");
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "group"); // cycles to the next choice
+        assert_eq!(
+            rt.state.explorer.active().group,
+            trailmix_core::group::GroupBy::Modified
+        );
+        rt.state.run_command("view.group_none");
+        assert_eq!(
+            rt.state.explorer.active().display_len(),
+            rt.state.explorer.active().visible_len()
+        );
+    }
+
+    #[test]
+    fn a_grouped_list_still_selects_the_clicked_file() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.run_command("view.group_kind");
+        rt.state.explorer.active();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let key = format!("{:x}", entry_id(&rt, "b.txt").0);
+        click(&mut rt, &key);
+        assert_eq!(rt.state.explorer.active().selected_paths().len(), 1);
+        assert!(rt.state.explorer.active().selected_paths()[0].ends_with("b.txt"));
+    }
+
+    #[test]
+    fn searching_in_settings_narrows_every_section() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("shortcut-nav.back").is_some());
+        assert!(
+            rt.find("theme-trailmix-midnight").is_some(),
+            "all built-in themes are offered"
+        );
+        let search = |rt: &mut Runtime<App>, q: &str| {
+            rt.state.overlays.settings.as_mut().unwrap().query = rune::TextEdit::new(q);
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+        };
+        search(&mut rt, "copy as");
+        assert!(rt.find("shortcut-file.copy_path").is_some());
+        assert!(rt.find("shortcut-file.paste").is_none());
+        assert!(
+            rt.find("theme-trailmix-dark").is_none(),
+            "Appearance is hidden when nothing there matches"
+        );
+        search(&mut rt, "theme");
+        assert!(rt.find("theme-trailmix-dark").is_some());
+        assert!(rt.find("shortcut-file.copy").is_none());
+        search(&mut rt, "ctrl+shift+n");
+        assert!(
+            rt.find("shortcut-file.new_folder").is_some(),
+            "searching by the key itself works"
+        );
+        search(&mut rt, "zzzzqq");
+        assert!(
+            rt.find("shortcut-file.copy").is_none() && rt.find("theme-trailmix-dark").is_none()
+        );
+    }
+
+    #[test]
+    fn open_with_goes_straight_to_the_chooser_when_there_is_no_app_list() {
+        let (mut rt, _work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.open_menu(
+            100.0,
+            100.0,
+            trailmix_explorer::menu::Target::Entry(entry_id(&rt, "a.txt")),
+        );
+        {
+            let m = rt.state.menu.as_mut().unwrap();
+            m.apps.clear();
+            m.chooser = true;
+        }
+        rt.state.toggle_open_with();
+        assert!(
+            rt.state.menu.is_none(),
+            "the menu closed instead of opening a one-item submenu"
+        );
+        assert_eq!(
+            rt.state.info.as_deref(),
+            Some("Opening the app chooser…"),
+            "feedback is immediate"
+        );
     }
 }

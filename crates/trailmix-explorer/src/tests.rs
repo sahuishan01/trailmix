@@ -661,3 +661,108 @@ mod menu_tests {
         assert_eq!((ex.tabs().len(), ex.active_index()), (2, 1));
     }
 }
+
+mod group_tests {
+    use super::*;
+    use trailmix_core::group::GroupBy;
+
+    /// The list as drawn: headings as `## label (count)`, entries by name.
+    fn drawn(ex: &Explorer) -> Vec<String> {
+        let t = ex.active();
+        (0..t.display_len())
+            .map(|d| match t.display_row(d).expect("a row") {
+                Row::Header { label, count } => format!("## {label} ({count})"),
+                Row::Entry(e) => e.name.clone(),
+            })
+            .collect()
+    }
+
+    fn mixed() -> Explorer {
+        loaded(vec![
+            file("b.png"),
+            dir("docs"),
+            file("a.zip"),
+            file("c.png"),
+            file("notes.txt"),
+            dir("bin"),
+        ])
+    }
+
+    #[test]
+    fn without_grouping_there_are_no_headings() {
+        let ex = mixed();
+        assert_eq!(ex.active().display_len(), ex.active().visible_len());
+        assert_eq!(drawn(&ex), names(&ex));
+    }
+
+    #[test]
+    fn grouping_by_type_inserts_headings_and_keeps_the_sort_inside_each_group() {
+        let mut ex = mixed();
+        ex.update(Command::SetGroup(GroupBy::Kind));
+        assert_eq!(
+            drawn(&ex),
+            [
+                "## Folders (2)",
+                "bin",
+                "docs",
+                "## Images (2)",
+                "b.png",
+                "c.png",
+                "## Documents (1)",
+                "notes.txt",
+                "## Archives (1)",
+                "a.zip"
+            ]
+        );
+        // Reversing the sort reverses inside each group, not the order of the groups.
+        ex.update(Command::SortBy(SortKey::Name));
+        assert_eq!(drawn(&ex)[0], "## Folders (2)");
+        assert_eq!(drawn(&ex)[1], "docs");
+    }
+
+    #[test]
+    fn the_view_order_stays_contiguous_so_keyboard_selection_skips_headings() {
+        let mut ex = mixed();
+        ex.update(Command::SetGroup(GroupBy::Kind));
+        ex.update(Command::Select(Select::Only(id("bin"))));
+        ex.update(Command::Select(Select::Move {
+            delta: 1,
+            extend: false,
+        }));
+        ex.update(Command::Select(Select::Move {
+            delta: 1,
+            extend: false,
+        }));
+        assert_eq!(
+            ex.active().focus(),
+            Some(id("b.png")),
+            "moved over the Images heading"
+        );
+        assert_eq!(
+            names(&ex),
+            ["bin", "docs", "b.png", "c.png", "notes.txt", "a.zip"]
+        );
+    }
+
+    #[test]
+    fn a_filter_hides_empty_groups_and_ungrouping_restores_the_plain_list() {
+        let mut ex = mixed();
+        ex.update(Command::SetGroup(GroupBy::Kind));
+        ex.update(Command::SetFilter("png".into()));
+        assert_eq!(drawn(&ex), ["## Images (2)", "b.png", "c.png"]);
+        ex.update(Command::SetFilter(String::new()));
+        ex.update(Command::SetGroup(GroupBy::None));
+        assert_eq!(drawn(&ex), names(&ex));
+    }
+
+    #[test]
+    fn display_rows_past_the_end_are_none_and_selection_survives_grouping() {
+        let mut ex = mixed();
+        ex.update(Command::Select(Select::Only(id("c.png"))));
+        ex.update(Command::SetGroup(GroupBy::Name));
+        let n = ex.active().display_len();
+        assert!(ex.active().display_row(n).is_none());
+        assert!(ex.active().selection.contains(&id("c.png")));
+        assert_eq!(n, 6 + ex.active().group_headings());
+    }
+}

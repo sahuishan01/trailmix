@@ -35,7 +35,7 @@ impl SearchUi {
 
 impl App {
     pub fn begin_search(&mut self) {
-        self.want_focus = Some(("search-input", 0));
+        self.want_focus = Some(("search-input".into(), 0));
         if self.search.is_none() {
             self.search = Some(SearchUi {
                 query: TextEdit::new(""),

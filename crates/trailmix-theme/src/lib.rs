@@ -34,6 +34,20 @@ pub struct Tokens {
     pub accent: Hex,
     pub accent_text: Hex,
     pub danger: Hex,
+    /// Folder icons.
+    #[serde(default = "default_folder")]
+    pub folder: Hex,
+    /// Background of selected rows (may carry alpha).
+    #[serde(default = "default_selection")]
+    pub selection: Hex,
+}
+
+fn default_folder() -> Hex {
+    h("#e0a82e")
+}
+
+fn default_selection() -> Hex {
+    h("#6ea8fe38")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +103,8 @@ impl Theme {
             ("accent", &k.accent),
             ("accent_text", &k.accent_text),
             ("danger", &k.danger),
+            ("folder", &k.folder),
+            ("selection", &k.selection),
         ] {
             if !v.is_valid() {
                 return Err(ThemeError::BadColor(name));
@@ -103,15 +119,17 @@ impl Theme {
             name: "Trailmix Dark".into(),
             dark: true,
             tokens: Tokens {
-                bg: h("#14161a"),
-                surface: h("#1c1f25"),
-                surface_hover: h("#252932"),
-                border: h("#2d323c"),
-                text: h("#e6e8ec"),
-                text_muted: h("#8d94a3"),
-                accent: h("#6ea8fe"),
-                accent_text: h("#0b1220"),
+                bg: h("#101216"),
+                surface: h("#171a20"),
+                surface_hover: h("#1f232b"),
+                border: h("#272c36"),
+                text: h("#e8eaee"),
+                text_muted: h("#8b93a1"),
+                accent: h("#7c9cff"),
+                accent_text: h("#0a0f1f"),
                 danger: h("#ff6b6b"),
+                folder: h("#f2b84b"),
+                selection: h("#7c9cff2e"),
             },
         }
     }
@@ -122,21 +140,70 @@ impl Theme {
             name: "Trailmix Light".into(),
             dark: false,
             tokens: Tokens {
-                bg: h("#f6f7f9"),
+                bg: h("#f4f5f7"),
                 surface: h("#ffffff"),
                 surface_hover: h("#eceef2"),
-                border: h("#d8dce3"),
-                text: h("#1b1e24"),
-                text_muted: h("#667085"),
-                accent: h("#2563eb"),
+                border: h("#dcdfe5"),
+                text: h("#16181d"),
+                text_muted: h("#5f6776"),
+                accent: h("#4f6df5"),
                 accent_text: h("#ffffff"),
                 danger: h("#d92d20"),
+                folder: h("#e0a21b"),
+                selection: h("#4f6df524"),
+            },
+        }
+    }
+
+    pub fn midnight() -> Theme {
+        Theme {
+            id: "trailmix-midnight".into(),
+            name: "Midnight".into(),
+            dark: true,
+            tokens: Tokens {
+                bg: h("#0b0d17"),
+                surface: h("#12162a"),
+                surface_hover: h("#1a2040"),
+                border: h("#232a4d"),
+                text: h("#e4e8ff"),
+                text_muted: h("#8089b3"),
+                accent: h("#8b7bff"),
+                accent_text: h("#0d0b1f"),
+                danger: h("#ff7a90"),
+                folder: h("#ffb454"),
+                selection: h("#8b7bff33"),
+            },
+        }
+    }
+
+    pub fn sand() -> Theme {
+        Theme {
+            id: "trailmix-sand".into(),
+            name: "Sand".into(),
+            dark: false,
+            tokens: Tokens {
+                bg: h("#f3efe7"),
+                surface: h("#fbf8f2"),
+                surface_hover: h("#ebe5d8"),
+                border: h("#d9d1c0"),
+                text: h("#2b2620"),
+                text_muted: h("#7a6f5f"),
+                accent: h("#c2570c"),
+                accent_text: h("#ffffff"),
+                danger: h("#b42318"),
+                folder: h("#d99a1e"),
+                selection: h("#c2570c24"),
             },
         }
     }
 
     pub fn builtin() -> Vec<Theme> {
-        vec![Theme::dark(), Theme::light()]
+        vec![
+            Theme::dark(),
+            Theme::light(),
+            Theme::midnight(),
+            Theme::sand(),
+        ]
     }
 
     pub fn find_builtin(id: &str) -> Option<Theme> {
@@ -154,8 +221,21 @@ mod tests {
         for t in &all {
             t.validate().unwrap();
         }
-        assert_eq!(all.len(), 2);
-        assert_ne!(all[0].id, all[1].id);
+        assert_eq!(all.len(), 4);
+        let mut ids: Vec<_> = all.iter().map(|t| t.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4, "ids are unique");
+    }
+
+    #[test]
+    fn old_theme_files_without_the_new_tokens_still_load() {
+        let mut v: toml::Table = toml::from_str(&Theme::dark().to_toml()).unwrap();
+        let tokens = v.get_mut("tokens").unwrap().as_table_mut().unwrap();
+        tokens.remove("folder");
+        tokens.remove("selection");
+        let t = Theme::from_toml(&toml::to_string(&v).unwrap()).unwrap();
+        assert!(t.tokens.folder.is_valid() && t.tokens.selection.is_valid());
     }
 
     #[test]

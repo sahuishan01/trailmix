@@ -107,7 +107,7 @@ pub struct App {
     pub plugin_problems: Vec<String>,
     pub search: Option<crate::find::SearchUi>,
     /// A control `poll` should focus as soon as it exists in the tree.
-    pub want_focus: Option<(&'static str, u8)>,
+    pub want_focus: Option<(String, u8)>,
     pub keymap: trailmix_commands::Keymap,
     pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
     pub overlays: crate::commands::Overlays,
@@ -425,6 +425,16 @@ impl App {
     }
 
     pub fn toggle_open_with(&mut self) {
+        // With no app list to show (Windows, macOS) the submenu would hold one entry, so go
+        // straight to the system chooser instead of making the user click twice.
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.apps.is_empty() && m.chooser)
+        {
+            self.menu_open_with(None);
+            return;
+        }
         if let Some(m) = self.menu.as_mut() {
             m.sub_open = !m.sub_open;
         }
@@ -446,6 +456,12 @@ impl App {
         let Some(path) = self.menu.take().and_then(|m| m.target) else {
             return;
         };
+        // The system dialog can take a moment to appear; say so right away.
+        self.info = Some(if app_id.is_some() {
+            "Opening…".into()
+        } else {
+            "Opening the app chooser…".into()
+        });
         self.background("trailmix-open-with", move || {
             let r = match &app_id {
                 Some(id) => trailmix_open::open_with(&path, id),
@@ -673,7 +689,7 @@ impl App {
     pub fn begin_address_edit(&mut self) {
         self.address = TextEdit::new(self.explorer.active().path().to_string_lossy().as_ref());
         self.editing_address = true;
-        self.want_focus = Some(("address-edit", 0));
+        self.want_focus = Some(("address-edit".into(), 0));
     }
 
     pub fn commit_address_edit(&mut self) {

@@ -7,6 +7,8 @@ pub mod sort;
 pub use list::{Entry, EntryId, EntryKind, ListOptions, ListReport, list_dir};
 pub use sort::{SortDir, SortKey, SortSpec, compare_entries, sort_entries};
 pub mod fmt;
+pub mod group;
+pub mod kind;
 pub mod ops;
 pub mod props;
 pub mod search;

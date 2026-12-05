@@ -4,8 +4,8 @@ use crate::app::App;
 use rune::color::{self, Color};
 use rune::tok::type_;
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, el, row, spacer, text,
-    text_input,
+    Cursor, Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, el, row, spacer,
+    text, text_input,
 };
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -61,9 +61,9 @@ fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App
             c(&k.text_muted).alpha(0.5)
         }));
     if enabled {
-        b.focusable(true).on_press(f)
+        b.focusable(true).cursor(Cursor::Pointer).on_press(f)
     } else {
-        b
+        b.hit().cursor(Cursor::NotAllowed)
     }
 }
 
@@ -95,6 +95,7 @@ fn tab_bar(s: &App) -> El {
                 .center()
                 .fill(if active { c(&k.bg) } else { Color::TRANSPARENT })
                 .focusable(true)
+                .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.activate_tab(id))
                 .child(text(title).color(if active { c(&k.text) } else { c(&k.text_muted) })),
         );
@@ -103,6 +104,15 @@ fn tab_bar(s: &App) -> El {
         s.dispatch(Command::NewTab)
     }))
     .child(spacer())
+    .child(crate::overlays::chip(
+        k,
+        "group".into(),
+        &format!("Group: {}", ex.active().group.label()),
+        ex.active().group != trailmix_core::group::GroupBy::None,
+        |s| {
+            s.run_command("view.group_next");
+        },
+    ))
     .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
     .child(button(k, "settings-open", "⚙", true, |s| {
         s.open_settings()
@@ -183,6 +193,7 @@ fn address(s: &App) -> El {
                 .radius(4.0)
                 .center()
                 .focusable(true)
+                .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.dispatch(Command::Navigate(target.clone())))
                 .child(text(label).color(c(&k.text))),
         );
@@ -191,6 +202,7 @@ fn address(s: &App) -> El {
         el().key("address-empty")
             .grow(1.0)
             .h_full()
+            .cursor(Cursor::Pointer)
             .on_press(|s: &mut App| s.begin_address_edit()),
     )
 }
@@ -215,6 +227,7 @@ fn header(s: &App) -> El {
             .px(8.0)
             .items_center()
             .focusable(true)
+            .cursor(Cursor::Pointer)
             .on_press(move |s: &mut App| s.dispatch(Command::SortBy(sk)))
             .child(text(format!("{label}{}", sort_arrow(s, sk))).color(c(&k.text_muted)));
         match w {
@@ -245,7 +258,7 @@ fn list(s: &App) -> El {
             .w_full()
             .padding(24.0)
             .child(text(format!("Can't open this folder: {err}")).color(c(&k.danger)))
-    } else if t.visible_len() == 0 && !t.loading {
+    } else if t.display_len() == 0 && !t.loading {
         col()
             .w_full()
             .padding(24.0)
@@ -256,15 +269,21 @@ fn list(s: &App) -> El {
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                t.visible_len(),
+                t.display_len(),
                 ROW_H,
                 // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
-                |s: &App, i| match s.explorer.active().visible_at(i) {
-                    Some(e) => Cow::Owned(format!("{:x}", e.id.0)),
+                |s: &App, i| match s.explorer.active().display_row(i) {
+                    Some(trailmix_explorer::Row::Entry(e)) => Cow::Owned(format!("{:x}", e.id.0)),
+                    Some(trailmix_explorer::Row::Header { label, .. }) => {
+                        Cow::Owned(format!("group-{label}"))
+                    }
                     None => Cow::Borrowed(""),
                 },
-                |s: &App, i| match s.explorer.active().visible_at(i) {
-                    Some(e) => file_row(s, e),
+                |s: &App, i| match s.explorer.active().display_row(i) {
+                    Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e),
+                    Some(trailmix_explorer::Row::Header { label, count }) => {
+                        group_row(s, label, count)
+                    }
                     None => el(),
                 },
             )
@@ -283,6 +302,22 @@ fn list(s: &App) -> El {
         .child(body)
 }
 
+/// A heading above a group of entries.
+fn group_row(s: &App, label: &str, count: usize) -> El {
+    let k = &s.theme.tokens;
+    row()
+        .key(format!("group-row-{label}"))
+        .role("heading")
+        .label(label.to_string())
+        .w_full()
+        .h(ROW_H)
+        .px(8.0)
+        .gap(8.0)
+        .items_end()
+        .child(text(label.to_string()).color(c(&k.accent)))
+        .child(text(format!("{count}")).color(c(&k.text_muted)))
+}
+
 fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
     let k = &s.theme.tokens;
     let t = s.explorer.active();
@@ -294,14 +329,12 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
     } else {
         human_size(e.size)
     };
-    let marker = el()
-        .size(10.0, 10.0)
-        .radius(if is_dir { 2.0 } else { 5.0 })
-        .fill(if is_dir {
-            c(&k.accent)
-        } else {
-            c(&k.text_muted)
-        });
+    let category = if is_dir {
+        trailmix_core::kind::Category::Folder
+    } else {
+        trailmix_core::kind::category_of_name(&e.name)
+    };
+    let marker = crate::icons::icon(k, category);
     row()
         .key(format!("row-{:x}", id.0))
         .role("row")
@@ -311,7 +344,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
         .px(8.0)
         .items_center()
         .fill(if selected {
-            c(&k.accent).alpha(0.22)
+            c(&k.selection)
         } else {
             Color::TRANSPARENT
         })
@@ -379,6 +412,7 @@ fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'stat
         .center()
         .fill(c(&k.surface_hover))
         .focusable(true)
+        .cursor(Cursor::Pointer)
         .on_press(f)
         .child(text(label.to_string()).color(c(&k.text)))
 }
@@ -566,9 +600,9 @@ fn menu_row(
         r = r.child(text("▸").color(fg));
     }
     if enabled {
-        r.focusable(true).on_press(f)
+        r.focusable(true).cursor(Cursor::Pointer).on_press(f)
     } else {
-        r
+        r.hit().cursor(Cursor::NotAllowed)
     }
 }
 

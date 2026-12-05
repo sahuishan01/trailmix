@@ -5,6 +5,7 @@ use crate::app::App;
 use rune::{Key, KeyEvent, TextEdit};
 use trailmix_commands::{BUILTIN, Chord, ExtraCommand, Keymap, fuzzy};
 use trailmix_core::SortKey;
+use trailmix_core::group::GroupBy;
 use trailmix_explorer::menu::MenuAction;
 use trailmix_explorer::{Command, Select};
 use trailmix_theme::Theme;
@@ -28,6 +29,8 @@ pub struct Palette {
 }
 
 pub struct SettingsUi {
+    /// What the search box at the top of Settings holds.
+    pub query: TextEdit,
     /// The command whose shortcut is being recorded: the next chord pressed is its new one.
     pub recording: Option<String>,
 }
@@ -126,6 +129,15 @@ impl App {
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
             "view.sort_size" => self.dispatch(C::SortBy(SortKey::Size)),
             "view.sort_modified" => self.dispatch(C::SortBy(SortKey::Modified)),
+            "view.group_next" => {
+                let next = self.explorer.active().group.next();
+                self.dispatch(C::SetGroup(next));
+            }
+            "view.group_none" => self.dispatch(C::SetGroup(GroupBy::None)),
+            "view.group_kind" => self.dispatch(C::SetGroup(GroupBy::Kind)),
+            "view.group_modified" => self.dispatch(C::SetGroup(GroupBy::Modified)),
+            "view.group_size" => self.dispatch(C::SetGroup(GroupBy::Size)),
+            "view.group_name" => self.dispatch(C::SetGroup(GroupBy::Name)),
             "view.theme" => self.toggle_theme(),
             "menu.context" => self.open_menu_at_selection(),
             "search.focus" => self.begin_search(),
@@ -265,7 +277,10 @@ impl App {
     pub fn open_settings(&mut self) {
         self.close_menu();
         self.overlays.palette = None;
-        self.overlays.settings = Some(SettingsUi { recording: None });
+        self.overlays.settings = Some(SettingsUi {
+            query: TextEdit::new(""),
+            recording: None,
+        });
     }
 
     pub fn close_settings(&mut self) {
@@ -293,6 +308,8 @@ impl App {
         if let Some(s) = self.overlays.settings.as_mut() {
             s.recording = Some(id.to_string());
         }
+        // Move focus off the search box so the next key is heard as the shortcut.
+        self.want_focus = Some((format!("rec-{id}"), 0));
     }
 
     /// Feeds a key to the shortcut recorder. Returns true if it consumed the key.

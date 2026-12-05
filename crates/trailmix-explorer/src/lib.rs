@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use trailmix_core::group::{GroupBy, group_of};
 use trailmix_core::{Entry, EntryId, EntryKind, SortDir, SortKey, SortSpec, compare_entries};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,6 +28,8 @@ pub enum Command {
     OpenFocused,
     Select(Select),
     SortBy(SortKey),
+    /// Show the entries under headings.
+    SetGroup(trailmix_core::group::GroupBy),
     ToggleHidden,
     SetFilter(String),
     /// Remember the selection for a later `Paste`.
@@ -89,6 +92,7 @@ impl Command {
             Command::OpenFocused => "explorer.open",
             Command::Select(_) => "explorer.select",
             Command::SortBy(_) => "explorer.sort_by",
+            Command::SetGroup(_) => "explorer.group",
             Command::ToggleHidden => "explorer.toggle_hidden",
             Command::SetFilter(_) => "explorer.filter",
             Command::Copy => "explorer.copy",
@@ -167,6 +171,9 @@ pub struct Tab {
     anchor: Option<EntryId>,
     focus: Option<EntryId>,
     pub sort: SortSpec,
+    pub group: trailmix_core::group::GroupBy,
+    /// Where each heading goes; empty when not grouping. See `display_row`.
+    groups: Vec<GroupHeader>,
     pub filter: String,
     pub show_hidden: bool,
     /// Incremented per listing request; chunks from older requests are dropped.
@@ -181,6 +188,21 @@ pub struct Tab {
     pub error: Option<String>,
 }
 
+/// A heading before the entry at view index `start`.
+#[derive(Clone, Debug)]
+struct GroupHeader {
+    /// Position of the heading itself among the drawn lines.
+    at: usize,
+    label: String,
+    count: usize,
+}
+
+/// One line of the list as drawn: a group heading or an entry.
+pub enum Row<'a> {
+    Header { label: &'a str, count: usize },
+    Entry(&'a Entry),
+}
+
 impl Tab {
     fn new(id: TabId, path: PathBuf, show_hidden: bool) -> Tab {
         Tab {
@@ -193,6 +215,8 @@ impl Tab {
             anchor: None,
             focus: None,
             sort: SortSpec::default(),
+            group: Default::default(),
+            groups: Vec::new(),
             filter: String::new(),
             show_hidden,
             generation: 0,
@@ -220,8 +244,28 @@ impl Tab {
     pub fn visible(&self) -> impl ExactSizeIterator<Item = &Entry> {
         self.view.iter().map(|&i| &self.entries[i])
     }
+    pub fn group_headings(&self) -> usize {
+        self.groups.len()
+    }
     pub fn visible_len(&self) -> usize {
         self.view.len()
+    }
+    /// Lines to draw: entries plus one heading per group.
+    pub fn display_len(&self) -> usize {
+        self.view.len() + self.groups.len()
+    }
+    pub fn display_row(&self, d: usize) -> Option<Row<'_>> {
+        let before = self.groups.partition_point(|g| g.at <= d);
+        if before > 0 {
+            let g = &self.groups[before - 1];
+            if g.at == d {
+                return Some(Row::Header {
+                    label: &g.label,
+                    count: g.count,
+                });
+            }
+        }
+        self.visible_at(d.checked_sub(before)?).map(Row::Entry)
     }
     pub fn visible_at(&self, row: usize) -> Option<&Entry> {
         self.view.get(row).map(|&i| &self.entries[i])
@@ -251,7 +295,39 @@ impl Tab {
             })
             .collect();
         let spec = self.sort;
-        view.sort_by(|&a, &b| compare_entries(&entries[a], &entries[b], spec));
+        self.groups.clear();
+        if self.group == GroupBy::None {
+            view.sort_by(|&a, &b| compare_entries(&entries[a], &entries[b], spec));
+        } else {
+            let today = trailmix_core::group::local_day(std::time::SystemTime::now()).unwrap_or(0);
+            let by = self.group;
+            let mut keyed: Vec<(u16, String, usize)> = view
+                .iter()
+                .map(|&i| {
+                    let (o, l) = group_of(by, &entries[i], today);
+                    (o, l, i)
+                })
+                .collect();
+            // Groups in their own order; inside a group, the user's sort.
+            keyed.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| compare_entries(&entries[a.2], &entries[b.2], spec))
+            });
+            for (n, (_, label, _)) in keyed.iter().enumerate() {
+                match self.groups.last_mut() {
+                    Some(g) if g.label == *label => g.count += 1,
+                    _ => {
+                        let at = n + self.groups.len();
+                        self.groups.push(GroupHeader {
+                            at,
+                            label: label.clone(),
+                            count: 1,
+                        });
+                    }
+                }
+            }
+            view = keyed.into_iter().map(|(_, _, i)| i).collect();
+        }
         self.view = view;
         self.built_len = self.entries.len();
         // While a listing is still streaming in, an id that has not arrived yet may be about to:
@@ -555,6 +631,12 @@ impl Explorer {
                         dir: SortDir::Asc,
                     }
                 };
+                t.rebuild_view();
+                vec![]
+            }
+            Command::SetGroup(g) => {
+                let t = self.active_mut();
+                t.group = g;
                 t.rebuild_view();
                 vec![]
             }

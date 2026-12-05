@@ -4,8 +4,8 @@ use crate::app::App;
 use crate::commands::is_mac;
 use crate::view::c;
 use rune::tok::type_;
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, spacer, text, text_input};
-use trailmix_commands::BUILTIN;
+use rune::{Cursor, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, spacer, text, text_input};
+use trailmix_commands::{BUILTIN, fuzzy};
 use trailmix_theme::Tokens;
 
 const PALETTE_W: f32 = 560.0;
@@ -24,7 +24,13 @@ fn scrim(key: &str, window: (f32, f32)) -> El {
         )
 }
 
-fn chip(k: &Tokens, key: String, label: &str, active: bool, f: impl Fn(&mut App) + 'static) -> El {
+pub(crate) fn chip(
+    k: &Tokens,
+    key: String,
+    label: &str,
+    active: bool,
+    f: impl Fn(&mut App) + 'static,
+) -> El {
     el().key(key)
         .role("button")
         .label(label.to_string())
@@ -38,6 +44,7 @@ fn chip(k: &Tokens, key: String, label: &str, active: bool, f: impl Fn(&mut App)
             c(&k.surface_hover)
         })
         .focusable(true)
+        .cursor(Cursor::Pointer)
         .on_press(f)
         .child(text(label.to_string()).color(if active {
             c(&k.accent_text)
@@ -99,7 +106,10 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
         if i == p.sel {
             r = r.fill(c(&k.surface_hover));
         }
-        list = list.child(r.on_press(move |s: &mut App| s.palette_run_at(i)));
+        list = list.child(
+            r.cursor(Cursor::Pointer)
+                .on_press(move |s: &mut App| s.palette_run_at(i)),
+        );
     }
     if p.items.is_empty() {
         list = list.child(
@@ -163,28 +173,40 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
 
     let heading = |t: &str| text(t.to_string()).color(c(&k.text_muted));
-    let dark = s.theme.id == "trailmix-dark";
-    let appearance = col()
-        .w_full()
-        .gap(8.0)
-        .child(heading("Appearance"))
-        .child(
+    let q = ui.query.text.trim().to_string();
+    let hit = |label: &str| q.is_empty() || fuzzy(&q, label).is_some();
+    let show_theme = hit("Theme appearance colors");
+    let show_hidden = hit("Hidden files show hide dotfiles");
+    let mut appearance = col().w_full().gap(8.0);
+    if show_theme || show_hidden {
+        appearance = appearance.child(heading("Appearance"));
+    }
+    if show_theme {
+        let mut themes = row().gap(8.0).items_center();
+        for t in trailmix_theme::Theme::builtin() {
+            let id = t.id.clone();
+            themes = themes.child(chip(
+                k,
+                format!("theme-{}", t.id),
+                &t.name,
+                s.theme.id == t.id,
+                move |s| s.set_theme_by_id(&id),
+            ));
+        }
+        appearance = appearance.child(
             row()
                 .gap(8.0)
                 .items_center()
-                .child(text("Theme").color(c(&k.text)).w(160.0))
-                .child(chip(k, "theme-dark".into(), "Dark", dark, |s| {
-                    s.set_theme_by_id("trailmix-dark")
-                }))
-                .child(chip(k, "theme-light".into(), "Light", !dark, |s| {
-                    s.set_theme_by_id("trailmix-light")
-                })),
-        )
-        .child(
+                .child(text("Theme").color(c(&k.text)).w(100.0))
+                .child(themes),
+        );
+    }
+    if show_hidden {
+        appearance = appearance.child(
             row()
                 .gap(8.0)
                 .items_center()
-                .child(text("Hidden files").color(c(&k.text)).w(160.0))
+                .child(text("Hidden files").color(c(&k.text)).w(100.0))
                 .child(chip(
                     k,
                     "hidden-on".into(),
@@ -200,6 +222,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     |s| s.set_default_hidden(false),
                 )),
         );
+    }
 
     let mut rows = col().w_full().gap(2.0);
     let all: Vec<(String, String)> = BUILTIN
@@ -211,7 +234,23 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 .map(|e| (e.id.clone(), e.title.clone())),
         )
         .collect();
+    let mut shown_shortcuts = 0;
     for (id, title) in all {
+        let keys_text = s
+            .keymap
+            .chords_for(&id)
+            .iter()
+            .map(|c| c.display(is_mac()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !(hit(&title)
+            || hit(&keys_text)
+                && !q.is_empty()
+                && keys_text.to_lowercase().contains(&q.to_lowercase()))
+        {
+            continue;
+        }
+        shown_shortcuts += 1;
         let recording = ui.recording.as_deref() == Some(id.as_str());
         let chords = s.keymap.chords_for(&id);
         let shown = if recording {
@@ -262,6 +301,9 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
 
     let panel = col()
         .key("settings")
+        // While a shortcut is being recorded every key is the answer, Escape included; this
+        // runs before the dialog's own Escape-to-close and before the focused control.
+        .on_key_preview(|s: &mut App, ev: &KeyEvent, _: &mut Tx| s.record_key(ev))
         .role("dialog")
         .label("Settings")
         .absolute(x, y)
@@ -282,9 +324,24 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     s.close_settings()
                 })),
         )
+        .child(
+            text_input(&ui.query, type_::BODY)
+                .key("settings-search")
+                .label("Search settings")
+                .single_line()
+                .autofocus()
+                .w_full()
+                .on_edit(|s: &mut App| {
+                    &mut s.overlays.settings.as_mut().expect("settings open").query
+                }),
+        )
         .child(appearance)
-        .child(plugins_section(s))
-        .child(heading("Shortcuts"))
+        .child(plugins_section(s, &q))
+        .child(if shown_shortcuts > 0 || q.is_empty() {
+            heading("Shortcuts")
+        } else {
+            text("No setting matches your search".to_string()).color(c(&k.text_muted))
+        })
         .child(
             col()
                 .key("shortcuts-scroll")
@@ -394,6 +451,7 @@ pub fn search_results(s: &App) -> El {
                 .radius(5.0)
                 .items_center()
                 .focusable(true)
+                .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.open_hit(i))
                 .child(text(if h.is_dir { "▸" } else { " " }).color(c(&k.accent)))
                 .child(text(name).color(c(&k.text)))
@@ -412,13 +470,23 @@ pub fn search_results(s: &App) -> El {
         .child(list)
 }
 
-fn plugins_section(s: &App) -> El {
+fn plugins_section(s: &App, q: &str) -> El {
     let k = &s.theme.tokens;
     let mut sec = col()
         .w_full()
         .gap(6.0)
         .child(text("Plugins".to_string()).color(c(&k.text_muted)));
-    let infos = s.plugins.as_ref().map(|h| h.info()).unwrap_or_default();
+    let infos: Vec<_> = s
+        .plugins
+        .as_ref()
+        .map(|h| h.info())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| q.is_empty() || fuzzy(q, &p.name).is_some() || fuzzy(q, &p.id).is_some())
+        .collect();
+    if !q.is_empty() && infos.is_empty() {
+        return el();
+    }
     if infos.is_empty() && s.plugin_problems.is_empty() {
         sec = sec.child(
             text(format!(
