@@ -54,7 +54,14 @@ pub fn fill(s: &App, token: &Hex, surface: Surface) -> Color {
 
 /// Blur sigma for a surface: none normally.
 pub fn blur(s: &App) -> f32 {
-    if s.settings.glass { PANEL_BLUR } else { 0.0 }
+    // With a window material the blur is the system's, of the apps behind the window. Blurring
+    // inside the window as well would sample our own (transparent) frame and hide that.
+    let own = matches!(s.material_plan(), trailmix_material::Resolved::Plain);
+    if s.settings.glass && own {
+        PANEL_BLUR
+    } else {
+        0.0
+    }
 }
 
 /// Dims the window behind a dialog.
