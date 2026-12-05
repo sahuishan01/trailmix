@@ -68,12 +68,14 @@ impl Tags {
     /// A renamed or moved item keeps its label (and so does what is inside a moved folder).
     pub fn moved(&mut self, from: &Path, to: &Path) {
         let (f, t) = (key(from), key(to));
-        let sep = std::path::MAIN_SEPARATOR;
-        let prefix = format!("{f}{sep}");
+        let inside = |k: &str| {
+            k.strip_prefix(f.as_str())
+                .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+        };
         let hits: Vec<String> = self
             .labels
             .keys()
-            .filter(|k| **k == f || k.starts_with(&prefix))
+            .filter(|k| **k == f || inside(k))
             .cloned()
             .collect();
         for old in hits {
