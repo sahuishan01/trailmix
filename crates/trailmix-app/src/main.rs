@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod commands;
 mod jobs;
+mod overlays;
 mod view;
 
 use app::{App, config_path, home_dir};
@@ -29,6 +31,11 @@ fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    handle_key(s, ev)
+}
+
+/// All keyboard handling; separate from `on_key` so tests can drive it without a `Tx`.
+fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
     // The address bar owns the keyboard while it is being edited.
     if s.menu.is_some() {
         // An open menu owns the keyboard: Escape closes it, nothing leaks through to the list.
@@ -45,70 +52,44 @@ fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         s.close_properties();
         return true;
     }
+    // Settings: while a shortcut is being recorded, the next chord is the answer.
+    if s.record_key(ev) {
+        return true;
+    }
+    // The palette and settings are modal: their own widgets take the keys.
+    if s.overlays.palette.is_some() || s.overlays.settings.is_some() {
+        return false;
+    }
     if s.editing_address || s.explorer.active().renaming.is_some() {
         return false;
     }
     let m = ev.mods;
-    if ev.key == Key::Function(10) && m.shift {
-        s.open_menu_at_selection();
-        return true;
-    }
-    let cmd = match &ev.key {
-        Key::Down => Command::Select(Select::Move {
-            delta: 1,
-            extend: m.shift,
-        }),
-        Key::Up => Command::Select(Select::Move {
-            delta: -1,
-            extend: m.shift,
-        }),
-        Key::PageDown => Command::Select(Select::Move {
-            delta: 15,
-            extend: m.shift,
-        }),
-        Key::PageUp => Command::Select(Select::Move {
-            delta: -15,
-            extend: m.shift,
-        }),
-        Key::Home => Command::Select(Select::Move {
-            delta: i32::MIN / 2,
-            extend: m.shift,
-        }),
-        Key::End => Command::Select(Select::Move {
-            delta: i32::MAX / 2,
-            extend: m.shift,
-        }),
-        Key::Enter => Command::OpenFocused,
-        Key::Backspace => Command::Up,
-        Key::Left if m.alt => Command::Back,
-        Key::Right if m.alt => Command::Forward,
-        Key::Delete => Command::Trash,
-        Key::Function(2) => Command::BeginRename,
-        _ if ev.is_command('a') => Command::Select(Select::All),
-        _ if ev.is_command('c') => Command::Copy,
-        _ if ev.is_command('x') => Command::Cut,
-        _ if ev.is_command('v') => Command::Paste,
-        _ if ev.is_command('z') => Command::Undo,
-        _ if ev.is_command('n') && m.shift => Command::NewFolder,
-        _ if ev.is_command('t') => Command::NewTab,
-        _ if ev.is_command('w') => Command::CloseTab,
-        _ if ev.is_command('r') => Command::Refresh,
-        _ if ev.is_command('h') => Command::ToggleHidden,
-        _ if ev.is_command('l') => {
-            s.begin_address_edit();
+    // Moving through the list is fixed (not rebindable) and only applies to unmodified arrows.
+    if !m.alt && !m.ctrl && !m.cmd {
+        let delta = match ev.key {
+            Key::Down => Some(1),
+            Key::Up => Some(-1),
+            Key::PageDown => Some(15),
+            Key::PageUp => Some(-15),
+            Key::Home => Some(i32::MIN / 2),
+            Key::End => Some(i32::MAX / 2),
+            _ => None,
+        };
+        if let Some(delta) = delta {
+            s.dispatch(Command::Select(Select::Move {
+                delta,
+                extend: m.shift,
+            }));
             return true;
         }
-        Key::Tab if m.ctrl => {
-            if m.shift {
-                Command::PrevTab
-            } else {
-                Command::NextTab
-            }
-        }
-        _ => return false,
+    }
+    let Some(chord) = commands::chord_of(ev) else {
+        return false;
     };
-    s.dispatch(cmd);
-    true
+    match s.keymap.lookup(&chord).map(str::to_string) {
+        Some(id) => s.run_command(&id),
+        None => false,
+    }
 }
 
 fn main() {
@@ -171,6 +152,21 @@ fn main() {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
+            }),
+            ("palette", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                s.show_sync(app::demo_dir());
+                s.open_palette();
+                if let Some(p) = s.overlays.palette.as_mut() {
+                    p.query = rune::TextEdit::new("cop");
+                }
+                s.palette_refresh();
+            }),
+            ("settings", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                s.show_sync(app::demo_dir());
+                s.open_settings();
+                s.start_recording("file.paste");
             }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
@@ -763,5 +759,167 @@ mod tests {
             rt.state.take_clipboard().as_deref(),
             Some(work.join("a.txt").to_string_lossy().as_ref())
         );
+    }
+
+    // ---- shortcuts, palette, settings
+
+    fn isolate_config() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let p = std::env::temp_dir()
+                .join(format!("trailmix-test-config-{}", std::process::id()))
+                .join("settings.toml");
+            app::override_config_path(p);
+        });
+    }
+
+    fn cmd_key(c: char, shift: bool) -> KeyEvent {
+        KeyEvent {
+            key: Key::Command(c),
+            mods: rune::Mods {
+                cmd: true,
+                shift,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_shortcut_runs_its_command_through_the_keymap() {
+        isolate_config();
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        assert!(handle_key(&mut rt.state, &cmd_key('c', true))); // Mod+Shift+C = copy as path
+        assert_eq!(
+            rt.state.take_clipboard().as_deref(),
+            Some(work.join("a.txt").to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn the_palette_finds_runs_and_closes() {
+        isolate_config();
+        let (mut rt, work) = ops_runtime();
+        rt.state.open_palette();
+        assert!(
+            rt.state.overlays.palette.as_ref().unwrap().items.len() > 20,
+            "empty query lists everything"
+        );
+        rt.state.overlays.palette.as_mut().unwrap().query = rune::TextEdit::new("new fol");
+        rt.state.palette_refresh();
+        let first = rt.state.overlays.palette.as_ref().unwrap().items[0].clone();
+        assert_eq!(first.id, "file.new_folder");
+        assert!(
+            !first.keys.is_empty(),
+            "the shortcut is shown next to the command"
+        );
+        rt.state.palette_run();
+        assert!(rt.state.overlays.palette.is_none());
+        idle(&mut rt);
+        assert!(work.join("New folder").is_dir());
+    }
+
+    #[test]
+    fn the_palette_opens_from_its_shortcut_and_arrows_move() {
+        isolate_config();
+        let (mut rt, _work) = ops_runtime();
+        assert!(handle_key(&mut rt.state, &cmd_key('p', true)));
+        assert!(rt.state.overlays.palette.is_some());
+        rt.state.palette_move(1);
+        assert_eq!(rt.state.overlays.palette.as_ref().unwrap().sel, 1);
+        rt.state.palette_move(-2);
+        let n = rt.state.overlays.palette.as_ref().unwrap().items.len();
+        assert_eq!(
+            rt.state.overlays.palette.as_ref().unwrap().sel,
+            n - 1,
+            "wraps"
+        );
+    }
+
+    #[test]
+    fn changing_a_shortcut_takes_effect_persists_and_can_be_reset() {
+        isolate_config();
+        let (mut rt, _work) = ops_runtime();
+        rt.state.open_settings();
+        rt.state.start_recording("file.copy");
+        assert!(rt.state.record_key(&cmd_key('k', false)));
+        assert_eq!(
+            rt.state
+                .keymap
+                .lookup(&trailmix_commands::Chord::parse("Mod+K").unwrap()),
+            Some("file.copy")
+        );
+        assert_eq!(
+            rt.state
+                .keymap
+                .lookup(&trailmix_commands::Chord::parse("Mod+C").unwrap()),
+            None
+        );
+        let saved = Settings::load(&config_path()).settings();
+        assert_eq!(
+            saved.keybindings.get("file.copy"),
+            Some(&vec!["Mod+K".to_string()])
+        );
+        rt.state.reset_shortcut("file.copy");
+        assert_eq!(
+            rt.state
+                .keymap
+                .lookup(&trailmix_commands::Chord::parse("Mod+C").unwrap()),
+            Some("file.copy")
+        );
+    }
+
+    #[test]
+    fn recording_refuses_bare_letters_and_escape_cancels() {
+        isolate_config();
+        let (mut rt, _work) = ops_runtime();
+        rt.state.open_settings();
+        rt.state.start_recording("file.copy");
+        let bare = KeyEvent {
+            key: Key::Left,
+            mods: Default::default(),
+        };
+        assert!(rt.state.record_key(&bare));
+        assert!(
+            rt.state
+                .overlays
+                .settings
+                .as_ref()
+                .unwrap()
+                .recording
+                .is_some(),
+            "still waiting"
+        );
+        assert!(rt.state.notice.is_some());
+        let esc = KeyEvent {
+            key: Key::Escape,
+            mods: Default::default(),
+        };
+        assert!(rt.state.record_key(&esc));
+        assert!(
+            rt.state
+                .overlays
+                .settings
+                .as_ref()
+                .unwrap()
+                .recording
+                .is_none()
+        );
+        assert!(rt.state.settings.keybindings.is_empty(), "nothing changed");
+    }
+
+    #[test]
+    fn settings_theme_and_hidden_files_apply_and_persist() {
+        isolate_config();
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join(".secret"), "s").unwrap();
+        rt.state.set_theme_by_id("trailmix-light");
+        assert!(!rt.state.theme.dark);
+        rt.state.set_default_hidden(true);
+        idle(&mut rt);
+        assert!(names(&rt).contains(&".secret".to_string()));
+        let saved = Settings::load(&config_path()).settings();
+        assert_eq!(saved.theme, "trailmix-light");
+        assert!(saved.show_hidden_files);
     }
 }

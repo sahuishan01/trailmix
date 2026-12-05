@@ -20,7 +20,7 @@ const ROW_H: f32 = 28.0;
 const SIZE_W: f32 = 90.0;
 const DATE_W: f32 = 150.0;
 
-fn c(h: &Hex) -> Color {
+pub(crate) fn c(h: &Hex) -> Color {
     color::hex(&h.0).unwrap_or(Color::TRANSPARENT)
 }
 
@@ -41,6 +41,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(job_panel(s))
         .child(status_bar(s))
         .child(context_menu(s, window))
+        .child(crate::overlays::palette(s, window))
+        .child(crate::overlays::settings(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {
@@ -100,6 +102,9 @@ fn tab_bar(s: &App) -> El {
     }))
     .child(spacer())
     .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
+    .child(button(k, "settings-open", "⚙", true, |s| {
+        s.open_settings()
+    }))
 }
 
 fn toolbar(s: &App) -> El {

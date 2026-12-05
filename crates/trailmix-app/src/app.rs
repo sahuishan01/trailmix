@@ -92,6 +92,9 @@ pub struct App {
     /// A calm message ("Copied path"), shown in the status bar.
     pub info: Option<String>,
     pub menu: Option<MenuState>,
+    pub keymap: trailmix_commands::Keymap,
+    pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
+    pub overlays: crate::commands::Overlays,
     pub props: Option<Props>,
     props_token: u64,
     /// Text waiting to be put on the system clipboard by the next `poll`.
@@ -107,7 +110,22 @@ pub struct App {
     startup: Vec<Effect>,
 }
 
+static CONFIG_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps settings somewhere else for the rest of the run (used by tests).
+#[cfg(test)]
+pub fn override_config_path(p: PathBuf) {
+    let _ = CONFIG_OVERRIDE.set(p);
+}
+
 pub fn config_path() -> PathBuf {
+    if let Some(p) = CONFIG_OVERRIDE.get() {
+        return p.clone();
+    }
+    // Lets tests (and portable installs) keep settings somewhere else.
+    if let Some(p) = std::env::var_os("TRAILMIX_CONFIG") {
+        return PathBuf::from(p);
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
@@ -132,7 +150,7 @@ impl App {
         let theme = Theme::find_builtin(&settings.theme).unwrap_or_else(Theme::dark);
         let (explorer, startup) = Explorer::new(start, settings.show_hidden_files);
         let (tx, rx) = channel();
-        App {
+        let mut app = App {
             settings,
             theme,
             explorer,
@@ -146,6 +164,9 @@ impl App {
             notice: None,
             info: None,
             menu: None,
+            keymap: Default::default(),
+            extra_commands: Vec::new(),
+            overlays: Default::default(),
             props: None,
             props_token: 0,
             clipboard_out: None,
@@ -158,7 +179,9 @@ impl App {
             rx,
             waker: None,
             startup,
-        }
+        };
+        app.rebuild_keymap();
+        app
     }
 
     /// Called once the window can be woken from other threads: starts the first listing.
@@ -598,6 +621,8 @@ impl App {
             self.dispatch(Command::RevealAndSelect(path));
         }
     }
+
+    pub fn begin_search(&mut self) {}
 
     pub fn toggle_theme(&mut self) {
         let next = if self.theme.dark {

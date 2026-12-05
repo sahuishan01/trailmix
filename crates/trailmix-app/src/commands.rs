@@ -1,0 +1,337 @@
+//! Running commands by id, the command palette and the settings screen's state.
+//! Shortcuts, the palette, the right-click menu and (later) plugins all end up here.
+
+use crate::app::{App, config_path};
+use rune::{Key, KeyEvent, TextEdit};
+use trailmix_commands::{BUILTIN, Chord, ExtraCommand, Keymap, fuzzy};
+use trailmix_core::SortKey;
+use trailmix_explorer::menu::MenuAction;
+use trailmix_explorer::{Command, Select};
+use trailmix_theme::Theme;
+
+/// One line in the palette.
+#[derive(Clone, Debug)]
+pub struct PaletteItem {
+    pub id: String,
+    pub title: String,
+    pub keys: String,
+    /// Character positions in `title` that matched the query.
+    pub at: Vec<usize>,
+}
+
+pub struct Palette {
+    pub query: TextEdit,
+    pub items: Vec<PaletteItem>,
+    pub sel: usize,
+}
+
+pub struct SettingsUi {
+    /// The command whose shortcut is being recorded: the next chord pressed is its new one.
+    pub recording: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Overlays {
+    pub palette: Option<Palette>,
+    pub settings: Option<SettingsUi>,
+}
+
+pub fn is_mac() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// The chord a key event stands for, if it can be a shortcut at all.
+pub fn chord_of(ev: &KeyEvent) -> Option<Chord> {
+    let m = ev.mods;
+    let primary = m.ctrl || m.cmd;
+    let name = |n: &str| Some(Chord::new(primary, m.shift, m.alt, n));
+    match &ev.key {
+        Key::Command(c) => Some(Chord::new(true, m.shift, m.alt, &c.to_string())),
+        Key::Text(t) if t == " " && (primary || m.alt) => name("space"),
+        // Plain typing is never a shortcut; Alt+letter can be.
+        Key::Text(t) if m.alt && t.chars().count() == 1 => {
+            Some(Chord::new(primary, false, true, t))
+        }
+        Key::Enter => name("enter"),
+        Key::Backspace => name("backspace"),
+        Key::Delete => name("delete"),
+        Key::Left => name("left"),
+        Key::Right => name("right"),
+        Key::Up => name("up"),
+        Key::Down => name("down"),
+        Key::Home => name("home"),
+        Key::End => name("end"),
+        Key::PageUp => name("pageup"),
+        Key::PageDown => name("pagedown"),
+        Key::Insert => name("insert"),
+        Key::Tab => name("tab"),
+        Key::Escape => name("escape"),
+        Key::ContextMenu => name("contextmenu"),
+        Key::Function(n) => name(&format!("f{n}")),
+        _ => None,
+    }
+}
+
+impl App {
+    pub fn rebuild_keymap(&mut self) {
+        self.keymap = Keymap::build(&self.settings.keybindings, &self.extra_commands);
+    }
+
+    #[allow(dead_code)] // used by the plugin host
+    pub fn set_extra_commands(&mut self, extra: Vec<ExtraCommand>) {
+        self.extra_commands = extra;
+        self.rebuild_keymap();
+    }
+
+    pub fn save_settings(&mut self) {
+        if let Err(e) = self.settings.save(&config_path()) {
+            // Failing to persist must never break the UI, but the user should know.
+            self.notice = Some(format!("Could not save settings: {e}"));
+        }
+    }
+
+    /// Runs a command by id. Returns false when the id is unknown.
+    pub fn run_command(&mut self, id: &str) -> bool {
+        use Command as C;
+        match id {
+            "nav.back" => self.dispatch(C::Back),
+            "nav.forward" => self.dispatch(C::Forward),
+            "nav.up" => self.dispatch(C::Up),
+            "nav.refresh" => self.dispatch(C::Refresh),
+            "nav.address" => self.begin_address_edit(),
+            "tab.new" => self.dispatch(C::NewTab),
+            "tab.close" => self.dispatch(C::CloseTab),
+            "tab.next" => self.dispatch(C::NextTab),
+            "tab.prev" => self.dispatch(C::PrevTab),
+            "file.open" => self.dispatch(C::OpenFocused),
+            "file.open_new_tab" => self.menu_pick(MenuAction::OpenInNewTab),
+            "file.copy" => self.dispatch(C::Copy),
+            "file.cut" => self.dispatch(C::Cut),
+            "file.paste" => self.dispatch(C::Paste),
+            "file.copy_path" => self.menu_pick(MenuAction::CopyPath),
+            "file.rename" => self.dispatch(C::BeginRename),
+            "file.trash" => self.dispatch(C::Trash),
+            "file.new_folder" => self.dispatch(C::NewFolder),
+            "file.compress" => self.menu_pick(MenuAction::Compress),
+            "file.extract" => self.menu_pick(MenuAction::Extract),
+            "file.properties" => self.menu_pick(MenuAction::Properties),
+            "edit.undo" => self.dispatch(C::Undo),
+            "edit.select_all" => self.dispatch(C::Select(Select::All)),
+            "view.hidden" => {
+                self.dispatch(C::ToggleHidden);
+                self.settings.show_hidden_files = self.explorer.active().show_hidden;
+                self.save_settings();
+            }
+            "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
+            "view.sort_size" => self.dispatch(C::SortBy(SortKey::Size)),
+            "view.sort_modified" => self.dispatch(C::SortBy(SortKey::Modified)),
+            "view.theme" => self.toggle_theme(),
+            "menu.context" => self.open_menu_at_selection(),
+            "search.focus" => self.begin_search(),
+            "palette.open" => self.open_palette(),
+            "settings.open" => self.open_settings(),
+            other => return self.run_extra_command(other),
+        }
+        true
+    }
+
+    /// Hook for commands that plugins add.
+    fn run_extra_command(&mut self, _id: &str) -> bool {
+        false
+    }
+
+    // ---- palette
+
+    pub fn open_palette(&mut self) {
+        self.close_menu();
+        self.overlays.settings = None;
+        self.overlays.palette = Some(Palette {
+            query: TextEdit::new(""),
+            items: Vec::new(),
+            sel: 0,
+        });
+        self.palette_refresh();
+    }
+
+    pub fn close_palette(&mut self) {
+        self.overlays.palette = None;
+    }
+
+    pub fn shortcut_text(&self, id: &str) -> String {
+        self.keymap
+            .chords_for(id)
+            .first()
+            .map(|c| c.display(is_mac()))
+            .unwrap_or_default()
+    }
+
+    /// Recomputes the matches for what has been typed.
+    pub fn palette_refresh(&mut self) {
+        let Some(p) = self.overlays.palette.as_ref() else {
+            return;
+        };
+        let q = p.query.text.clone();
+        let mut all: Vec<(&str, String)> = BUILTIN
+            .iter()
+            .map(|c| (c.id, c.title.to_string()))
+            .collect();
+        let extra: Vec<(String, String)> = self
+            .extra_commands
+            .iter()
+            .map(|e| (e.id.clone(), e.title.clone()))
+            .collect();
+        all.extend(extra.iter().map(|(i, t)| (i.as_str(), t.clone())));
+        let mut scored: Vec<(i32, usize, PaletteItem)> = all
+            .into_iter()
+            .enumerate()
+            .filter_map(|(order, (id, title))| {
+                let m = fuzzy(&q, &title)?;
+                Some((
+                    m.score,
+                    order,
+                    PaletteItem {
+                        id: id.to_string(),
+                        keys: self.shortcut_text(id),
+                        title,
+                        at: m.at,
+                    },
+                ))
+            })
+            .collect();
+        // Best match first; ties keep the registry's order.
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let items: Vec<PaletteItem> = scored.into_iter().map(|(_, _, i)| i).collect();
+        if let Some(p) = self.overlays.palette.as_mut() {
+            p.sel = p.sel.min(items.len().saturating_sub(1));
+            p.items = items;
+        }
+    }
+
+    pub fn palette_move(&mut self, delta: i32) {
+        if let Some(p) = self.overlays.palette.as_mut() {
+            let n = p.items.len() as i32;
+            if n > 0 {
+                p.sel = (p.sel as i32 + delta).rem_euclid(n) as usize;
+            }
+        }
+    }
+
+    /// Runs the highlighted command and closes the palette.
+    pub fn palette_run(&mut self) {
+        let id = self
+            .overlays
+            .palette
+            .as_ref()
+            .and_then(|p| p.items.get(p.sel))
+            .map(|i| i.id.clone());
+        self.close_palette();
+        if let Some(id) = id {
+            self.run_command(&id);
+        }
+    }
+
+    pub fn palette_run_at(&mut self, i: usize) {
+        if let Some(p) = self.overlays.palette.as_mut() {
+            p.sel = i;
+        }
+        self.palette_run();
+    }
+
+    // ---- settings
+
+    pub fn open_settings(&mut self) {
+        self.close_menu();
+        self.overlays.palette = None;
+        self.overlays.settings = Some(SettingsUi { recording: None });
+    }
+
+    pub fn close_settings(&mut self) {
+        self.overlays.settings = None;
+    }
+
+    pub fn set_theme_by_id(&mut self, id: &str) {
+        if let Some(t) = Theme::find_builtin(id) {
+            self.settings.theme = t.id.clone();
+            self.theme = t;
+            self.save_settings();
+        }
+    }
+
+    pub fn set_default_hidden(&mut self, on: bool) {
+        self.settings.show_hidden_files = on;
+        if self.explorer.active().show_hidden != on {
+            self.dispatch(Command::ToggleHidden);
+        }
+        self.save_settings();
+    }
+
+    pub fn start_recording(&mut self, id: &str) {
+        if let Some(s) = self.overlays.settings.as_mut() {
+            s.recording = Some(id.to_string());
+        }
+    }
+
+    /// Feeds a key to the shortcut recorder. Returns true if it consumed the key.
+    pub fn record_key(&mut self, ev: &KeyEvent) -> bool {
+        let Some(id) = self
+            .overlays
+            .settings
+            .as_ref()
+            .and_then(|s| s.recording.clone())
+        else {
+            return false;
+        };
+        match chord_of(ev) {
+            Some(ch) if ch.key == "escape" && !ch.primary && !ch.alt && !ch.shift => {
+                self.stop_recording();
+            }
+            Some(ch) if !ch.primary && !ch.alt && !is_function_like(&ch.key) => {
+                // A bare letter or arrow would fire while browsing the list, so ask for a modifier.
+                self.notice =
+                    Some("Use a modifier (Ctrl, Alt) or a function key for shortcuts".into());
+            }
+            Some(ch) => {
+                let taken = trailmix_commands::rebind(
+                    &mut self.settings.keybindings,
+                    &self.extra_commands,
+                    &id,
+                    &ch,
+                );
+                self.rebuild_keymap();
+                self.save_settings();
+                self.info = Some(match taken {
+                    Some(o) => format!(
+                        "{} now runs this; it no longer runs {o}",
+                        ch.display(is_mac())
+                    ),
+                    None => format!("Shortcut set to {}", ch.display(is_mac())),
+                });
+                self.stop_recording();
+            }
+            None => {}
+        }
+        true
+    }
+
+    fn stop_recording(&mut self) {
+        if let Some(s) = self.overlays.settings.as_mut() {
+            s.recording = None;
+        }
+    }
+
+    pub fn reset_shortcut(&mut self, id: &str) {
+        trailmix_commands::reset(&mut self.settings.keybindings, id);
+        self.rebuild_keymap();
+        self.save_settings();
+    }
+
+    pub fn clear_shortcut(&mut self, id: &str) {
+        trailmix_commands::unbind(&mut self.settings.keybindings, id);
+        self.rebuild_keymap();
+        self.save_settings();
+    }
+}
+
+fn is_function_like(key: &str) -> bool {
+    key.starts_with('f') && key.len() > 1 || matches!(key, "contextmenu" | "delete" | "insert")
+}

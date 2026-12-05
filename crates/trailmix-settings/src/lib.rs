@@ -2,6 +2,7 @@
 //! A missing or corrupt file never stops the app: it falls back to defaults.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const CURRENT_VERSION: u32 = 1;
@@ -15,6 +16,8 @@ pub struct Settings {
     pub show_hidden_files: bool,
     /// Plugin ids the user has switched off.
     pub disabled_plugins: Vec<String>,
+    /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
+    pub keybindings: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
@@ -24,6 +27,7 @@ impl Default for Settings {
             theme: "trailmix-dark".into(),
             show_hidden_files: false,
             disabled_plugins: Vec::new(),
+            keybindings: BTreeMap::new(),
         }
     }
 }
@@ -98,6 +102,19 @@ mod tests {
             std::env::temp_dir().join(format!("trailmix-settings-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("settings.toml")
+    }
+
+    #[test]
+    fn keybindings_round_trip_and_old_files_still_load() {
+        let mut s = Settings::default();
+        s.keybindings
+            .insert("file.copy".into(), vec!["Mod+Shift+C".into()]);
+        s.keybindings.insert("file.cut".into(), vec![]);
+        let p = tmp("keys");
+        s.save(&p).unwrap();
+        assert!(matches!(Settings::load(&p), LoadOutcome::Loaded(l) if l == s));
+        let old = Settings::parse("version = 1\ntheme = \"trailmix-light\"\n").unwrap();
+        assert!(old.keybindings.is_empty());
     }
 
     #[test]
