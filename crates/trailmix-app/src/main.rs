@@ -1530,6 +1530,7 @@ mod tests {
             tabs: vec![work.clone(), gone.clone(), work.join("dst")],
             active: 2,
             partner: Some(0),
+            pinned: vec![2],
             split_ratio: 0.3,
         };
         std::fs::remove_dir(&gone).unwrap();
@@ -1881,6 +1882,41 @@ mod tests {
             "nothing selected now is reported, not a crash"
         );
         assert!(!rt.state.run_command("tag.nonsense"));
+    }
+
+    #[test]
+    fn tabs_can_be_pinned_reordered_and_reopened() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.dispatch(Command::NewTab);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        let ids: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), 2);
+        // Dragging the first tab past half a tab width swaps it with its neighbour.
+        rt.state.drag_tab(ids[0], rune::Phase::Down, 0.0);
+        rt.state.drag_tab(ids[0], rune::Phase::Move, 70.0);
+        let after: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
+        assert_eq!(after, vec![ids[1], ids[0]]);
+        assert_eq!(
+            rt.state.explorer.active().id,
+            ids[1],
+            "the active tab stays active"
+        );
+        // A pinned tab refuses to close, and is remembered in the session.
+        rt.state.toggle_pin_active_tab();
+        rt.state.dispatch(Command::CloseTab);
+        assert_eq!(rt.state.explorer.tabs().len(), 2);
+        assert!(rt.state.notice.is_some());
+        assert_eq!(rt.state.session_snapshot().pinned, vec![0]);
+        rt.state.toggle_pin_active_tab();
+        // Close, then bring it back where it was.
+        let gone = rt.state.explorer.active().path().to_path_buf();
+        rt.state.dispatch(Command::CloseTab);
+        assert_eq!(rt.state.explorer.tabs().len(), 1);
+        rt.state.reopen_closed_tab();
+        wait_for(&mut rt, "the tab", |s| {
+            s.explorer.active().path() == gone.as_path()
+        });
+        assert_eq!(rt.state.explorer.tabs().len(), 2);
     }
 
     #[test]

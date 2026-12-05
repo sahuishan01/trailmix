@@ -14,6 +14,8 @@ pub struct Session {
     pub active: usize,
     /// Index of the tab shown as the second pane, if split.
     pub partner: Option<usize>,
+    /// Indices of pinned tabs.
+    pub pinned: Vec<usize>,
     /// Share of the list area the left pane takes.
     pub split_ratio: f32,
 }
@@ -25,6 +27,7 @@ impl Default for Session {
             tabs: Vec::new(),
             active: 0,
             partner: None,
+            pinned: Vec::new(),
             split_ratio: 0.5,
         }
     }
@@ -54,6 +57,7 @@ impl Session {
         }
         self.split_ratio = self.split_ratio.clamp(0.15, 0.85);
         self.tabs.truncate(64);
+        self.pinned.retain(|&i| i < self.tabs.len());
         self
     }
 
@@ -83,6 +87,7 @@ mod tests {
             tabs: vec!["/a".into(), "/b".into()],
             active: 1,
             partner: Some(0),
+            pinned: vec![1],
             split_ratio: 0.3,
         };
         s.save(&p).unwrap();

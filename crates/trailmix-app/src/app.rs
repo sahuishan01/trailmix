@@ -185,6 +185,10 @@ pub struct App {
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
     pub tags: trailmix_settings::tags::Tags,
+    /// Folders of recently closed tabs, newest last, for Reopen closed tab.
+    pub closed_tabs: Vec<PathBuf>,
+    /// Where a tab drag has carried its tab so far (see the tab bar).
+    pub tab_drag: f32,
     /// Text waiting to be put on the system clipboard by the next `poll`.
     pub(crate) clipboard_out: Option<String>,
     trash: Trash,
@@ -302,6 +306,8 @@ impl App {
             dupes: None,
             sizes: Default::default(),
             tags: Default::default(),
+            closed_tabs: Vec::new(),
+            tab_drag: 0.0,
             clipboard_out: None,
             trash,
             watcher: None,
@@ -355,6 +361,16 @@ impl App {
         if !matches!(cmd, Command::Undo) {
             self.notice = None;
             self.info = None;
+        }
+        if matches!(cmd, Command::CloseTab) {
+            let t = self.explorer.active();
+            if self.explorer.is_pinned(t.id) {
+                self.notice = Some("This tab is pinned; unpin it to close it".into());
+            } else if self.explorer.tabs().len() > 1 {
+                self.closed_tabs.push(t.path().to_path_buf());
+                let extra = self.closed_tabs.len().saturating_sub(20);
+                self.closed_tabs.drain(..extra);
+            }
         }
         let view_cmd = matches!(cmd, Command::SortBy(_) | Command::SetGroup(_));
         let cmd_copy = view_cmd.then(|| cmd.clone());
@@ -945,6 +961,43 @@ impl App {
 }
 
 impl App {
+    pub fn reopen_closed_tab(&mut self) {
+        match self.closed_tabs.pop() {
+            Some(p) => {
+                self.dispatch(Command::NewTab);
+                self.dispatch(Command::Navigate(p));
+            }
+            None => self.notice = Some("No closed tab to reopen".into()),
+        }
+    }
+
+    pub fn toggle_pin_active_tab(&mut self) {
+        let id = self.explorer.active().id;
+        self.explorer.toggle_pin(id);
+    }
+
+    /// Drag of a tab: crossing half a tab width in either direction swaps it with its
+    /// neighbour (the tab stays under the pointer).
+    pub fn drag_tab(&mut self, id: TabId, phase: rune::Phase, dx: f32) {
+        const STEP: f32 = 120.0;
+        match phase {
+            rune::Phase::Down => self.tab_drag = 0.0,
+            _ => {
+                let Some(i) = self.explorer.tabs().iter().position(|t| t.id == id) else {
+                    return;
+                };
+                let moved = dx - self.tab_drag;
+                if moved > STEP / 2.0 && i + 1 < self.explorer.tabs().len() {
+                    self.explorer.move_tab(i, i + 1);
+                    self.tab_drag += STEP;
+                } else if moved < -STEP / 2.0 && i > 0 {
+                    self.explorer.move_tab(i, i - 1);
+                    self.tab_drag -= STEP;
+                }
+            }
+        }
+    }
+
     pub fn activate_tab(&mut self, id: TabId) {
         if let Some(i) = self.explorer.tabs().iter().position(|t| t.id == id) {
             self.explorer.set_active(i);
@@ -1070,6 +1123,9 @@ impl App {
             tabs: tabs.iter().map(|t| t.path().to_path_buf()).collect(),
             active: self.explorer.active_index(),
             partner: self.explorer.partner_index(),
+            pinned: (0..tabs.len())
+                .filter(|&i| self.explorer.is_pinned(tabs[i].id))
+                .collect(),
             split_ratio: self.split_ratio,
         }
         .sane()
@@ -1089,6 +1145,8 @@ impl App {
             self.explorer
                 .restore_tabs(&rest, pos(s.active).unwrap_or(0), s.partner.and_then(pos));
         self.startup.extend(fx);
+        let pinned: Vec<usize> = s.pinned.iter().filter_map(|&i| pos(i)).collect();
+        self.explorer.set_pinned(&pinned);
     }
 
     /// Saves the window layout when it changed, at most about once a second.

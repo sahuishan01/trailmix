@@ -135,7 +135,12 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         if ex.partner_index() == Some(i) {
             continue; // shown as the second pane instead
         }
-        let title = pane_title(t);
+        let pinned = ex.is_pinned(t.id);
+        let title = if pinned {
+            format!("◆ {}", pane_title(t))
+        } else {
+            pane_title(t)
+        };
         let id = t.id;
         bar = bar.child(
             el().key(format!("tab-{}", id.0))
@@ -158,6 +163,9 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.activate_tab(id))
+                .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| {
+                    s.drag_tab(id, d.phase, d.dx)
+                })
                 .child(text(title).color(if active {
                     c(&k.text_primary)
                 } else {

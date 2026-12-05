@@ -508,6 +508,8 @@ pub struct Explorer {
     next_id: u32,
     /// The tab shown in the second pane, if split.
     partner: Option<TabId>,
+    /// Tabs the user pinned: they refuse to close.
+    pinned: HashSet<TabId>,
 }
 
 impl Explorer {
@@ -519,6 +521,7 @@ impl Explorer {
             active: 0,
             next_id: 0,
             partner: None,
+            pinned: HashSet::new(),
         };
         let fx = ex.open_tab(start, show_hidden);
         (ex, fx)
@@ -573,6 +576,35 @@ impl Explorer {
             .filter(|&i| i < self.tabs.len() && i != self.active)
             .map(|i| self.tabs[i].id);
         fx
+    }
+
+    pub fn is_pinned(&self, id: TabId) -> bool {
+        self.pinned.contains(&id)
+    }
+
+    /// Pins or unpins a tab; a pinned tab is not closed by `CloseTab`.
+    pub fn toggle_pin(&mut self, id: TabId) {
+        if !self.pinned.remove(&id) {
+            self.pinned.insert(id);
+        }
+    }
+
+    pub fn set_pinned(&mut self, indices: &[usize]) {
+        self.pinned = indices
+            .iter()
+            .filter_map(|&i| self.tabs.get(i).map(|t| t.id))
+            .collect();
+    }
+
+    /// Moves the tab at `from` to position `to`; the active tab stays the active tab.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let active = self.tabs[self.active].id;
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        self.active = self.tabs.iter().position(|t| t.id == active).unwrap_or(0);
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -633,8 +665,9 @@ impl Explorer {
             }
             Command::CloseTab => {
                 // The last tab never closes: the window always has somewhere to be.
-                if self.tabs.len() > 1 {
-                    self.tabs.remove(self.active);
+                if self.tabs.len() > 1 && !self.pinned.contains(&self.tabs[self.active].id) {
+                    let gone = self.tabs.remove(self.active).id;
+                    self.pinned.remove(&gone);
                     self.active = self.active.min(self.tabs.len() - 1);
                 }
                 vec![]

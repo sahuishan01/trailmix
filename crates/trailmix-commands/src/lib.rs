@@ -169,6 +169,8 @@ cmds! {
     ("nav.address", "Edit address", ["Mod+L"]),
     ("tab.new", "New tab", ["Mod+T"]),
     ("tab.close", "Close tab", ["Mod+W"]),
+    ("tab.reopen", "Reopen closed tab", ["Mod+Shift+T"]),
+    ("tab.pin", "Pin or unpin tab", []),
     ("tab.next", "Next tab", ["Mod+Tab"]),
     ("tab.prev", "Previous tab", ["Mod+Shift+Tab"]),
     ("file.open", "Open", ["Enter"]),
