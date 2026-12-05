@@ -11,5 +11,6 @@ pub mod fmt;
 pub mod group;
 pub mod kind;
 pub mod ops;
+pub mod preview;
 pub mod props;
 pub mod search;

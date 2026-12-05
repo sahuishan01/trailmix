@@ -7,13 +7,17 @@ use std::path::{Path, PathBuf};
 
 pub const CURRENT_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub version: u32,
     /// Id of the active theme (see `trailmix-theme`).
     pub theme: String,
     pub show_hidden_files: bool,
+    /// The preview pane beside the list (off by default).
+    pub show_preview: bool,
+    /// Its width in points; the user drags the divider to change it.
+    pub preview_width: f32,
     /// Plugin ids the user has switched off.
     pub disabled_plugins: Vec<String>,
     /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
@@ -26,6 +30,8 @@ impl Default for Settings {
             version: CURRENT_VERSION,
             theme: "trailmix-dark".into(),
             show_hidden_files: false,
+            show_preview: false,
+            preview_width: 320.0,
             disabled_plugins: Vec::new(),
             keybindings: BTreeMap::new(),
         }

@@ -10,6 +10,7 @@ mod icons;
 mod jobs;
 mod overlays;
 mod plugins;
+mod preview;
 mod view;
 
 use app::{App, config_path, home_dir};
@@ -44,7 +45,7 @@ fn init() -> App {
 }
 
 fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
-    let mut changed = s.drain() | s.sync_overlays() | s.scroll_moved();
+    let mut changed = s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
         if tx.focused() == Some(key.as_str()) || tries >= 5 {
@@ -287,6 +288,23 @@ fn main() {
                 s.show_sync(app::demo_dir());
                 s.begin_address_edit();
             }),
+            ("preview", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                s.settings.show_preview = true;
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                    &d.join("notes"),
+                ))));
+                s.sync_preview();
+                for _ in 0..300 {
+                    s.drain();
+                    if s.preview.as_ref().is_some_and(|p| p.content.is_some()) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
                 s.show_sync(app::demo_dir());
@@ -324,6 +342,10 @@ mod tests {
     }
 
     fn click(rt: &mut Runtime<App>, key: &str) {
+        // Layout animates: let a freshly shown element reach its place before aiming at it.
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element `{key}`"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
@@ -767,7 +789,9 @@ mod tests {
         );
         assert!(
             rt.state.jobs.is_empty() && rt.state.notice.is_none(),
-            "cancelling is not an error"
+            "cancelling is not an error: {:?} {}",
+            rt.state.notice,
+            rt.state.jobs.len()
         );
     }
 
@@ -1339,6 +1363,69 @@ mod tests {
         let saved = Settings::load(&rt.state.config_path).settings();
         assert_eq!(saved.theme, "trailmix-light");
         assert!(saved.show_hidden_files);
+    }
+
+    // ---- preview pane
+
+    #[test]
+    fn preview_is_off_by_default_and_follows_the_selection_when_on() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.sync_preview();
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.settings.show_preview);
+        assert!(rt.find("preview-panel").is_none() && rt.state.preview.is_none());
+
+        assert!(rt.state.run_command("view.preview"));
+        pick(&mut rt, &["a.txt"]);
+        rt.state.sync_preview();
+        wait_until(&mut rt, "preview text", |s| {
+            matches!(
+                s.preview.as_ref().and_then(|p| p.content.as_ref()),
+                Some(trailmix_core::preview::Preview::Text { .. })
+            )
+        });
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("preview-panel").is_some());
+        assert!(
+            Settings::load(&rt.state.config_path)
+                .settings()
+                .show_preview
+        );
+
+        // Two items selected: nothing to preview.
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        rt.state.sync_preview();
+        assert!(rt.state.preview.is_none());
+        let _ = work;
+
+        // Off again: the pane goes away.
+        assert!(rt.state.run_command("view.preview"));
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("preview-panel").is_none());
+    }
+
+    #[test]
+    fn dragging_the_divider_resizes_the_pane_and_it_is_remembered() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.set_preview(true);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let before = rt.state.settings.preview_width;
+        let (x, y) = rt.find("preview-divider").expect("divider");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x - 100.0, y);
+        rt.pointer_up(x - 100.0, y);
+        rt.frame(1.0 / 60.0);
+        assert!((rt.state.settings.preview_width - (before + 100.0)).abs() < 2.0);
+        let saved = Settings::load(&rt.state.config_path).settings();
+        assert!((saved.preview_width - rt.state.settings.preview_width).abs() < 0.5);
+        // Far past the limits: clamped.
+        rt.state.set_preview_width(10_000.0);
+        assert_eq!(rt.state.settings.preview_width, preview::MAX_W);
     }
 
     // ---- search

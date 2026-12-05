@@ -129,6 +129,7 @@ impl App {
                 self.settings.show_hidden_files = self.explorer.active().show_hidden;
                 self.save_settings();
             }
+            "view.preview" => self.set_preview(!self.settings.show_preview),
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
             "view.sort_size" => self.dispatch(C::SortBy(SortKey::Size)),
             "view.sort_modified" => self.dispatch(C::SortBy(SortKey::Modified)),

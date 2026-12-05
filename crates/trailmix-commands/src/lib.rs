@@ -191,6 +191,7 @@ cmds! {
     ("view.sort_name", "Sort by name", []),
     ("view.sort_size", "Sort by size", []),
     ("view.sort_modified", "Sort by date modified", []),
+    ("view.preview", "Show or hide the preview pane", ["Alt+P"]),
     ("view.split", "Split view: toggle second pane", ["F3"]),
     ("pane.swap", "Switch to the other pane", ["F4"]),
     ("pane.copy_other", "Copy to the other pane", ["Mod+Alt+C"]),

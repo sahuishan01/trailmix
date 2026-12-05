@@ -177,8 +177,9 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let hit = |label: &str| q.is_empty() || fuzzy(&q, label).is_some();
     let show_theme = hit("Theme appearance colors");
     let show_hidden = hit("Hidden files show hide dotfiles");
+    let show_prev = hit("Preview pane show hide side panel");
     let mut appearance = col().w_full().gap(8.0);
-    if show_theme || show_hidden {
+    if show_theme || show_hidden || show_prev {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
@@ -220,6 +221,28 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     "Hide",
                     !s.settings.show_hidden_files,
                     |s| s.set_default_hidden(false),
+                )),
+        );
+    }
+    if show_prev {
+        appearance = appearance.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(text("Preview pane").color(c(&k.text)).w(100.0))
+                .child(chip(
+                    k,
+                    "preview-on".into(),
+                    "On",
+                    s.settings.show_preview,
+                    |s| s.set_preview(true),
+                ))
+                .child(chip(
+                    k,
+                    "preview-off".into(),
+                    "Off",
+                    !s.settings.show_preview,
+                    |s| s.set_preview(false),
                 )),
         );
     }

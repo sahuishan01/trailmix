@@ -52,6 +52,10 @@ pub enum Msg {
         token: u64,
         details: Details,
     },
+    Preview {
+        token: u64,
+        content: trailmix_core::preview::Preview,
+    },
     Plugin(trailmix_plugin::Event),
     SearchBatch {
         token: u64,
@@ -121,6 +125,11 @@ pub struct App {
     pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
     pub overlays: crate::commands::Overlays,
     pub props: Option<Props>,
+    /// The preview pane's current subject, once something is selected and the pane is on.
+    pub(crate) preview: Option<crate::preview::PreviewState>,
+    pub(crate) preview_token: u64,
+    /// Decodes images for the preview pane; set once the window can be woken.
+    pub(crate) images: Option<rune::ImageCache>,
     props_token: u64,
     /// Text waiting to be put on the system clipboard by the next `poll`.
     pub(crate) clipboard_out: Option<String>,
@@ -210,6 +219,9 @@ impl App {
             extra_commands: Vec::new(),
             overlays: Default::default(),
             props: None,
+            preview: None,
+            preview_token: 0,
+            images: None,
             props_token: 0,
             clipboard_out: None,
             trash,
@@ -229,6 +241,7 @@ impl App {
     /// Called once the window can be woken from other threads: starts the first listing.
     pub fn attach(&mut self, waker: Waker) {
         self.waker = Some(waker.clone());
+        self.images = Some(rune::ImageCache::new(waker.clone()));
         if self.watching {
             let tx = self.tx.clone();
             let waker = waker.clone();
@@ -713,6 +726,12 @@ impl App {
                 Msg::Props { token, details } => {
                     if let Some(p) = self.props.as_mut().filter(|p| p.token == token) {
                         p.details = details;
+                    }
+                }
+                Msg::Preview { token, content } => {
+                    if let Some(p) = self.preview.as_mut().filter(|p| p.token == token) {
+                        p.content = Some(content);
+                        changed = true;
                     }
                 }
                 Msg::Plugin(e) => self.plugin_event(e),

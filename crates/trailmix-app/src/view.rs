@@ -45,10 +45,25 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(toolbar(s))
         .child(crate::overlays::search_bar(s))
         .child(crate::overlays::search_results(s))
-        .child(unsplit_header(s))
         .child(conflict_banner(s))
         .child(properties_panel(s))
-        .child(panes(s))
+        .child(
+            row()
+                .key("main")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(
+                    col()
+                        .key("lists")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .min_h(0.0)
+                        .child(unsplit_header(s))
+                        .child(panes(s)),
+                )
+                .child(crate::preview::pane(s, cx)),
+        )
         .child(job_panel(s))
         .child(status_bar(s))
         .child(context_menu(s, window))
