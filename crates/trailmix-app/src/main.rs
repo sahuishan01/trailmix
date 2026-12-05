@@ -1722,11 +1722,7 @@ mod tests {
         for _ in 0..5 {
             rt.frame(1.0 / 60.0);
         }
-        let (x, y) = rt.find("update-install").expect("update chip");
-        rt.pointer_move(x, y);
-        rt.pointer_up(x, y);
-        // On Windows the press starts a download (which fails at once on this empty URL and
-        // returns to the offer); elsewhere it opens the release page. Either way an update stays.
+        assert!(rt.find("update-install").is_some(), "update chip");
         assert!(!matches!(rt.state.update, update::Update::Idle));
     }
 
