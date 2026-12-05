@@ -11,6 +11,7 @@ mod jobs;
 mod overlays;
 mod plugins;
 mod preview;
+mod sidebar;
 mod view;
 
 use app::{App, config_path, home_dir};
@@ -942,8 +943,8 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         // On the name itself: the file's own menu.
-        rt.secondary_down(60.0, cy);
-        rt.secondary_up(60.0, cy);
+        rt.secondary_down(60.0 + sidebar::WIDTH, cy);
+        rt.secondary_up(60.0 + sidebar::WIDTH, cy);
         rt.frame(1.0 / 60.0);
         assert!(rt.find("menu-open").is_some() && rt.find("menu-newfile").is_none());
     }
@@ -1109,7 +1110,7 @@ mod tests {
         let (mut rt, _work) = ops_runtime();
         let key = format!("{:x}", entry_id(&rt, "a.txt").0);
         let (_, y) = rt.find(&key).expect("row for a.txt");
-        let x = 60.0; // on the name; the empty part of the row opens the folder menu
+        let x = 60.0 + sidebar::WIDTH; // on the name; the empty part of the row opens the folder menu
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(1.0 / 60.0);
@@ -1450,6 +1451,36 @@ mod tests {
         assert_eq!(f.hits[0].line.as_ref().unwrap().0, 2);
         // The folder list itself is not narrowed by the query in this mode.
         assert_eq!(rt.state.explorer.active().filter, "");
+    }
+
+    #[test]
+    fn pinning_a_folder_adds_it_to_the_sidebar_and_clicking_it_navigates_and_it_can_be_unpinned() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.refresh_places();
+        // Pin "dst" from its context menu entry (selects it first).
+        let dst = work.join("dst");
+        rt.state
+            .dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                &dst,
+            ))));
+        rt.state.menu_pick(trailmix_explorer::menu::MenuAction::Pin);
+        assert_eq!(rt.state.settings.favorites, vec![dst.clone()]);
+        // Pinning twice does nothing; the background menu pins the open folder.
+        rt.state.pin(dst.clone());
+        assert_eq!(rt.state.settings.favorites.len(), 1);
+        assert!(Settings::load(&rt.state.config_path).settings().favorites == vec![dst.clone()]);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "pin-0");
+        idle(&mut rt);
+        assert_eq!(rt.state.explorer.active().path(), dst.as_path());
+        click(&mut rt, "pin-0-unpin");
+        assert!(rt.state.settings.favorites.is_empty());
+        // The sidebar can be switched off.
+        assert!(rt.state.run_command("view.sidebar"));
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("sidebar").is_none());
     }
 
     // ---- preview pane
@@ -2065,7 +2096,11 @@ mod tests {
     fn right_clicking_empty_space_opens_the_folder_menu() {
         let (mut rt, _work) = ops_runtime();
         // Well below the two files, and (in an empty folder) anywhere in the list.
-        for (x, y) in [(500.0, 560.0), (900.0, 300.0), (60.0, 600.0)] {
+        for (x, y) in [
+            (500.0, 560.0),
+            (900.0, 300.0),
+            (60.0 + sidebar::WIDTH, 600.0),
+        ] {
             rt.secondary_down(x, y);
             rt.secondary_up(x, y);
             rt.frame(1.0 / 60.0);

@@ -22,6 +22,10 @@ pub struct Settings {
     pub preview_width: f32,
     /// Speed of animations: 1 is the framework's pace, higher is faster, 0 turns them off.
     pub animation_speed: f32,
+    /// The sidebar with Places, drives and pinned folders (on by default).
+    pub show_sidebar: bool,
+    /// Folders the user pinned to the sidebar.
+    pub favorites: Vec<PathBuf>,
     /// Plugin ids the user has switched off.
     pub disabled_plugins: Vec<String>,
     /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
@@ -37,6 +41,8 @@ impl Default for Settings {
             show_preview: false,
             preview_width: 320.0,
             animation_speed: 2.0,
+            show_sidebar: true,
+            favorites: Vec::new(),
             disabled_plugins: Vec::new(),
             keybindings: BTreeMap::new(),
         }

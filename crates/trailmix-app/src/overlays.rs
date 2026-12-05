@@ -178,9 +178,10 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_theme = hit("Theme appearance colors");
     let show_hidden = hit("Hidden files show hide dotfiles");
     let show_prev = hit("Preview pane show hide side panel");
+    let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
     let mut appearance = col().w_full().gap(8.0);
-    if show_theme || show_hidden || show_prev || show_anim {
+    if show_theme || show_hidden || show_prev || show_anim || show_side {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
@@ -247,6 +248,28 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 .items_center()
                 .child(text("Animations").color(c(&k.text)).w(100.0))
                 .child(opts),
+        );
+    }
+    if show_side {
+        appearance = appearance.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(text("Sidebar").color(c(&k.text)).w(100.0))
+                .child(chip(
+                    k,
+                    "sidebar-on".into(),
+                    "On",
+                    s.settings.show_sidebar,
+                    |s| s.set_sidebar(true),
+                ))
+                .child(chip(
+                    k,
+                    "sidebar-off".into(),
+                    "Off",
+                    !s.settings.show_sidebar,
+                    |s| s.set_sidebar(false),
+                )),
         );
     }
     if show_prev {

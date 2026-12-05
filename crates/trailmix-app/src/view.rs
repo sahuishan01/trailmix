@@ -58,6 +58,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .child(crate::sidebar::sidebar(s))
                 .child(
                     col()
                         .key("lists")
@@ -65,7 +66,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .min_w(0.0)
                         .min_h(0.0)
                         .child(unsplit_header(s))
-                        .child(panes(s, window.0 - s.preview_extent())),
+                        .child(panes(s, window.0 - s.preview_extent() - s.sidebar_extent())),
                 )
                 .child(crate::preview::pane(s, cx)),
         )

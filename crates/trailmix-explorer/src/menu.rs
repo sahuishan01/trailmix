@@ -22,6 +22,8 @@ pub enum MenuAction {
     Extract,
     Properties,
     Refresh,
+    /// Adds the folder to the sidebar; the app owns the list, so it handles this itself.
+    Pin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +79,7 @@ impl Explorer {
                     MenuItem::Separator,
                     MenuItem::act(Refresh, "Refresh", "Ctrl+R", true),
                     MenuItem::act(CopyPath, "Copy folder path", "", true),
+                    MenuItem::act(Pin, "Pin to sidebar", "", true),
                     MenuItem::act(Properties, "Properties", "", true),
                 ]
             }
@@ -116,6 +119,7 @@ impl Explorer {
                     MenuItem::act(Compress, "Compress to ZIP", "", true),
                     MenuItem::act(Extract, "Extract here", "", one_zip),
                     MenuItem::Separator,
+                    MenuItem::act(Pin, "Pin to sidebar", "", one_dir),
                     MenuItem::act(Properties, "Properties", "", true),
                 ]
             }
@@ -127,7 +131,7 @@ impl Explorer {
         let cmd = match action {
             MenuAction::Open => Command::OpenFocused,
             MenuAction::OpenInNewTab => Command::OpenInNewTab,
-            MenuAction::OpenWith => return vec![],
+            MenuAction::OpenWith | MenuAction::Pin => return vec![],
             MenuAction::Cut => Command::Cut,
             MenuAction::Copy => Command::Copy,
             MenuAction::CopyPath => Command::CopyPath,

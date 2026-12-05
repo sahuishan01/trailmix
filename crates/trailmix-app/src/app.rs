@@ -130,6 +130,7 @@ pub struct App {
     pub(crate) preview_token: u64,
     /// Share of the list area the left pane takes in split view.
     pub split_ratio: f32,
+    pub places: Vec<trailmix_core::places::Place>,
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
     pub win_size: std::cell::Cell<[f32; 2]>,
     last_session: Option<trailmix_settings::session::Session>,
@@ -232,6 +233,7 @@ impl App {
             preview: None,
             preview_token: 0,
             split_ratio: 0.5,
+            places: Vec::new(),
             win_size: std::cell::Cell::new([0.0, 0.0]),
             last_session: None,
             session_saved_at: 0.0,
@@ -255,6 +257,7 @@ impl App {
     /// Called once the window can be woken from other threads: starts the first listing.
     pub fn attach(&mut self, waker: Waker) {
         self.waker = Some(waker.clone());
+        self.refresh_places();
         self.images = Some(rune::ImageCache::new(waker.clone()));
         if self.watching {
             let tx = self.tx.clone();
@@ -539,6 +542,10 @@ impl App {
     }
 
     pub fn menu_pick(&mut self, action: MenuAction) {
+        if action == MenuAction::Pin {
+            self.menu = None;
+            return self.pin_selected();
+        }
         if action == MenuAction::Rename {
             self.menu = None;
             return self.rename_selection();
