@@ -29,6 +29,10 @@ impl Space {
 /// Total and available bytes of the volume holding `path`. Can be slow on network drives, so
 /// call it off the UI thread.
 pub fn space_of(path: &Path) -> Option<Space> {
+    // Windows resolves a missing path to the current drive; a missing path has no space.
+    if !path.exists() {
+        return None;
+    }
     let total = fs4::total_space(path).ok()?;
     let free = fs4::available_space(path).ok()?;
     (total > 0).then_some(Space {
