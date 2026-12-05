@@ -425,16 +425,6 @@ impl App {
     }
 
     pub fn toggle_open_with(&mut self) {
-        // With no app list to show (Windows, macOS) the submenu would hold one entry, so go
-        // straight to the system chooser instead of making the user click twice.
-        if self
-            .menu
-            .as_ref()
-            .is_some_and(|m| m.apps.is_empty() && m.chooser)
-        {
-            self.menu_open_with(None);
-            return;
-        }
         if let Some(m) = self.menu.as_mut() {
             m.sub_open = !m.sub_open;
         }

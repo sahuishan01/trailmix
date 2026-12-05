@@ -1422,7 +1422,7 @@ mod tests {
     }
 
     #[test]
-    fn open_with_goes_straight_to_the_chooser_when_there_is_no_app_list() {
+    fn open_with_opens_its_submenu_and_choosing_the_chooser_gives_feedback() {
         let (mut rt, _work) = ops_runtime();
         pick(&mut rt, &["a.txt"]);
         rt.state.open_menu(
@@ -1437,13 +1437,11 @@ mod tests {
         }
         rt.state.toggle_open_with();
         assert!(
-            rt.state.menu.is_none(),
-            "the menu closed instead of opening a one-item submenu"
+            rt.state.menu.as_ref().unwrap().sub_open,
+            "the submenu opens first"
         );
-        assert_eq!(
-            rt.state.info.as_deref(),
-            Some("Opening the app chooser…"),
-            "feedback is immediate"
-        );
+        rt.state.menu_open_with(None);
+        assert!(rt.state.menu.is_none());
+        assert_eq!(rt.state.info.as_deref(), Some("Opening the app chooser…"));
     }
 }
