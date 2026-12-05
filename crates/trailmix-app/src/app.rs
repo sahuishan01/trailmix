@@ -38,6 +38,8 @@ pub enum Msg {
         progress: Progress,
     },
     JobConflict(PendingConflict),
+    /// `tm <path>` from a terminal asked this window to show a path.
+    OpenPath(PathBuf),
     JobDone {
         job: JobId,
         out: Outcome,
@@ -110,6 +112,8 @@ pub struct App {
     pub want_focus: Option<(String, u8)>,
     /// The folder row a drag is hovering over (highlighted as a drop target).
     pub drop_over: Option<PathBuf>,
+    /// Keeps the command-line endpoint alive (and removes it on exit).
+    instance: Option<trailmix_instance::Handle>,
     /// `[offset, max offset, viewport]` of the left and right list, as the lists last reported.
     pub scroll_pos: [std::rc::Rc<std::cell::Cell<[f32; 3]>>; 2],
     scroll_drawn: [[f32; 3]; 2],
@@ -199,6 +203,7 @@ impl App {
             search: None,
             want_focus: None,
             drop_over: None,
+            instance: None,
             scroll_pos: Default::default(),
             scroll_drawn: Default::default(),
             keymap: Default::default(),
@@ -226,6 +231,7 @@ impl App {
         self.waker = Some(waker.clone());
         if self.watching {
             let tx = self.tx.clone();
+            let waker = waker.clone();
             match trailmix_watch::DirWatcher::new(move |dir| {
                 let _ = tx.send(Msg::DirChanged(dir));
                 waker();
@@ -237,6 +243,15 @@ impl App {
         }
         for fx in std::mem::take(&mut self.startup) {
             self.run(fx);
+        }
+        // Let `tm <path>` reach this window.
+        if let Some(dir) = self.config_path.parent() {
+            let (tx, waker) = (self.tx.clone(), waker.clone());
+            self.instance = trailmix_instance::start(dir, move |p| {
+                let _ = tx.send(Msg::OpenPath(p));
+                waker();
+            })
+            .ok();
         }
         // Plugins: manifests only. No plugin code runs until one of its commands does.
         let dir = self.plugins_dir();
@@ -476,6 +491,25 @@ impl App {
         }
     }
 
+    /// Shows a path someone asked for from outside (`tm <path>`): a folder opens in a new tab,
+    /// a file shows its folder with the file selected. Nothing is ever run.
+    pub fn open_external_path(&mut self, path: &std::path::Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let Ok(meta) = std::fs::metadata(&path) else {
+            self.notice = Some(format!("{} does not exist", path.display()));
+            return;
+        };
+        self.notice = None;
+        self.dispatch(Command::NewTab);
+        if meta.is_dir() {
+            self.dispatch(Command::Navigate(path));
+        } else if let Some(parent) = path.parent() {
+            self.dispatch(Command::Navigate(parent.to_path_buf()));
+            self.dispatch(Command::RevealAndSelect(path));
+        }
+        self.sync_watches();
+    }
+
     pub fn menu_pick(&mut self, action: MenuAction) {
         if action == MenuAction::Rename {
             self.menu = None;
@@ -660,6 +694,10 @@ impl App {
                     if let Some(j) = self.jobs.iter_mut().find(|j| j.id == job) {
                         j.progress = progress;
                     }
+                }
+                Msg::OpenPath(p) => {
+                    self.open_external_path(&p);
+                    changed = true;
                 }
                 Msg::JobConflict(c) => {
                     // One question at a time; a second job waits for its turn by queueing here.

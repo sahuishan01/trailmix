@@ -17,9 +17,27 @@ use rune::{AppSpec, Key, KeyEvent, Tx};
 use trailmix_explorer::{Command, Select};
 use trailmix_settings::Settings;
 
+/// The path given on the command line, if any (`trailmix <path>`).
+fn cli_path() -> Option<std::path::PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .find(|a| !a.to_string_lossy().starts_with('-'))
+        .map(std::path::PathBuf::from)
+}
+
 fn init() -> App {
     let settings = Settings::load(&config_path()).settings();
-    let app = App::new(home_dir(), settings);
+    let start = cli_path()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .map(|p| {
+            if p.is_dir() {
+                p
+            } else {
+                p.parent().map(Into::into).unwrap_or_else(home_dir)
+            }
+        })
+        .unwrap_or_else(home_dir);
+    let app = App::new(start, settings);
     // Before the window opens, so the first frame already carries it.
     app.apply_icon();
     app
@@ -114,6 +132,16 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
 }
 
 fn main() {
+    // Already running? Hand the path over and let that window show it.
+    if let Some(path) = cli_path() {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let cfg = config_path();
+        if let Some(dir) = cfg.parent()
+            && trailmix_instance::send(dir, &path).is_ok()
+        {
+            return;
+        }
+    }
     rune::run(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -534,6 +562,65 @@ mod tests {
             "OLD",
             "undo brings the replaced file back"
         );
+    }
+
+    fn tm_send(rt: &Runtime<App>, path: &std::path::Path) {
+        let cfg = rt.state.config_path.clone();
+        trailmix_instance::send(cfg.parent().unwrap(), path).expect("the window is listening");
+    }
+
+    #[test]
+    fn tm_path_opens_a_folder_in_a_new_tab_and_a_file_selects_it() {
+        let (mut rt, work) = ops_runtime();
+        let tabs = rt.state.explorer.tabs().len();
+        tm_send(&rt, &work.join("dst"));
+        for _ in 0..200 {
+            rt.state.drain();
+            if rt.state.explorer.tabs().len() > tabs {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(rt.state.explorer.tabs().len(), tabs + 1);
+        let dst = std::fs::canonicalize(work.join("dst")).unwrap();
+        assert_eq!(rt.state.explorer.active().path(), dst.as_path());
+        // A file: its folder opens with the file selected.
+        tm_send(&rt, &work.join("a.txt"));
+        for _ in 0..200 {
+            rt.state.drain();
+            if rt.state.explorer.tabs().len() > tabs + 1 && !rt.state.explorer.active().loading {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        rt.state.drain();
+        let work_c = std::fs::canonicalize(&work).unwrap();
+        assert_eq!(rt.state.explorer.active().path(), work_c.as_path());
+        assert_eq!(
+            rt.state.explorer.active().selected_paths(),
+            vec![work_c.join("a.txt")]
+        );
+    }
+
+    #[test]
+    fn tm_asking_for_a_missing_path_shows_a_message_not_a_tab() {
+        let (mut rt, work) = ops_runtime();
+        let tabs = rt.state.explorer.tabs().len();
+        tm_send(&rt, &work.join("nope"));
+        for _ in 0..200 {
+            rt.state.drain();
+            if rt.state.notice.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("does not exist"))
+        );
+        assert_eq!(rt.state.explorer.tabs().len(), tabs);
     }
 
     fn show_bulk(rt: &mut Runtime<App>) {

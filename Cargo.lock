@@ -4277,6 +4277,7 @@ dependencies = [
  "trailmix-core",
  "trailmix-explorer",
  "trailmix-icon",
+ "trailmix-instance",
  "trailmix-open",
  "trailmix-plugin",
  "trailmix-settings",
@@ -4292,6 +4293,13 @@ dependencies = [
  "jiff",
  "trailmix-core",
  "zip",
+]
+
+[[package]]
+name = "trailmix-cli"
+version = "0.0.1"
+dependencies = [
+ "trailmix-instance",
 ]
 
 [[package]]
@@ -4317,6 +4325,13 @@ name = "trailmix-icon"
 version = "0.0.1"
 dependencies = [
  "trailmix-theme",
+]
+
+[[package]]
+name = "trailmix-instance"
+version = "0.0.1"
+dependencies = [
+ "getrandom",
 ]
 
 [[package]]

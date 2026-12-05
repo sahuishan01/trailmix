@@ -21,4 +21,5 @@ trailmix-open.workspace = true
 trailmix-commands.workspace = true
 trailmix-plugin.workspace = true
 trailmix-icon.workspace = true
+trailmix-instance.workspace = true
 serde_json.workspace = true
