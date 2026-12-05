@@ -317,11 +317,27 @@ fn panes(s: &App, avail: f32) -> El {
                     } else {
                         c(&k.surface)
                     })
-                    .child(text(pane_title(tab_for(s, passive))).color(if focused {
-                        c(&k.accent)
-                    } else {
-                        c(&k.text_muted)
-                    })),
+                    .gap(8.0)
+                    .child(
+                        text(pane_title(tab_for(s, passive)))
+                            .color(if focused {
+                                c(&k.accent)
+                            } else {
+                                c(&k.text_muted)
+                            })
+                            .truncate()
+                            .grow(1.0),
+                    )
+                    .child(crate::overlays::chip(
+                        k,
+                        pk(s, passive, "pane-group"),
+                        &format!("Group: {}", tab_for(s, passive).group.label()),
+                        tab_for(s, passive).group != trailmix_core::group::GroupBy::None,
+                        move |s| {
+                            focus_pane(s, passive);
+                            s.run_command("view.group_next");
+                        },
+                    )),
             )
             .child(header(s, passive))
             .child(list(s, passive))
@@ -541,7 +557,7 @@ fn group_row(s: &App, label: &str, count: usize, collapsed: bool, passive: bool)
     let k = &s.theme.tokens;
     let name = label.to_string();
     row()
-        .key(format!("group-row-{label}"))
+        .key(pk(s, passive, &format!("group-row-{label}")))
         .role("heading")
         .label(label.to_string())
         .w_full()

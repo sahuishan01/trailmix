@@ -2,10 +2,12 @@
 
 use crate::app::{App, home_dir};
 use crate::view::c;
+use rune::tok::type_;
 use rune::{Cursor, El, ScrollSpec, col, el, row, text};
 use std::path::{Path, PathBuf};
 use trailmix_core::places::{Place, drives, standard_places};
 use trailmix_explorer::Command;
+use trailmix_theme::Tokens;
 
 pub const WIDTH: f32 = 176.0;
 const MAX_PINS: usize = 50;
@@ -56,7 +58,52 @@ impl App {
     }
 }
 
-fn entry(s: &App, key: String, label: &str, path: PathBuf, pinned: bool) -> El {
+#[derive(Clone, Copy, PartialEq)]
+enum Glyph {
+    Home,
+    Folder,
+    Drive,
+    Pin,
+}
+
+/// Small icons drawn from shapes, like the file icons, so they follow the theme.
+fn glyph(k: &Tokens, g: Glyph, active: bool) -> El {
+    let tone = if active {
+        c(&k.accent)
+    } else {
+        c(&k.text_muted)
+    };
+    match g {
+        Glyph::Folder | Glyph::Pin => col()
+            .size(16.0, 14.0)
+            .justify_end()
+            .child(el().size(7.0, 3.0).radius(1.5).fill(tone))
+            .child(el().size(16.0, 10.0).radius(2.5).fill(if g == Glyph::Pin {
+                tone
+            } else {
+                tone.alpha(0.55)
+            })),
+        Glyph::Home => col()
+            .size(16.0, 14.0)
+            .items_center()
+            .justify_end()
+            .child(el().size(6.0, 5.0).radius(1.0).fill(tone))
+            .child(el().size(14.0, 8.0).radius(2.0).fill(tone.alpha(0.55))),
+        Glyph::Drive => col().size(16.0, 14.0).justify_center().child(
+            row()
+                .size(16.0, 9.0)
+                .radius(2.5)
+                .fill(tone.alpha(0.55))
+                .items_center()
+                .justify_end()
+                .px(2.5)
+                .child(el().size(3.0, 3.0).radius(1.5).fill(tone)),
+        ),
+    }
+}
+
+fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
+    let pinned = g == Glyph::Pin;
     let k = &s.theme.tokens;
     let here = s.explorer.active().path() == path;
     let go = path.clone();
@@ -78,9 +125,10 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, pinned: bool) -> El {
         .focusable(true)
         .cursor(Cursor::Pointer)
         .on_press(move |s: &mut App| s.dispatch(Command::Navigate(go.clone())))
+        .child(glyph(k, g, here))
         .child(
             text(label.to_string())
-                .color(if here { c(&k.text) } else { c(&k.text_muted) })
+                .color(c(&k.text))
                 .truncate()
                 .grow(1.0),
         );
@@ -105,41 +153,53 @@ pub fn sidebar(s: &App) -> El {
         return el().key("sidebar-none");
     }
     let k = &s.theme.tokens;
-    let head = |t: &str| text(t.to_string()).color(c(&k.text_muted)).px(8.0);
-    let mut body = col().w_full().gap(2.0).px(6.0).py(8.0);
+    // Section headings: small, uppercase, muted, with room above, so they read as labels
+    // and not as rows.
+    let head = |t: &str, first: bool| {
+        col()
+            .w_full()
+            .px(8.0)
+            .pt(if first { 4.0 } else { 14.0 })
+            .pb(4.0)
+            .child(
+                text(t.to_uppercase())
+                    .font(type_::SECTION)
+                    .color(c(&k.text_muted).alpha(0.8)),
+            )
+    };
+    let mut body = col().w_full().gap(1.0).px(6.0).py(6.0);
     if !s.settings.favorites.is_empty() {
-        body = body.child(head("Pinned"));
+        body = body.child(head("Pinned", true));
         for (i, p) in s.settings.favorites.iter().enumerate() {
             let name = p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| p.display().to_string());
-            body = body.child(entry(s, format!("pin-{i}"), &name, p.clone(), true));
+            body = body.child(entry(s, format!("pin-{i}"), &name, p.clone(), Glyph::Pin));
         }
     }
-    body = body.child(head("Places"));
+    body = body.child(head("Places", s.settings.favorites.is_empty()));
     let (places, drive): (Vec<&Place>, Vec<&Place>) = s
         .places
         .iter()
         .partition(|p| p.path.starts_with(home_dir()));
     for (i, p) in places.iter().enumerate() {
-        body = body.child(entry(
-            s,
-            format!("place-{i}"),
-            &p.name,
-            p.path.clone(),
-            false,
-        ));
+        let g = if p.path == home_dir() {
+            Glyph::Home
+        } else {
+            Glyph::Folder
+        };
+        body = body.child(entry(s, format!("place-{i}"), &p.name, p.path.clone(), g));
     }
     if !drive.is_empty() {
-        body = body.child(head("Drives"));
+        body = body.child(head("Drives", false));
         for (i, p) in drive.iter().enumerate() {
             body = body.child(entry(
                 s,
                 format!("drive-{i}"),
                 &p.name,
                 p.path.clone(),
-                false,
+                Glyph::Drive,
             ));
         }
     }

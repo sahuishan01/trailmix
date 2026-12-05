@@ -309,6 +309,8 @@ fn main() {
             ("preview", |s| {
                 s.theme = trailmix_theme::Theme::dark();
                 s.settings.show_preview = true;
+                s.settings.favorites = vec![app::demo_dir().join("src")];
+                s.refresh_places();
                 let d = app::demo_dir();
                 s.show_sync(d.clone());
                 s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
@@ -2051,6 +2053,40 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         (rt, work)
+    }
+
+    #[test]
+    fn group_headings_fold_in_the_second_pane_too() {
+        use trailmix_core::group::GroupBy;
+        let (mut rt, _work) = split_with_dst_on_the_left();
+        rt.state.dispatch(Command::SetGroup(GroupBy::Kind));
+        rt.state.dispatch(Command::SwapPane);
+        rt.state.dispatch(Command::SetGroup(GroupBy::Kind));
+        rt.state.dispatch(Command::SwapPane);
+        idle(&mut rt);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        // Each pane has its own Group button.
+        assert!(rt.find("pane-group").is_some() && rt.find("p-pane-group").is_some());
+        // The passive pane (original folder) shows a.txt and b.txt under "Documents".
+        let before = rt.state.explorer.partner().unwrap().display_len();
+        click(&mut rt, "p-group-Documents");
+        let after = rt.state.explorer.active().display_len();
+        assert!(
+            after < before,
+            "{before} -> {after}: the clicked pane folded"
+        );
+        assert_eq!(
+            rt.state
+                .explorer
+                .partner()
+                .unwrap()
+                .path()
+                .file_name()
+                .unwrap(),
+            "dst"
+        );
     }
 
     #[test]
