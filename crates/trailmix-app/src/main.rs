@@ -592,6 +592,46 @@ mod tests {
     }
 
     #[test]
+    fn files_dropped_on_the_list_or_a_folder_row_are_copied_or_moved_there() {
+        let (mut rt, work) = ops_runtime();
+        let out = work.parent().unwrap().join("outside");
+        std::fs::create_dir_all(&out).unwrap();
+        for n in ["x.txt", "y.txt", "z.txt"] {
+            std::fs::write(out.join(n), n).unwrap();
+        }
+        // Onto empty space in the list: copied into this folder.
+        rt.drop_files(vec![out.join("x.txt")], Some((500.0, 560.0)));
+        rt.frame(1.0 / 60.0);
+        idle(&mut rt);
+        assert!(work.join("x.txt").exists() && out.join("x.txt").exists());
+        // Onto a folder row: lands inside that folder, and Shift (move) removes the source.
+        let key = format!("{:x}", entry_id(&rt, "dst").0);
+        let (x, y) = rt.find(&key).expect("row for dst");
+        rt.drop_files_with(
+            vec![out.join("y.txt")],
+            Some((x, y)),
+            rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+            rune::DragOperations::default()
+                .with(rune::DragOperation::Copy)
+                .with(rune::DragOperation::Move),
+            Some(rune::DragOperation::Move),
+        );
+        rt.frame(1.0 / 60.0);
+        idle(&mut rt);
+        assert!(work.join("dst/y.txt").exists());
+        assert!(!out.join("y.txt").exists(), "a move takes the source");
+        assert!(!work.join("y.txt").exists());
+        // Dropping a file on the folder it already lives in changes nothing.
+        rt.drop_files(vec![work.join("a.txt")], Some((500.0, 560.0)));
+        rt.frame(1.0 / 60.0);
+        idle(&mut rt);
+        assert!(!work.join("a (2).txt").exists() && !work.join("a.txt (2)").exists());
+    }
+
+    #[test]
     fn the_toolbar_plus_button_opens_the_folder_menu() {
         let (mut rt, _work) = ops_runtime();
         click(&mut rt, "new");

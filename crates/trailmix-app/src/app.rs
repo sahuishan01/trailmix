@@ -108,6 +108,8 @@ pub struct App {
     pub search: Option<crate::find::SearchUi>,
     /// A control `poll` should focus as soon as it exists in the tree.
     pub want_focus: Option<(String, u8)>,
+    /// The folder row a drag is hovering over (highlighted as a drop target).
+    pub drop_over: Option<PathBuf>,
     pub keymap: trailmix_commands::Keymap,
     pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
     pub overlays: crate::commands::Overlays,
@@ -193,6 +195,7 @@ impl App {
             plugin_problems: Vec::new(),
             search: None,
             want_focus: None,
+            drop_over: None,
             keymap: Default::default(),
             extra_commands: Vec::new(),
             overlays: Default::default(),
@@ -435,6 +438,28 @@ impl App {
         if let Some(m) = self.menu.as_mut() {
             m.sub_open = !m.sub_open;
         }
+    }
+
+    /// Files arrived by drag and drop (from a pane, another app or a desktop folder): copy or
+    /// move them into `dest`. Dropping onto the folder they already live in, or a folder onto
+    /// itself or into its own subtree, does nothing.
+    pub fn drop_into(&mut self, dest: PathBuf, files: &[PathBuf], mv: bool) {
+        let sources: Vec<PathBuf> = files
+            .iter()
+            .filter(|f| f.parent() != Some(dest.as_path()) && !dest.starts_with(f))
+            .cloned()
+            .collect();
+        if sources.is_empty() {
+            return;
+        }
+        self.notice = None;
+        self.info = None;
+        self.run(Effect::Paste {
+            sources,
+            dest,
+            cut: mv,
+        });
+        self.sync_watches();
     }
 
     pub fn menu_pick(&mut self, action: MenuAction) {

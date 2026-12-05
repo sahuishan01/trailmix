@@ -400,6 +400,11 @@ fn list(s: &App, passive: bool) -> El {
             focus_pane(s, passive);
             s.open_menu(press.x, press.y, Target::Background)
         })
+        .on_drop_files(move |s: &mut App, files, tx: &mut Tx| {
+            let dest = tab_for(s, passive).path().to_path_buf();
+            let mv = tx.drop_operation() == Some(rune::DragOperation::Move);
+            s.drop_into(dest, files, mv);
+        })
         .child(body)
 }
 
@@ -436,7 +441,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
         trailmix_core::kind::category_of_name(&e.name)
     };
     let marker = crate::icons::icon(k, category);
-    row()
+    let r = row()
         .key(pk(s, passive, &format!("row-{:x}", id.0)))
         .role("row")
         .label(e.name.clone())
@@ -444,7 +449,9 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
         .h(ROW_H)
         .px(8.0)
         .items_center()
-        .fill(if selected {
+        .fill(if s.drop_over.as_deref() == Some(e.path.as_path()) {
+            c(&k.accent).alpha(0.28)
+        } else if selected {
             c(&k.selection)
         } else {
             Color::TRANSPARENT
@@ -457,6 +464,22 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
         .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
             focus_pane(s, passive);
             s.open_menu(press.x, press.y, Target::Entry(id))
+        })
+        .drag_out(move |s: &App| {
+            // Drag the whole selection when this row is part of it, otherwise just this row.
+            let t = tab_for(s, passive);
+            let picked = if t.selection.contains(&id) {
+                t.selected_paths()
+            } else {
+                t.visible()
+                    .filter(|e| e.id == id)
+                    .map(|e| e.path.clone())
+                    .collect()
+            };
+            let item = picked
+                .into_iter()
+                .fold(rune::DragItem::new(), |i, p| i.file(p));
+            (!item.is_empty()).then(|| item.allow_move().within_app())
         })
         .on_double_press(move |s: &mut App| {
             focus_pane(s, passive);
@@ -480,7 +503,24 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
             el().w(DATE_W)
                 .px(8.0)
                 .child(text(format_time(e.modified)).color(c(&k.text_muted))),
-        )
+        );
+    if !is_dir {
+        return r;
+    }
+    // A folder row takes drops into that folder (the innermost target wins over the pane's).
+    let (dest, over) = (e.path.clone(), e.path.clone());
+    r.on_drop_files(move |s: &mut App, files, tx: &mut Tx| {
+        s.drop_over = None;
+        let mv = tx.drop_operation() == Some(rune::DragOperation::Move);
+        s.drop_into(dest.clone(), files, mv);
+    })
+    .on_drop_hover(move |s: &mut App, on, _: &mut Tx| {
+        if on {
+            s.drop_over = Some(over.clone());
+        } else if s.drop_over.as_deref() == Some(over.as_path()) {
+            s.drop_over = None;
+        }
+    })
 }
 
 /// The name, or the rename box when this entry is being renamed.
