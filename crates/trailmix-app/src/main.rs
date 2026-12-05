@@ -32,8 +32,12 @@ fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     // The address bar owns the keyboard while it is being edited.
     if s.menu.is_some() {
         // An open menu owns the keyboard: Escape closes it, nothing leaks through to the list.
-        if ev.key == Key::Escape {
-            s.close_menu();
+        match ev.key {
+            Key::Escape => s.close_menu(),
+            Key::Down => s.menu_move(1),
+            Key::Up => s.menu_move(-1),
+            Key::Enter => s.menu_activate(),
+            _ => {}
         }
         return true;
     }
@@ -45,6 +49,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return false;
     }
     let m = ev.mods;
+    if ev.key == Key::Function(10) && m.shift {
+        s.open_menu_at_selection();
+        return true;
+    }
     let cmd = match &ev.key {
         Key::Down => Command::Select(Select::Move {
             delta: 1,
@@ -723,5 +731,37 @@ mod tests {
         assert_eq!(p.details.size, 2);
         rt.state.close_properties();
         assert!(rt.state.props.is_none());
+    }
+
+    #[test]
+    fn the_menu_works_from_the_keyboard() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.open_menu_at_selection();
+        let first = rt.state.menu.as_ref().unwrap().hot.expect("highlight");
+        rt.state.menu_move(1);
+        assert_ne!(rt.state.menu.as_ref().unwrap().hot, Some(first));
+        rt.state.menu_move(-1);
+        assert_eq!(rt.state.menu.as_ref().unwrap().hot, Some(first));
+        // Walk to Copy as path and run it.
+        for _ in 0..20 {
+            let m = rt.state.menu.as_ref().unwrap();
+            if matches!(
+                m.items[m.hot.unwrap()],
+                trailmix_explorer::menu::MenuItem::Action {
+                    action: trailmix_explorer::menu::MenuAction::CopyPath,
+                    ..
+                }
+            ) {
+                break;
+            }
+            rt.state.menu_move(1);
+        }
+        rt.state.menu_activate();
+        assert!(rt.state.menu.is_none());
+        assert_eq!(
+            rt.state.take_clipboard().as_deref(),
+            Some(work.join("a.txt").to_string_lossy().as_ref())
+        );
     }
 }

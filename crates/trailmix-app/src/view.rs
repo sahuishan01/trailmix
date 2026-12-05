@@ -620,7 +620,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                         s.menu_pick(a)
                     }
                 };
-                rows.push(menu_row(
+                let mut r = menu_row(
                     k,
                     key,
                     label,
@@ -629,7 +629,11 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                     *danger,
                     a == MenuAction::OpenWith,
                     on,
-                ));
+                );
+                if m.hot == Some(i) {
+                    r = r.fill(c(&k.border));
+                }
+                rows.push(r);
                 cursor += MENU_ROW;
             }
         }

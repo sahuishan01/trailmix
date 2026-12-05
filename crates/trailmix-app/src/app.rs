@@ -63,6 +63,8 @@ pub struct MenuState {
     pub chooser: bool,
     pub sub_open: bool,
     pub target: Option<PathBuf>,
+    /// Keyboard highlight: index into `items`.
+    pub hot: Option<usize>,
 }
 
 /// The Properties panel.
@@ -318,7 +320,49 @@ impl App {
             chooser: caps.chooser,
             sub_open: false,
             target: single_file,
+            hot: None,
         });
+    }
+
+    /// Opens the menu from the keyboard, next to the top of the list.
+    pub fn open_menu_at_selection(&mut self) {
+        let target = match self.explorer.active().selected_paths().first() {
+            Some(p) => Target::Entry(trailmix_core::EntryId::of(p)),
+            None => Target::Background,
+        };
+        self.open_menu(120.0, 170.0, target);
+        self.menu_move(1);
+    }
+
+    /// Moves the keyboard highlight to the next/previous enabled item, wrapping.
+    pub fn menu_move(&mut self, delta: i32) {
+        let Some(m) = self.menu.as_mut() else { return };
+        let ok = |i: usize| matches!(m.items[i], MenuItem::Action { enabled: true, .. });
+        let n = m.items.len() as i32;
+        let mut i = m.hot.map_or(if delta > 0 { -1 } else { n }, |h| h as i32);
+        for _ in 0..n {
+            i = (i + delta).rem_euclid(n);
+            if ok(i as usize) {
+                m.hot = Some(i as usize);
+                return;
+            }
+        }
+    }
+
+    /// Runs the highlighted item.
+    pub fn menu_activate(&mut self) {
+        let Some(MenuItem::Action { action, .. }) = self
+            .menu
+            .as_ref()
+            .and_then(|m| m.hot.map(|h| m.items[h].clone()))
+        else {
+            return;
+        };
+        if action == MenuAction::OpenWith {
+            self.toggle_open_with();
+        } else {
+            self.menu_pick(action);
+        }
     }
 
     pub fn close_menu(&mut self) {
