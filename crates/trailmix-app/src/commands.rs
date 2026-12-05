@@ -23,6 +23,8 @@ pub struct Palette {
     pub query: TextEdit,
     pub items: Vec<PaletteItem>,
     pub sel: usize,
+    /// The query `items` was computed for.
+    pub shown_query: String,
 }
 
 pub struct SettingsUi {
@@ -149,6 +151,7 @@ impl App {
             query: TextEdit::new(""),
             items: Vec::new(),
             sel: 0,
+            shown_query: String::new(),
         });
         self.palette_refresh();
     }
@@ -171,6 +174,7 @@ impl App {
             return;
         };
         let q = p.query.text.clone();
+        let _ = &p;
         let mut all: Vec<(&str, String)> = BUILTIN
             .iter()
             .map(|c| (c.id, c.title.to_string()))
@@ -204,7 +208,27 @@ impl App {
         if let Some(p) = self.overlays.palette.as_mut() {
             p.sel = p.sel.min(items.len().saturating_sub(1));
             p.items = items;
+            p.shown_query = q;
         }
+    }
+
+    /// Called every frame: keeps results in step with what has been typed.
+    pub fn sync_overlays(&mut self) -> bool {
+        let mut changed = false;
+        let stale = self
+            .overlays
+            .palette
+            .as_ref()
+            .is_some_and(|p| p.query.text != p.shown_query);
+        if stale {
+            if let Some(p) = self.overlays.palette.as_mut() {
+                p.shown_query = p.query.text.clone();
+                p.sel = 0;
+            }
+            self.palette_refresh();
+            changed = true;
+        }
+        self.sync_search() || changed
     }
 
     pub fn palette_move(&mut self, delta: i32) {

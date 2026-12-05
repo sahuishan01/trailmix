@@ -34,6 +34,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .fill(c(&k.bg))
         .child(tab_bar(s))
         .child(toolbar(s))
+        .child(crate::overlays::search_bar(s))
+        .child(crate::overlays::search_results(s))
         .child(header(s))
         .child(conflict_banner(s))
         .child(properties_panel(s))
@@ -475,7 +477,8 @@ fn job_panel(s: &App) -> El {
 fn status_bar(s: &App) -> El {
     let k = &s.theme.tokens;
     let t = s.explorer.active();
-    let mut msg = format!("{} items", t.visible_len());
+    let n = t.visible_len();
+    let mut msg = format!("{n} item{}", if n == 1 { "" } else { "s" });
     if !t.selection.is_empty() {
         msg.push_str(&format!("  ·  {} selected", t.selection.len()));
     }

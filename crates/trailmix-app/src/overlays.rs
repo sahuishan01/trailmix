@@ -300,3 +300,113 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         .modal(true, |s: &mut App| s.close_settings())
         .child(panel)
 }
+
+// ---- search
+
+/// The bar under the toolbar. Empty (and free) while search is closed.
+pub fn search_bar(s: &App) -> El {
+    let Some(f) = &s.search else { return el() };
+    let k = &s.theme.tokens;
+    let status = if f.running {
+        "Searching…".to_string()
+    } else if let Some(end) = &f.end {
+        match (f.hits.len(), end.truncated) {
+            (0, _) => "No matches".to_string(),
+            (n, true) => format!("{n}+ matches (narrow the search)"),
+            (n, false) => format!("{n} match{}", if n == 1 { "" } else { "es" }),
+        }
+    } else {
+        String::new()
+    };
+    row()
+        .w_full()
+        .h(40.0)
+        .px(8.0)
+        .gap(8.0)
+        .items_center()
+        .fill(c(&k.surface))
+        .child(text("Search").color(c(&k.text_muted)))
+        .child(
+            text_input(&f.query, type_::BODY)
+                .key("search-input")
+                .label("Search")
+                .single_line()
+                .autofocus()
+                .grow(1.0)
+                .on_edit(|s: &mut App| &mut s.search.as_mut().expect("search open").query)
+                .on_input_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                    if ev.key == Key::Escape {
+                        s.close_search();
+                        return true;
+                    }
+                    false
+                })
+                .on_submit(|s: &mut App, _| s.open_hit(0)),
+        )
+        .child(chip(
+            k,
+            "search-deep".into(),
+            "Include subfolders",
+            f.deep,
+            {
+                let deep = f.deep;
+                move |s| s.set_search_deep(!deep)
+            },
+        ))
+        .child(text(status).color(c(&k.text_muted)))
+        .child(chip(k, "search-close".into(), "Close", false, |s| {
+            s.close_search()
+        }))
+}
+
+const HIT_ROW: f32 = 30.0;
+
+/// Matches from the subfolder walk, shown over the list.
+pub fn search_results(s: &App) -> El {
+    let Some(f) = &s.search else { return el() };
+    if !f.deep || (f.hits.is_empty() && !f.running) {
+        return el();
+    }
+    let k = &s.theme.tokens;
+    let mut list = col().w_full().padding(4.0);
+    for (i, h) in f.hits.iter().enumerate() {
+        let name = h
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let place = h
+            .path
+            .parent()
+            .and_then(|p| p.strip_prefix(&f.root).ok())
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        list = list.child(
+            row()
+                .key(format!("hit-{i}"))
+                .role("option")
+                .label(name.clone())
+                .w_full()
+                .h(HIT_ROW)
+                .px(10.0)
+                .gap(10.0)
+                .radius(5.0)
+                .items_center()
+                .focusable(true)
+                .on_press(move |s: &mut App| s.open_hit(i))
+                .child(text(if h.is_dir { "▸" } else { " " }).color(c(&k.accent)))
+                .child(text(name).color(c(&k.text)))
+                .child(text(place).color(c(&k.text_muted))),
+        );
+    }
+    col()
+        .key("search-results")
+        .w_full()
+        .h((HIT_ROW * 8.0 + 8.0).min(HIT_ROW * f.hits.len().max(1) as f32 + 8.0))
+        .fill(c(&k.surface))
+        .border(1.0, c(&k.border))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(list)
+}

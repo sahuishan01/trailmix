@@ -4,6 +4,7 @@
 
 mod app;
 mod commands;
+mod find;
 mod jobs;
 mod overlays;
 mod view;
@@ -19,7 +20,7 @@ fn init() -> App {
 }
 
 fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
-    let changed = s.drain();
+    let changed = s.drain() | s.sync_overlays();
     // Copy as path: the clipboard is only reachable from a handler or poll, which has a `Tx`.
     match s.take_clipboard() {
         Some(text) => {
@@ -46,6 +47,10 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
             Key::Enter => s.menu_activate(),
             _ => {}
         }
+        return true;
+    }
+    if s.search.is_some() && ev.key == Key::Escape {
+        s.close_search();
         return true;
     }
     if s.props.is_some() && ev.key == Key::Escape {
@@ -167,6 +172,27 @@ fn main() {
                 s.show_sync(app::demo_dir());
                 s.open_settings();
                 s.start_recording("file.paste");
+            }),
+            ("search", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                let d = app::demo_dir();
+                std::fs::create_dir_all(d.join("notes/old")).ok();
+                std::fs::write(d.join("notes/old/report-draft.txt"), "x").ok();
+                std::fs::write(d.join("photos/report-cover.png"), "x").ok();
+                s.show_sync(d);
+                s.begin_search();
+                if let Some(f) = s.search.as_mut() {
+                    f.query = rune::TextEdit::new("report");
+                    f.deep = true;
+                }
+                s.sync_search();
+                for _ in 0..200 {
+                    s.drain();
+                    if s.search.as_ref().is_some_and(|f| f.end.is_some()) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
             }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
@@ -921,5 +947,102 @@ mod tests {
         let saved = Settings::load(&config_path()).settings();
         assert_eq!(saved.theme, "trailmix-light");
         assert!(saved.show_hidden_files);
+    }
+
+    // ---- search
+
+    fn type_search(rt: &mut Runtime<App>, q: &str) {
+        rt.state.begin_search();
+        rt.state.search.as_mut().unwrap().query = rune::TextEdit::new(q);
+        rt.state.sync_overlays();
+    }
+
+    fn wait_search(rt: &mut Runtime<App>) {
+        for _ in 0..400 {
+            rt.state.drain();
+            if rt.state.search.as_ref().is_some_and(|f| f.end.is_some()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("search did not finish");
+    }
+
+    #[test]
+    fn typing_in_search_narrows_the_folder_and_closing_restores_it() {
+        isolate_config();
+        let (mut rt, _work) = ops_runtime();
+        let all = names(&rt);
+        assert!(all.len() >= 3);
+        type_search(&mut rt, "a.t");
+        assert_eq!(names(&rt), ["a.txt"]);
+        rt.state.close_search();
+        assert_eq!(names(&rt), all);
+    }
+
+    #[test]
+    fn the_shortcut_opens_search_and_escape_closes_it() {
+        isolate_config();
+        let (mut rt, _work) = ops_runtime();
+        assert!(handle_key(&mut rt.state, &cmd_key('f', false)));
+        assert!(rt.state.search.is_some());
+        let esc = KeyEvent {
+            key: Key::Escape,
+            mods: Default::default(),
+        };
+        assert!(handle_key(&mut rt.state, &esc));
+        assert!(rt.state.search.is_none());
+    }
+
+    #[test]
+    fn subfolder_search_lists_matches_and_opening_one_shows_it_selected() {
+        isolate_config();
+        let (mut rt, work) = ops_runtime();
+        std::fs::create_dir_all(work.join("dst/inner")).unwrap();
+        std::fs::write(work.join("dst/inner/needle.txt"), "n").unwrap();
+        rt.state.begin_search();
+        rt.state.set_search_deep(true);
+        rt.state.search.as_mut().unwrap().query = rune::TextEdit::new("needle");
+        rt.state.sync_overlays();
+        wait_search(&mut rt);
+        let hits = rt.state.search.as_ref().unwrap().hits.clone();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, work.join("dst/inner/needle.txt"));
+        rt.state.open_hit(0);
+        idle(&mut rt);
+        assert!(rt.state.search.is_none());
+        assert_eq!(rt.state.explorer.active().path(), work.join("dst/inner"));
+        assert_eq!(
+            rt.state.explorer.active().selected_paths(),
+            vec![work.join("dst/inner/needle.txt")]
+        );
+    }
+
+    #[test]
+    fn a_stale_search_result_is_ignored() {
+        isolate_config();
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("dst/zzz.txt"), "z").unwrap();
+        rt.state.begin_search();
+        rt.state.set_search_deep(true);
+        rt.state.search.as_mut().unwrap().query = rune::TextEdit::new("zzz");
+        rt.state.sync_overlays();
+        let old = rt.state.search.as_ref().unwrap().token;
+        rt.state.search.as_mut().unwrap().query = rune::TextEdit::new("a.txt");
+        rt.state.sync_overlays();
+        rt.state.search_batch(
+            old,
+            vec![trailmix_core::search::Hit {
+                path: work.join("dst/zzz.txt"),
+                is_dir: false,
+            }],
+        );
+        wait_search(&mut rt);
+        let hits = &rt.state.search.as_ref().unwrap().hits;
+        assert!(
+            hits.iter()
+                .all(|h| h.path.file_name().unwrap() != "zzz.txt"),
+            "{hits:?}"
+        );
     }
 }

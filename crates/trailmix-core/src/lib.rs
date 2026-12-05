@@ -9,3 +9,4 @@ pub use sort::{SortDir, SortKey, SortSpec, compare_entries, sort_entries};
 pub mod fmt;
 pub mod ops;
 pub mod props;
+pub mod search;

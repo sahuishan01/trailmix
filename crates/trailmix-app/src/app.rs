@@ -50,6 +50,14 @@ pub enum Msg {
         token: u64,
         details: Details,
     },
+    SearchBatch {
+        token: u64,
+        hits: Vec<trailmix_core::search::Hit>,
+    },
+    SearchDone {
+        token: u64,
+        end: trailmix_core::search::SearchEnd,
+    },
 }
 
 /// The open right-click menu.
@@ -92,6 +100,7 @@ pub struct App {
     /// A calm message ("Copied path"), shown in the status bar.
     pub info: Option<String>,
     pub menu: Option<MenuState>,
+    pub search: Option<crate::find::SearchUi>,
     pub keymap: trailmix_commands::Keymap,
     pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
     pub overlays: crate::commands::Overlays,
@@ -104,9 +113,9 @@ pub struct App {
     watching: bool,
     watched: std::collections::HashSet<PathBuf>,
     next_job: JobId,
-    tx: Sender<Msg>,
+    pub(crate) tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    waker: Option<Waker>,
+    pub(crate) waker: Option<Waker>,
     startup: Vec<Effect>,
 }
 
@@ -164,6 +173,7 @@ impl App {
             notice: None,
             info: None,
             menu: None,
+            search: None,
             keymap: Default::default(),
             extra_commands: Vec::new(),
             overlays: Default::default(),
@@ -586,6 +596,8 @@ impl App {
                         p.details = details;
                     }
                 }
+                Msg::SearchBatch { token, hits } => self.search_batch(token, hits),
+                Msg::SearchDone { token, end } => self.search_done(token, end),
                 Msg::DirChanged(dir) => {
                     for fx in self.explorer.refresh_dirs(&[dir]) {
                         self.run(fx);
@@ -621,8 +633,6 @@ impl App {
             self.dispatch(Command::RevealAndSelect(path));
         }
     }
-
-    pub fn begin_search(&mut self) {}
 
     pub fn toggle_theme(&mut self) {
         let next = if self.theme.dark {
