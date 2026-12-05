@@ -193,6 +193,7 @@ cmds! {
     ("view.sort_modified", "Sort by date modified", []),
     ("app.check_updates", "Check for updates", []),
     ("app.install_update", "Install the available update", []),
+    ("view.grid", "Switch between list and thumbnail grid", ["Alt+G"]),
     ("view.preview", "Show or hide the preview pane", ["Alt+P"]),
     ("view.sidebar", "Show or hide the sidebar", ["Mod+B"]),
     ("view.glass", "Glass effect: on or off", []),

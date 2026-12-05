@@ -17,6 +17,8 @@ pub struct FolderView {
     pub sort: Option<(String, bool)>,
     /// Group id when the user chose grouping in this folder.
     pub group: Option<String>,
+    /// `"list"` or `"grid"` when the user chose one in this folder.
+    pub mode: Option<String>,
     /// Order of the last change, for dropping the oldest.
     pub stamp: u64,
 }
@@ -71,7 +73,7 @@ impl FolderViews {
         let v = self.folders.entry(key(folder)).or_default();
         f(v);
         v.stamp = stamp;
-        if v.sort.is_none() && v.group.is_none() {
+        if v.sort.is_none() && v.group.is_none() && v.mode.is_none() {
             self.folders.remove(&key(folder));
         }
         while self.folders.len() > MAX_FOLDERS {
@@ -93,6 +95,10 @@ impl FolderViews {
 
     pub fn set_group(&mut self, folder: &Path, group: Option<String>) {
         self.edit(folder, |v| v.group = group);
+    }
+
+    pub fn set_mode(&mut self, folder: &Path, mode: Option<String>) {
+        self.edit(folder, |v| v.mode = mode);
     }
 
     /// Back to the global defaults for this folder.

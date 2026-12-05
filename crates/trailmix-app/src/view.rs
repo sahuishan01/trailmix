@@ -43,6 +43,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.caption_color(c(&k.text_primary));
     let insets = cx.chrome_insets();
     s.win_size.set([window.0, window.1]);
+    s.ui_scale.set(cx.env().scale.max(1.0));
     match s.settings.animation_speed {
         v if v <= 0.0 => cx.reduced_motion(true),
         v => cx.time_scale(v.clamp(0.25, 10.0)),
@@ -281,7 +282,7 @@ fn address(s: &App) -> El {
 }
 
 /// The tab a pane shows: the focused one, or (passive) the other half of the split.
-fn tab_for(s: &App, passive: bool) -> &trailmix_explorer::Tab {
+pub(crate) fn tab_for(s: &App, passive: bool) -> &trailmix_explorer::Tab {
     if passive {
         s.explorer.partner().unwrap_or_else(|| s.explorer.active())
     } else {
@@ -305,7 +306,7 @@ fn pane_title(t: &trailmix_explorer::Tab) -> String {
 
 /// Element keys follow the pane's side of the screen, not its focus, so focus moving between
 /// panes never changes an element's identity (which would redraw it and drop hover state).
-fn pk(s: &App, passive: bool, key: &str) -> String {
+pub(crate) fn pk(s: &App, passive: bool, key: &str) -> String {
     let right = s.explorer.partner().is_some()
         && passive != (s.explorer.partner_index() < Some(s.explorer.active_index()));
     if right {
@@ -416,6 +417,9 @@ fn sort_arrow(s: &App, passive: bool, key: SortKey) -> &'static str {
 }
 
 fn header(s: &App, passive: bool) -> El {
+    if s.grid_for(tab_for(s, passive).path()) {
+        return el();
+    }
     let k = &s.theme.tokens;
     let cell = |key: &'static str, label: &str, sk: SortKey, w: Option<f32>, right: bool| {
         let e = el()
@@ -478,6 +482,8 @@ fn list(s: &App, passive: bool) -> El {
             .w_full()
             .padding(24.0)
             .child(text("This folder is empty").color(c(&k.text_secondary)))
+    } else if s.grid_for(t.path()) {
+        crate::grid::grid(s, passive)
     } else {
         col()
             .key(pk(s, passive, "rows"))
@@ -675,36 +681,6 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 Color::TRANSPARENT
             },
         )
-        .focusable(true)
-        .on_press(move |s: &mut App| {
-            focus_pane(s, passive);
-            s.dispatch(Command::Select(Select::Only(id)))
-        })
-        .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
-            focus_pane(s, passive);
-            s.open_menu(press.x, press.y, Target::Entry(id))
-        })
-        .drag_out(move |s: &App| {
-            // Drag the whole selection when this row is part of it, otherwise just this row.
-            let t = tab_for(s, passive);
-            let picked = if t.selection.contains(&id) {
-                t.selected_paths()
-            } else {
-                t.visible()
-                    .filter(|e| e.id == id)
-                    .map(|e| e.path.clone())
-                    .collect()
-            };
-            let item = picked
-                .into_iter()
-                .fold(rune::DragItem::new(), |i, p| i.file(p));
-            (!item.is_empty()).then(|| item.allow_move().within_app())
-        })
-        .on_double_press(move |s: &mut App| {
-            focus_pane(s, passive);
-            s.dispatch(Command::Select(Select::Only(id)));
-            s.dispatch(Command::OpenFocused);
-        })
         .child(
             row()
                 .grow(1.0)
@@ -742,11 +718,50 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                     12.0,
                 )),
         );
+    let r = entry_events(r, passive, id);
     if !is_dir {
         return r;
     }
-    // A folder row takes drops into that folder (the innermost target wins over the pane's).
-    let (dest, over) = (e.path.clone(), e.path.clone());
+    folder_drop_target(r, e.path.clone())
+}
+
+/// Press, right-click, drag-out and double-click behaviour shared by list rows and grid tiles.
+pub(crate) fn entry_events(r: El, passive: bool, id: trailmix_core::EntryId) -> El {
+    r.focusable(true)
+        .on_press(move |s: &mut App| {
+            focus_pane(s, passive);
+            s.dispatch(Command::Select(Select::Only(id)))
+        })
+        .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
+            focus_pane(s, passive);
+            s.open_menu(press.x, press.y, Target::Entry(id))
+        })
+        .drag_out(move |s: &App| {
+            // Drag the whole selection when this row is part of it, otherwise just this row.
+            let t = tab_for(s, passive);
+            let picked = if t.selection.contains(&id) {
+                t.selected_paths()
+            } else {
+                t.visible()
+                    .filter(|e| e.id == id)
+                    .map(|e| e.path.clone())
+                    .collect()
+            };
+            let item = picked
+                .into_iter()
+                .fold(rune::DragItem::new(), |i, p| i.file(p));
+            (!item.is_empty()).then(|| item.allow_move().within_app())
+        })
+        .on_double_press(move |s: &mut App| {
+            focus_pane(s, passive);
+            s.dispatch(Command::Select(Select::Only(id)));
+            s.dispatch(Command::OpenFocused);
+        })
+}
+
+/// A folder takes drops into itself (the innermost target wins over the pane's).
+pub(crate) fn folder_drop_target(r: El, path: std::path::PathBuf) -> El {
+    let (dest, over) = (path.clone(), path);
     r.on_drop_files(move |s: &mut App, files, tx: &mut Tx| {
         s.drop_over = None;
         let mv = tx.drop_operation() == Some(rune::DragOperation::Move);

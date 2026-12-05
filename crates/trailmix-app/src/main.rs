@@ -10,6 +10,7 @@ mod commands;
 mod find;
 mod folder_view;
 mod glass;
+mod grid;
 mod icons;
 mod jobs;
 mod overlays;
@@ -142,9 +143,13 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
     let m = ev.mods;
     // Moving through the list is fixed (not rebindable) and only applies to unmodified arrows.
     if !m.alt && !m.ctrl && !m.cmd {
+        let grid = s.grid_for(s.explorer.active().path());
+        let cols = grid::columns(s, false) as i32;
         let delta = match ev.key {
-            Key::Down => Some(1),
-            Key::Up => Some(-1),
+            Key::Down => Some(if grid { cols } else { 1 }),
+            Key::Up => Some(if grid { -cols } else { -1 }),
+            Key::Right if grid => Some(1),
+            Key::Left if grid => Some(-1),
             Key::PageDown => Some(15),
             Key::PageUp => Some(-15),
             Key::Home => Some(i32::MIN / 2),
@@ -1763,6 +1768,36 @@ mod tests {
         wait_for(&mut rt, "the download", |s| {
             matches!(s.update, update::Update::Ready(..))
         });
+    }
+
+    #[test]
+    fn grid_view_is_per_folder_and_the_default_follows_settings() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.win_size.set([1000.0, 640.0]);
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("tiles").is_none() && rt.find("rows").is_some());
+        assert!(!rt.state.grid_for(&work));
+        assert!(rt.state.run_command("view.grid"));
+        assert!(rt.state.grid_for(&work));
+        assert!(
+            !rt.state.grid_for(&work.join("dst")),
+            "other folders keep the default"
+        );
+        rt.invalidate();
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("tiles").is_some(), "the grid is drawn");
+        assert!(rt.find("rows").is_none());
+        assert!(grid::columns(&rt.state, false) >= 2);
+        // Back to the default removes the folder's own choice.
+        assert!(rt.state.run_command("view.grid"));
+        assert!(rt.state.folder_views.get(&work).is_none());
+        // Changing the default changes every folder without its own choice.
+        rt.state.set_default_view(true);
+        assert!(rt.state.grid_for(&work.join("dst")));
     }
 
     #[test]

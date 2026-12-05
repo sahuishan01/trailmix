@@ -246,6 +246,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_anim = hit("Animation speed motion slow fast off");
     let show_update =
         hit("Version about updates check automatically github releases new prerelease builds");
+    let show_view = hit("View default list grid thumbnails icons folders");
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
@@ -261,6 +262,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let any_appearance = show_theme
         || show_hidden
         || show_prev
+        || show_view
         || show_update
         || show_anim
         || show_side
@@ -505,6 +507,29 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 "sidebar-off",
                 s.settings.show_sidebar,
                 |s, v| s.set_sidebar(v),
+            ),
+        ));
+    }
+    if show_view {
+        appearance = appearance.child(form_row(
+            k,
+            "Default folder view",
+            crate::ui::segmented(
+                k,
+                vec![
+                    Seg::new(
+                        "view-list",
+                        "List",
+                        s.settings.default_view != "grid",
+                        |s| s.set_default_view(false),
+                    ),
+                    Seg::new(
+                        "view-grid",
+                        "Grid",
+                        s.settings.default_view == "grid",
+                        |s| s.set_default_view(true),
+                    ),
+                ],
             ),
         ));
     }

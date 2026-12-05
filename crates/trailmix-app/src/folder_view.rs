@@ -90,6 +90,30 @@ impl App {
         let _ = self.folder_views.save(&self.folder_views_file());
     }
 
+    /// How a folder shows its files: its own choice, over the global default.
+    pub fn grid_for(&self, folder: &Path) -> bool {
+        let own = self
+            .folder_views
+            .get(folder)
+            .and_then(|v| v.mode.as_deref());
+        own.unwrap_or(&self.settings.default_view) == "grid"
+    }
+
+    /// Flips list/grid for the active folder only.
+    pub fn toggle_grid(&mut self) {
+        let folder = self.explorer.active().path().to_path_buf();
+        let now_grid = !self.grid_for(&folder);
+        let own = (now_grid != (self.settings.default_view == "grid"))
+            .then(|| if now_grid { "grid" } else { "list" }.to_string());
+        self.folder_views.set_mode(&folder, own);
+        let _ = self.folder_views.save(&self.folder_views_file());
+    }
+
+    pub fn set_default_view(&mut self, grid: bool) {
+        self.settings.default_view = if grid { "grid" } else { "list" }.into();
+        self.save_settings();
+    }
+
     /// Back to the defaults for the active folder.
     pub fn reset_folder_view(&mut self) {
         let folder = self.explorer.active().path().to_path_buf();

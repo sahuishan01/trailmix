@@ -30,6 +30,8 @@ pub struct Settings {
     /// How folders are grouped unless a folder has its own choice: `none`, `kind`, `modified`,
     /// `size` or `name`.
     pub default_group: String,
+    /// `"list"` or `"grid"`: how folders show their files unless they have their own choice.
+    pub default_view: String,
     /// Speed of animations: 1 is the framework's pace, higher is faster, 0 turns them off.
     pub animation_speed: f32,
     /// Glass look: translucent blurred panels over a soft colour wash (off by default).
@@ -75,6 +77,7 @@ impl Default for Settings {
             default_sort: "name".into(),
             default_sort_desc: false,
             default_group: "none".into(),
+            default_view: "list".into(),
             animation_speed: 2.0,
             glass: false,
             window_material: "none".into(),

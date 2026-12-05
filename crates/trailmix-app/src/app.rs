@@ -158,6 +158,8 @@ pub struct App {
     pub dialog_drag_from: (f32, f32),
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
     pub win_size: std::cell::Cell<[f32; 2]>,
+    /// Display scale as the last frame saw it (thumbnails decode at the right size).
+    pub ui_scale: std::cell::Cell<f32>,
     last_session: Option<trailmix_settings::session::Session>,
     session_saved_at: f64,
     /// Per-folder sort and grouping the user chose.
@@ -273,6 +275,7 @@ impl App {
             dialog_offsets: Default::default(),
             dialog_drag_from: (0.0, 0.0),
             win_size: std::cell::Cell::new([0.0, 0.0]),
+            ui_scale: std::cell::Cell::new(1.0),
             last_session: None,
             session_saved_at: 0.0,
             folder_views: trailmix_settings::views::FolderViews::default(),
