@@ -1,0 +1,30 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p trailmix-app -p trailmix-cli
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/trailmix.exe dist/
+          Copy-Item target/release/tm.exe dist/
+          Copy-Item docs/cli.md dist/
+          Compress-Archive -Path dist/* -DestinationPath trailmix-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trailmix-windows-x64
+          path: trailmix-windows-x64.zip
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: trailmix-windows-x64.zip

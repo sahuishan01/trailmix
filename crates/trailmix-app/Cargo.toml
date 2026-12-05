@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+build = "build.rs"
+
 [[bin]]
 name = "trailmix"
 path = "src/main.rs"
@@ -23,3 +25,6 @@ trailmix-plugin.workspace = true
 trailmix-icon.workspace = true
 trailmix-instance.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

@@ -24,6 +24,9 @@ pub const MAX_WAIT: Duration = Duration::from_secs(1);
 pub struct DirWatcher {
     watcher: RecommendedWatcher,
     watched: Arc<Mutex<HashSet<PathBuf>>>,
+    /// Parents watched only to hear when a watched folder itself is deleted or renamed:
+    /// Windows reports that to the parent, not to the folder.
+    parents: HashSet<PathBuf>,
 }
 
 /// The folder an event is about: the folder itself (it was removed or renamed) or the one that
@@ -86,7 +89,11 @@ impl DirWatcher {
             })
             .map_err(notify::Error::io)?;
 
-        Ok(DirWatcher { watcher, watched })
+        Ok(DirWatcher {
+            watcher,
+            watched,
+            parents: HashSet::new(),
+        })
     }
 
     /// Makes the watched set exactly `dirs`. Returns the folders that could not be watched
@@ -106,6 +113,65 @@ impl DirWatcher {
                 failed.push((new.clone(), e));
             }
         }
+        // The parents of watched folders, unless they are watched already.
+        let want: HashSet<PathBuf> = dirs
+            .iter()
+            .filter_map(|d| d.parent().map(Path::to_path_buf))
+            .filter(|p| !dirs.contains(p))
+            .collect();
+        for old in self.parents.difference(&want) {
+            let _ = self.watcher.unwatch(old);
+        }
+        for new in want.difference(&self.parents) {
+            // Best effort: without it a deleted folder is only noticed on the next refresh.
+            let _ = self.watcher.watch(new, RecursiveMode::NonRecursive);
+        }
+        self.parents = want;
         failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    fn watcher_for(dir: &Path) -> (DirWatcher, std::sync::mpsc::Receiver<PathBuf>) {
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let mut w = DirWatcher::new(move |p| {
+            let _ = tx.lock().unwrap().send(p);
+        })
+        .unwrap();
+        w.set_dirs(&HashSet::from([dir.to_path_buf()]));
+        (w, rx)
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tm-watch-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("open")).unwrap();
+        d
+    }
+
+    #[test]
+    fn deleting_the_watched_folder_itself_is_reported() {
+        let root = scratch("del");
+        let open = root.join("open");
+        let (_w, rx) = watcher_for(&open);
+        std::fs::remove_dir(&open).unwrap();
+        let got = rx.recv_timeout(Duration::from_secs(3)).expect("a report");
+        assert_eq!(got, open);
+    }
+
+    #[test]
+    fn a_sibling_change_beside_the_watched_folder_is_not_reported() {
+        let root = scratch("sib");
+        let open = root.join("open");
+        let (_w, rx) = watcher_for(&open);
+        std::fs::write(root.join("sibling.txt"), "x").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(600)).is_err());
+        std::fs::write(open.join("inside.txt"), "x").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), open);
     }
 }

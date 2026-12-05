@@ -1,3 +1,5 @@
+// Release builds on Windows are a GUI program: no console window behind the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Trailmix: the Rune app.
 
 #![forbid(unsafe_code)]
