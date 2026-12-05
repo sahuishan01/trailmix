@@ -161,6 +161,7 @@ impl App {
             "search.focus" => self.begin_search(),
             "palette.open" => self.open_palette(),
             "settings.open" => self.open_settings(),
+            other if other.starts_with("tag.") => return self.run_tag_command(other),
             other => return self.run_extra_command(other),
         }
         true

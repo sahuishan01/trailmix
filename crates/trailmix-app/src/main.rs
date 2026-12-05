@@ -19,6 +19,7 @@ mod overlays;
 mod plugins;
 mod preview;
 mod sidebar;
+mod tags;
 mod ui;
 mod update;
 mod view;
@@ -69,6 +70,7 @@ fn init() -> App {
     app.folder_views = trailmix_settings::views::FolderViews::load(
         &app.config_path.with_file_name("folder_views.toml"),
     );
+    app.load_tags();
     app.sync_views();
     if app.settings.check_updates {
         app.check_for_updates(false);
@@ -1850,6 +1852,35 @@ mod tests {
         // A change inside the folder makes its size stale.
         rt.state.sizes.invalidate(&work.join("dst"));
         assert!(rt.state.sizes.get(&work.join("dst")).is_none());
+    }
+
+    #[test]
+    fn colour_labels_apply_to_the_selection_persist_and_follow_renames() {
+        let (mut rt, work) = ops_runtime();
+        let a = work.join("a.txt");
+        rt.state.dispatch(Command::RevealAndSelect(a.clone()));
+        wait_for(&mut rt, "the selection", |s| {
+            s.explorer.active().selected_paths() == vec![a.clone()]
+        });
+        assert!(rt.state.run_command("tag.red"));
+        assert_eq!(rt.state.tags.get(&a), Some("red"));
+        // Saved beside the settings and read back.
+        rt.state.tags = Default::default();
+        rt.state.load_tags();
+        assert_eq!(rt.state.tags.get(&a), Some("red"));
+        // A rename keeps the label (the undo record says: the new name goes back to the old).
+        let renamed = work.join("z.txt");
+        rt.state.follow_moves(&[trailmix_core::ops::Undo::MoveBack {
+            from: renamed.clone(),
+            to: a.clone(),
+        }]);
+        assert_eq!(rt.state.tags.get(&renamed), Some("red"));
+        assert!(rt.state.tags.get(&a).is_none());
+        assert!(
+            rt.state.run_command("tag.clear"),
+            "nothing selected now is reported, not a crash"
+        );
+        assert!(!rt.state.run_command("tag.nonsense"));
     }
 
     #[test]

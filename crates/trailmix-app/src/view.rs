@@ -695,6 +695,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 .items_center()
                 .child(marker)
                 .child(name_cell(s, e))
+                .children(crate::tags::dot(s, &e.path, 9.0))
                 .child(
                     // Like Explorer: right-click on the name opens the file's menu, on the empty
                     // part of the row beside it opens the folder menu (New, Paste, …).

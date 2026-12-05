@@ -2,6 +2,7 @@
 //! A missing or corrupt file never stops the app: it falls back to defaults.
 
 pub mod session;
+pub mod tags;
 pub mod views;
 
 use serde::{Deserialize, Serialize};

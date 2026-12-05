@@ -184,6 +184,7 @@ pub struct App {
     pub(crate) dupes_token: u64,
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
+    pub tags: trailmix_settings::tags::Tags,
     /// Text waiting to be put on the system clipboard by the next `poll`.
     pub(crate) clipboard_out: Option<String>,
     trash: Trash,
@@ -300,6 +301,7 @@ impl App {
             dupes_token: 0,
             dupes: None,
             sizes: Default::default(),
+            tags: Default::default(),
             clipboard_out: None,
             trash,
             watcher: None,
@@ -878,6 +880,9 @@ impl App {
             .find(|j| j.id == job)
             .is_some_and(|j| j.is_undo);
         self.jobs.retain(|j| j.id != job);
+        if !was_undo {
+            self.follow_moves(&out.undos);
+        }
         if !out.undos.is_empty() && !was_undo {
             self.undo_stack.push(out.undos);
             let extra = self.undo_stack.len().saturating_sub(50);

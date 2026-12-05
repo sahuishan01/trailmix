@@ -120,11 +120,20 @@ fn tile(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
         )
         .child(thumb)
         .child(
-            text(e.name.clone())
-                .font(type_::LABEL)
-                .color(c(&k.text_primary))
-                .truncate_middle()
-                .w(TILE_W - 12.0),
+            row()
+                .w(TILE_W - 12.0)
+                .gap(4.0)
+                .items_center()
+                .justify_center()
+                .children(crate::tags::dot(s, &e.path, 8.0))
+                .child(
+                    text(e.name.clone())
+                        .font(type_::LABEL)
+                        .color(c(&k.text_primary))
+                        .truncate_middle()
+                        .shrink()
+                        .min_w(0.0),
+                ),
         );
     let tile = entry_events(tile, passive, e.id);
     if is_dir {
