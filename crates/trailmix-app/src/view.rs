@@ -342,6 +342,8 @@ fn header(s: &App, passive: bool) -> El {
             SortKey::Modified,
             Some(DATE_W),
         ))
+        // Lines the columns up with the rows, which leave a side strip.
+        .child(el().w(GUTTER_W))
 }
 
 const GUTTER_W: f32 = 14.0;
