@@ -53,6 +53,18 @@ pub enum Msg {
         details: Details,
     },
     DriveSpace(Vec<(PathBuf, trailmix_core::places::Space)>),
+    FolderSize {
+        path: PathBuf,
+        size: Option<u64>,
+    },
+    DupesProgress {
+        token: u64,
+        p: trailmix_core::dupes::Progress,
+    },
+    DupesDone {
+        token: u64,
+        found: Option<Vec<trailmix_core::dupes::Group>>,
+    },
     UpdateChecked {
         release: Option<trailmix_update::Release>,
         manual: bool,
@@ -169,6 +181,9 @@ pub struct App {
     /// Decodes images for the preview pane; set once the window can be woken.
     pub(crate) images: Option<rune::ImageCache>,
     props_token: u64,
+    pub(crate) dupes_token: u64,
+    pub dupes: Option<crate::dupes::Dupes>,
+    pub sizes: crate::foldersize::Sizes,
     /// Text waiting to be put on the system clipboard by the next `poll`.
     pub(crate) clipboard_out: Option<String>,
     trash: Trash,
@@ -282,6 +297,9 @@ impl App {
             view_applied: std::collections::HashMap::new(),
             images: None,
             props_token: 0,
+            dupes_token: 0,
+            dupes: None,
+            sizes: Default::default(),
             clipboard_out: None,
             trash,
             watcher: None,
@@ -448,6 +466,11 @@ impl App {
         if spawned.is_err() {
             self.props = None;
         }
+    }
+
+    /// Moves files to the Trash as a job (so it shows progress and can be undone).
+    pub(crate) fn trash_paths(&mut self, paths: Vec<PathBuf>) {
+        self.start_job(JobKind::Trash(paths));
     }
 
     pub fn close_properties(&mut self) {
@@ -798,6 +821,18 @@ impl App {
                         p.details = details;
                     }
                 }
+                Msg::FolderSize { path, size } => {
+                    self.on_folder_size(path, size);
+                    changed = true;
+                }
+                Msg::DupesProgress { token, p } => {
+                    self.on_dupes_progress(token, p);
+                    changed = true;
+                }
+                Msg::DupesDone { token, found } => {
+                    self.on_dupes_done(token, found);
+                    changed = true;
+                }
                 Msg::UpdateChecked { release, manual } => {
                     self.on_update_checked(release, manual);
                     changed = true;
@@ -824,6 +859,7 @@ impl App {
                 Msg::SearchBatch { token, hits } => self.search_batch(token, hits),
                 Msg::SearchDone { token, end } => self.search_done(token, end),
                 Msg::DirChanged(dir) => {
+                    self.sizes.invalidate(&dir);
                     for fx in self.explorer.refresh_dirs(&[dir]) {
                         self.run(fx);
                     }

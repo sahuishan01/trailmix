@@ -7,8 +7,10 @@
 mod app;
 mod bulk;
 mod commands;
+mod dupes;
 mod find;
 mod folder_view;
+mod foldersize;
 mod glass;
 mod grid;
 mod icons;
@@ -77,6 +79,7 @@ fn init() -> App {
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.save_session(now);
     s.sync_views();
+    s.sync_folder_sizes();
     let mut changed = false;
     if let Some(b) = s.pending_backdrop.take() {
         tx.set_window_backdrop(b);
@@ -123,6 +126,10 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
     }
     if s.search.is_some() && ev.key == Key::Escape {
         s.close_search();
+        return true;
+    }
+    if s.dupes.is_some() && ev.key == Key::Escape {
+        s.close_dupes();
         return true;
     }
     if s.props.is_some() && ev.key == Key::Escape {
@@ -1798,6 +1805,51 @@ mod tests {
         // Changing the default changes every folder without its own choice.
         rt.state.set_default_view(true);
         assert!(rt.state.grid_for(&work.join("dst")));
+    }
+
+    #[test]
+    fn the_duplicate_finder_keeps_one_copy_and_trashes_the_rest() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("c.txt"), "A").unwrap(); // same content as a.txt
+        assert!(rt.state.run_command("tools.duplicates"));
+        wait_for(&mut rt, "the scan", |s| {
+            s.dupes.as_ref().is_some_and(|d| d.groups.is_some())
+        });
+        let d = rt.state.dupes.as_ref().unwrap();
+        assert_eq!(d.groups.as_ref().unwrap().len(), 1);
+        assert!(d.marked.contains(&work.join("c.txt")) && d.marked.len() == 1);
+        // The only kept copy cannot be ticked.
+        rt.state.toggle_dupe(&work.join("a.txt"));
+        assert_eq!(rt.state.dupes.as_ref().unwrap().marked.len(), 1);
+        assert!(rt.state.notice.is_some());
+        rt.state.trash_dupes();
+        wait_for(&mut rt, "the trash job", |_| !work.join("c.txt").exists());
+        assert!(work.join("a.txt").exists() && work.join("b.txt").exists());
+        assert!(rt.state.dupes.is_none());
+    }
+
+    #[test]
+    fn folder_sizes_are_measured_in_the_background_when_enabled() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("dst/inside.bin"), vec![1u8; 1234]).unwrap();
+        rt.state.sync_folder_sizes();
+        assert!(
+            rt.state.sizes.get(&work.join("dst")).is_none(),
+            "off by default"
+        );
+        rt.state.set_show_folder_sizes(true);
+        for _ in 0..1000 {
+            rt.state.drain();
+            rt.state.sync_folder_sizes();
+            if rt.state.sizes.get(&work.join("dst")).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(rt.state.sizes.get(&work.join("dst")), Some(1234));
+        // A change inside the folder makes its size stale.
+        rt.state.sizes.invalidate(&work.join("dst"));
+        assert!(rt.state.sizes.get(&work.join("dst")).is_none());
     }
 
     #[test]

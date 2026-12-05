@@ -88,6 +88,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::overlays::settings(s, window))
         .child(crate::bulk::dialog(s, window))
         .child(properties_panel(s, window))
+        .child(crate::dupes::dialog(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {
@@ -640,7 +641,13 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
     let id = e.id;
     let is_dir = e.kind == EntryKind::Dir;
     let size = if is_dir {
-        String::new()
+        if s.settings.show_folder_sizes {
+            s.sizes
+                .get(&e.path)
+                .map_or_else(|| "…".to_string(), human_size)
+        } else {
+            String::new()
+        }
     } else {
         human_size(e.size)
     };

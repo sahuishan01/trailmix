@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 fs4 = "1.1.1"
 jiff = "1.1.0"
+sha2 = "0.10"

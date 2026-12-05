@@ -19,6 +19,8 @@ pub struct Settings {
     pub show_hidden_files: bool,
     /// The preview pane beside the list (off by default).
     pub show_preview: bool,
+    /// Measure folders in the background and show their size in the Size column.
+    pub show_folder_sizes: bool,
     /// Its width in points; the user drags the divider to change it.
     pub preview_width: f32,
     /// Sidebar width in points (dragged by its edge).
@@ -69,6 +71,7 @@ impl Default for Settings {
             theme: "trailmix-dark".into(),
             show_hidden_files: false,
             show_preview: false,
+            show_folder_sizes: false,
             check_updates: true,
             update_prereleases: true,
             auto_download_updates: false,

@@ -193,6 +193,7 @@ cmds! {
     ("view.sort_modified", "Sort by date modified", []),
     ("app.check_updates", "Check for updates", []),
     ("app.install_update", "Install the available update", []),
+    ("tools.duplicates", "Find duplicate files in this folder", []),
     ("view.grid", "Switch between list and thumbnail grid", ["Alt+G"]),
     ("view.preview", "Show or hide the preview pane", ["Alt+P"]),
     ("view.sidebar", "Show or hide the sidebar", ["Mod+B"]),

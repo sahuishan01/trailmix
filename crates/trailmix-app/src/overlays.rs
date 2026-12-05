@@ -246,6 +246,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_anim = hit("Animation speed motion slow fast off");
     let show_update =
         hit("Version about updates check automatically github releases new prerelease builds");
+    let show_fsize = hit("Folder sizes measure size column folders");
     let show_view = hit("View default list grid thumbnails icons folders");
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
@@ -263,6 +264,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         || show_hidden
         || show_prev
         || show_view
+        || show_fsize
         || show_update
         || show_anim
         || show_side
@@ -507,6 +509,18 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 "sidebar-off",
                 s.settings.show_sidebar,
                 |s, v| s.set_sidebar(v),
+            ),
+        ));
+    }
+    if show_fsize {
+        appearance = appearance.child(form_row(
+            k,
+            "Folder sizes",
+            onoff(
+                "fsize-on",
+                "fsize-off",
+                s.settings.show_folder_sizes,
+                |s, v| s.set_show_folder_sizes(v),
             ),
         ));
     }

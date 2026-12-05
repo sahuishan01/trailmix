@@ -102,7 +102,10 @@ impl App {
             "nav.back" => self.dispatch(C::Back),
             "nav.forward" => self.dispatch(C::Forward),
             "nav.up" => self.dispatch(C::Up),
-            "nav.refresh" => self.dispatch(C::Refresh),
+            "nav.refresh" => {
+                self.sizes.clear();
+                self.dispatch(C::Refresh)
+            }
             "nav.address" => self.begin_address_edit(),
             "tab.new" => self.dispatch(C::NewTab),
             "tab.close" => self.dispatch(C::CloseTab),
@@ -145,6 +148,7 @@ impl App {
             }
             "app.check_updates" => self.check_for_updates(true),
             "app.install_update" => self.install_update(),
+            "tools.duplicates" => self.open_dupes(),
             "view.grid" => self.toggle_grid(),
             "view.reset_folder" => self.reset_folder_view(),
             "view.group_none" => self.dispatch(C::SetGroup(GroupBy::None)),
