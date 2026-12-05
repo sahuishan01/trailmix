@@ -409,6 +409,10 @@ fn main() {
     if material.is_active() {
         app = app.window_backdrop(material);
     }
+    // The tab bar is the title bar: the system's window buttons (Windows) or traffic lights
+    // (macOS) are drawn over it, and `Cx::chrome_insets` keeps our buttons clear of them. Where
+    // the desktop draws the frame itself (X11, KDE) nothing changes.
+    app = app.titlebar(rune::Titlebar::new(view::TAB_H));
     // Windows 10 blur and acrylic are applied to the native window: hook it up as it appears.
     app = app.on_window(|w| {
         use rune::raw_window_handle::RawWindowHandle;
@@ -1603,6 +1607,24 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert!(rt.find("props-layer").is_none());
+    }
+
+    #[test]
+    fn title_bar_buttons_stay_clear_of_the_window_buttons() {
+        let (mut rt, _w) = ops_runtime();
+        let cap = 3.0 * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+        let mut insets = rune::ChromeInsets::default();
+        insets.trailing = cap;
+        insets.height = view::TAB_H;
+        rt.set_chrome_insets(insets);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (x, _) = rt.find("settings-open").expect("settings button");
+        assert!(
+            x < 1000.0 - cap,
+            "settings button at {x} is under the window buttons"
+        );
     }
 
     #[test]

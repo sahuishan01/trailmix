@@ -39,6 +39,9 @@ pub(crate) fn c(h: &Hex) -> Color {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = &s.theme.tokens;
     let window = cx.window_size();
+    // Windows' caption buttons follow the theme, not the system's light/dark setting.
+    cx.caption_color(c(&k.text_primary));
+    let insets = cx.chrome_insets();
     s.win_size.set([window.0, window.1]);
     match s.settings.animation_speed {
         v if v <= 0.0 => cx.reduced_motion(true),
@@ -53,7 +56,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             crate::glass::root_fill(s, cx.window_backdrop())
         })
         .children(crate::glass::wash(s, window, cx.window_backdrop()))
-        .child(tab_bar(s))
+        .child(tab_bar(s, insets))
         .child(toolbar(s))
         .child(crate::overlays::search_bar(s))
         .child(crate::overlays::search_results(s))
@@ -106,18 +109,25 @@ fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App
     }
 }
 
-fn tab_bar(s: &App) -> El {
+/// Height of the tab bar, which is also the window's title bar (the system's caption buttons or
+/// traffic lights sit in it).
+pub const TAB_H: f32 = 40.0;
+
+fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
     let k = &s.theme.tokens;
     let ex = &s.explorer;
     let mut bar = row()
         .w_full()
-        .h(36.0)
-        .px(8.0)
+        .h(TAB_H)
+        .pl(8.0 + insets.leading)
+        .pr(8.0 + insets.trailing)
         .gap(4.0)
+        // Empty parts of the bar move the window; the tabs and buttons keep their presses.
+        .window_drag()
         .fill(crate::glass::fill(s, &k.bg_window, Surface::Chrome))
         .backdrop_blur(crate::glass::blur(s))
         .items_end();
-    let mid = |e: El| row().h(36.0).items_center().child(e);
+    let mid = |e: El| row().h(TAB_H).items_center().child(e);
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
         if ex.partner_index() == Some(i) {
@@ -130,7 +140,7 @@ fn tab_bar(s: &App) -> El {
                 .role("tab")
                 .label(title.clone())
                 .px(14.0)
-                .h(30.0)
+                .h(32.0)
                 .corners([6.0, 6.0, 0.0, 0.0])
                 .center()
                 .fill(if active {
