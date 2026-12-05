@@ -158,7 +158,7 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
         .role("link")
         .label(label.to_string())
         .w_full()
-        .h(if usage.is_some() { 44.0 } else { 28.0 })
+        .h(if usage.is_some() { 56.0 } else { 28.0 })
         .px(8.0)
         .gap(8.0)
         .radius(8.0)
@@ -187,24 +187,27 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
         .child(glyph(k, g, here))
         .child({
             let name = text(label.to_string())
+                .key(format!("{key}-name"))
                 .color(c(&k.text_primary))
                 .truncate()
                 // The name gives way to the free-space figure, never the other way round.
-                .shrink()
+                .shrink_by(20.0)
                 .min_w(0.0)
                 .grow(1.0);
             if let Some((f, tone, sp)) = usage {
-                // Name left, free space right, the bar directly beneath.
+                // Name on its own line so nothing can paint over it, then the free space,
+                // then the bar.
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(5.0)
+                    .gap(3.0)
+                    .child(name.w_full())
                     .child(
-                        row().w_full().gap(8.0).items_center().child(name).child(
-                            text(format!("{} free", human_size(sp.free)))
-                                .font(type_::LABEL)
-                                .color(c(&k.text_secondary)),
-                        ),
+                        text(format!("{} free", human_size(sp.free)))
+                            .key(format!("{key}-free"))
+                            .truncate()
+                            .font(type_::LABEL)
+                            .color(c(&k.text_secondary)),
                     )
                     .child(
                         row()

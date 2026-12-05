@@ -1688,6 +1688,53 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_sidebar_clips_the_drive_name_instead_of_the_free_space() {
+        let (mut rt, _w) = ops_runtime();
+        for p in rt.state.places.iter_mut() {
+            p.name = "A rather long network drive name".into();
+        }
+        let found: Vec<_> = rt
+            .state
+            .places
+            .iter()
+            .map(|p| {
+                (
+                    p.path.clone(),
+                    trailmix_core::places::Space {
+                        total: 500_000_000_000,
+                        free: 123_000_000_000,
+                    },
+                )
+            })
+            .collect();
+        rt.state
+            .tx
+            .send(app::Msg::DriveSpace(found))
+            .expect("send drive space");
+        wait_for(&mut rt, "drive space", |s| !s.drive_space.is_empty());
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (x, y) = rt.find("sidebar-divider").expect("sidebar divider");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x - 200.0, y);
+        rt.pointer_up(x - 200.0, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.sidebar_width(), sidebar::MIN_W);
+        let name = rt.presented("drive-0-name").expect("drive name");
+        let free = rt.presented("drive-0-free").expect("free space");
+        assert!(
+            name.0[1] + name.0[3] <= free.0[1] + 0.5,
+            "name {:?} overlaps free space {:?}",
+            name.0,
+            free.0
+        );
+    }
+
+    #[test]
     fn dragging_the_sidebar_edge_resizes_it_and_it_is_remembered() {
         let (mut rt, _w) = ops_runtime();
         for _ in 0..30 {
