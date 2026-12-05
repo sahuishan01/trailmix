@@ -178,8 +178,9 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_theme = hit("Theme appearance colors");
     let show_hidden = hit("Hidden files show hide dotfiles");
     let show_prev = hit("Preview pane show hide side panel");
+    let show_anim = hit("Animation speed motion slow fast off");
     let mut appearance = col().w_full().gap(8.0);
-    if show_theme || show_hidden || show_prev {
+    if show_theme || show_hidden || show_prev || show_anim {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
@@ -222,6 +223,30 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     !s.settings.show_hidden_files,
                     |s| s.set_default_hidden(false),
                 )),
+        );
+    }
+    if show_anim {
+        let mut opts = row().gap(8.0).items_center();
+        for (label, v) in [
+            ("Off", 0.0),
+            ("Normal", 1.0),
+            ("Fast", 2.0),
+            ("Faster", 4.0),
+        ] {
+            opts = opts.child(chip(
+                k,
+                format!("anim-{label}"),
+                label,
+                (s.settings.animation_speed - v).abs() < 0.01,
+                move |s| s.set_animation_speed(v),
+            ));
+        }
+        appearance = appearance.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(text("Animations").color(c(&k.text)).w(100.0))
+                .child(opts),
         );
     }
     if show_prev {

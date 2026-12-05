@@ -1365,6 +1365,22 @@ mod tests {
         assert!(saved.show_hidden_files);
     }
 
+    #[test]
+    fn animation_speed_defaults_fast_and_is_set_from_settings_and_saved() {
+        let (mut rt, _w) = ops_runtime();
+        assert_eq!(rt.state.settings.animation_speed, 2.0);
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "anim-Off");
+        assert_eq!(rt.state.settings.animation_speed, 0.0);
+        click(&mut rt, "anim-Faster");
+        assert_eq!(rt.state.settings.animation_speed, 4.0);
+        let saved = Settings::load(&rt.state.config_path).settings();
+        assert_eq!(saved.animation_speed, 4.0);
+        rt.frame(1.0 / 60.0); // the view applies it without trouble
+    }
+
     // ---- preview pane
 
     #[test]

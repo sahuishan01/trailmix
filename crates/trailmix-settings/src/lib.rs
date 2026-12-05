@@ -18,6 +18,8 @@ pub struct Settings {
     pub show_preview: bool,
     /// Its width in points; the user drags the divider to change it.
     pub preview_width: f32,
+    /// Speed of animations: 1 is the framework's pace, higher is faster, 0 turns them off.
+    pub animation_speed: f32,
     /// Plugin ids the user has switched off.
     pub disabled_plugins: Vec<String>,
     /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
@@ -32,6 +34,7 @@ impl Default for Settings {
             show_hidden_files: false,
             show_preview: false,
             preview_width: 320.0,
+            animation_speed: 2.0,
             disabled_plugins: Vec::new(),
             keybindings: BTreeMap::new(),
         }

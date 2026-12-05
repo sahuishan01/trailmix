@@ -305,6 +305,11 @@ impl App {
         }
     }
 
+    pub fn set_animation_speed(&mut self, v: f32) {
+        self.settings.animation_speed = v.clamp(0.0, 10.0);
+        self.save_settings();
+    }
+
     pub fn set_default_hidden(&mut self, on: bool) {
         self.settings.show_hidden_files = on;
         if self.explorer.active().show_hidden != on {
