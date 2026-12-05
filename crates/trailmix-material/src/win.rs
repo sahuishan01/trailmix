@@ -66,14 +66,6 @@ mod imp {
     }
 
     #[repr(C)]
-    struct Margins {
-        left: i32,
-        right: i32,
-        top: i32,
-        bottom: i32,
-    }
-
-    #[repr(C)]
     struct OsVersionInfo {
         size: u32,
         major: u32,
@@ -98,11 +90,6 @@ mod imp {
     unsafe extern "system" {
         fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
         fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
-    }
-
-    #[link(name = "dwmapi", kind = "raw-dylib")]
-    unsafe extern "system" {
-        fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
 
     type SetCompositionAttribute =
@@ -206,20 +193,6 @@ mod imp {
         unsafe { set(hwnd, &mut data) != 0 }
     }
 
-    fn extend_frame(hwnd: isize, on: bool) {
-        let m = if on { -1 } else { 0 };
-        let margins = Margins {
-            left: m,
-            right: m,
-            top: m,
-            bottom: m,
-        };
-        // SAFETY: `hwnd` is our live window; `margins` is valid for the call.
-        unsafe {
-            DwmExtendFrameIntoClientArea(hwnd, &margins);
-        }
-    }
-
     /// What the OS should draw now: acrylic is downgraded to blur while the window is being
     /// dragged or resized, which acrylic on Windows 10 cannot keep up with.
     fn draw(st: &mut State) -> bool {
@@ -228,13 +201,8 @@ mod imp {
         }
         match st.wanted {
             None => {
-                let was = st.applied;
                 st.applied = false;
-                let ok = write(st.hwnd, None);
-                if was {
-                    extend_frame(st.hwnd, false);
-                }
-                ok
+                write(st.hwnd, None)
             }
             Some((kind, tint)) => {
                 let (state, tint) = match kind {
@@ -245,9 +213,9 @@ mod imp {
                     }
                     Accent::Blur | Accent::MicaWash => (ACCENT_ENABLE_BLURBEHIND, tint),
                 };
-                if !st.applied {
-                    extend_frame(st.hwnd, true);
-                }
+                // The frame is not extended into the client area: on Windows 10 that paints DWM's
+                // own opaque glass sheet over the accent blur, leaving it visible only at the
+                // window border. (`window-vibrancy`, which works under winit, does not either.)
                 st.applied = write(st.hwnd, Some((state, tint)));
                 st.last_write = Some(st.applied);
                 st.applied
