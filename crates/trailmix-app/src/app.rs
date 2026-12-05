@@ -84,6 +84,8 @@ pub struct Props {
 
 pub struct App {
     pub settings: Settings,
+    /// Where `settings` is saved.
+    pub config_path: PathBuf,
     pub theme: Theme,
     pub explorer: Explorer,
     pub editing_address: bool,
@@ -101,6 +103,8 @@ pub struct App {
     pub info: Option<String>,
     pub menu: Option<MenuState>,
     pub search: Option<crate::find::SearchUi>,
+    /// A control `poll` should focus as soon as it exists in the tree.
+    pub want_focus: Option<(&'static str, u8)>,
     pub keymap: trailmix_commands::Keymap,
     pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
     pub overlays: crate::commands::Overlays,
@@ -119,18 +123,26 @@ pub struct App {
     startup: Vec<Effect>,
 }
 
-static CONFIG_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-/// Keeps settings somewhere else for the rest of the run (used by tests).
-#[cfg(test)]
-pub fn override_config_path(p: PathBuf) {
-    let _ = CONFIG_OVERRIDE.set(p);
+/// Production: the user's config file. Tests: a private file per app, so they never touch the
+/// real settings or each other's.
+fn default_config_path() -> PathBuf {
+    #[cfg(test)]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir()
+            .join(format!(
+                "trailmix-test-config-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ))
+            .join("settings.toml")
+    }
+    #[cfg(not(test))]
+    config_path()
 }
 
 pub fn config_path() -> PathBuf {
-    if let Some(p) = CONFIG_OVERRIDE.get() {
-        return p.clone();
-    }
     // Lets tests (and portable installs) keep settings somewhere else.
     if let Some(p) = std::env::var_os("TRAILMIX_CONFIG") {
         return PathBuf::from(p);
@@ -161,6 +173,7 @@ impl App {
         let (tx, rx) = channel();
         let mut app = App {
             settings,
+            config_path: default_config_path(),
             theme,
             explorer,
             editing_address: false,
@@ -174,6 +187,7 @@ impl App {
             info: None,
             menu: None,
             search: None,
+            want_focus: None,
             keymap: Default::default(),
             extra_commands: Vec::new(),
             overlays: Default::default(),
@@ -643,12 +657,13 @@ impl App {
         self.settings.theme = next.id.clone();
         self.theme = next;
         // Failing to persist must never break the UI.
-        let _ = self.settings.save(&config_path());
+        let _ = self.settings.save(&self.config_path);
     }
 
     pub fn begin_address_edit(&mut self) {
         self.address = TextEdit::new(self.explorer.active().path().to_string_lossy().as_ref());
         self.editing_address = true;
+        self.want_focus = Some(("address-edit", 0));
     }
 
     pub fn commit_address_edit(&mut self) {

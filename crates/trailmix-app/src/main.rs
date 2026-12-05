@@ -20,7 +20,17 @@ fn init() -> App {
 }
 
 fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
-    let changed = s.drain() | s.sync_overlays();
+    let mut changed = s.drain() | s.sync_overlays();
+    // Focus a control that was just opened, once the view has built it.
+    if let Some((key, tries)) = s.want_focus {
+        if tx.focused() == Some(key) || tries >= 5 {
+            s.want_focus = None;
+        } else {
+            tx.focus(key, false);
+            s.want_focus = Some((key, tries + 1));
+            changed = true;
+        }
+    }
     // Copy as path: the clipboard is only reachable from a handler or poll, which has a `Tx`.
     match s.take_clipboard() {
         Some(text) => {
@@ -789,16 +799,6 @@ mod tests {
 
     // ---- shortcuts, palette, settings
 
-    fn isolate_config() {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            let p = std::env::temp_dir()
-                .join(format!("trailmix-test-config-{}", std::process::id()))
-                .join("settings.toml");
-            app::override_config_path(p);
-        });
-    }
-
     fn cmd_key(c: char, shift: bool) -> KeyEvent {
         KeyEvent {
             key: Key::Command(c),
@@ -812,7 +812,6 @@ mod tests {
 
     #[test]
     fn a_shortcut_runs_its_command_through_the_keymap() {
-        isolate_config();
         let (mut rt, work) = ops_runtime();
         pick(&mut rt, &["a.txt"]);
         assert!(handle_key(&mut rt.state, &cmd_key('c', true))); // Mod+Shift+C = copy as path
@@ -824,7 +823,6 @@ mod tests {
 
     #[test]
     fn the_palette_finds_runs_and_closes() {
-        isolate_config();
         let (mut rt, work) = ops_runtime();
         rt.state.open_palette();
         assert!(
@@ -847,7 +845,6 @@ mod tests {
 
     #[test]
     fn the_palette_opens_from_its_shortcut_and_arrows_move() {
-        isolate_config();
         let (mut rt, _work) = ops_runtime();
         assert!(handle_key(&mut rt.state, &cmd_key('p', true)));
         assert!(rt.state.overlays.palette.is_some());
@@ -864,7 +861,6 @@ mod tests {
 
     #[test]
     fn changing_a_shortcut_takes_effect_persists_and_can_be_reset() {
-        isolate_config();
         let (mut rt, _work) = ops_runtime();
         rt.state.open_settings();
         rt.state.start_recording("file.copy");
@@ -881,7 +877,7 @@ mod tests {
                 .lookup(&trailmix_commands::Chord::parse("Mod+C").unwrap()),
             None
         );
-        let saved = Settings::load(&config_path()).settings();
+        let saved = Settings::load(&rt.state.config_path).settings();
         assert_eq!(
             saved.keybindings.get("file.copy"),
             Some(&vec!["Mod+K".to_string()])
@@ -897,7 +893,6 @@ mod tests {
 
     #[test]
     fn recording_refuses_bare_letters_and_escape_cancels() {
-        isolate_config();
         let (mut rt, _work) = ops_runtime();
         rt.state.open_settings();
         rt.state.start_recording("file.copy");
@@ -936,7 +931,6 @@ mod tests {
 
     #[test]
     fn settings_theme_and_hidden_files_apply_and_persist() {
-        isolate_config();
         let (mut rt, work) = ops_runtime();
         std::fs::write(work.join(".secret"), "s").unwrap();
         rt.state.set_theme_by_id("trailmix-light");
@@ -944,7 +938,7 @@ mod tests {
         rt.state.set_default_hidden(true);
         idle(&mut rt);
         assert!(names(&rt).contains(&".secret".to_string()));
-        let saved = Settings::load(&config_path()).settings();
+        let saved = Settings::load(&rt.state.config_path).settings();
         assert_eq!(saved.theme, "trailmix-light");
         assert!(saved.show_hidden_files);
     }
@@ -970,7 +964,6 @@ mod tests {
 
     #[test]
     fn typing_in_search_narrows_the_folder_and_closing_restores_it() {
-        isolate_config();
         let (mut rt, _work) = ops_runtime();
         let all = names(&rt);
         assert!(all.len() >= 3);
@@ -982,7 +975,6 @@ mod tests {
 
     #[test]
     fn the_shortcut_opens_search_and_escape_closes_it() {
-        isolate_config();
         let (mut rt, _work) = ops_runtime();
         assert!(handle_key(&mut rt.state, &cmd_key('f', false)));
         assert!(rt.state.search.is_some());
@@ -996,7 +988,6 @@ mod tests {
 
     #[test]
     fn subfolder_search_lists_matches_and_opening_one_shows_it_selected() {
-        isolate_config();
         let (mut rt, work) = ops_runtime();
         std::fs::create_dir_all(work.join("dst/inner")).unwrap();
         std::fs::write(work.join("dst/inner/needle.txt"), "n").unwrap();
@@ -1020,7 +1011,6 @@ mod tests {
 
     #[test]
     fn a_stale_search_result_is_ignored() {
-        isolate_config();
         let (mut rt, work) = ops_runtime();
         std::fs::write(work.join("dst/zzz.txt"), "z").unwrap();
         rt.state.begin_search();
@@ -1044,5 +1034,132 @@ mod tests {
                 .all(|h| h.path.file_name().unwrap() != "zzz.txt"),
             "{hits:?}"
         );
+    }
+
+    // ---- real key routing (hooks wired the way `rune::run` wires them)
+
+    fn live(rt: &mut Runtime<App>) {
+        rt.poll = Some(poll);
+        rt.on_key = Some(on_key);
+    }
+
+    fn press(rt: &mut Runtime<App>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn type_text(rt: &mut Runtime<App>, text: &str) {
+        for ch in text.chars() {
+            press(rt, Key::Text(ch.to_string()));
+        }
+    }
+
+    #[test]
+    fn typing_into_the_palette_narrows_the_list_through_real_key_events() {
+        let (mut rt, _work) = ops_runtime();
+        live(&mut rt);
+        rt.key(cmd_key('p', true));
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.overlays.palette.is_some(),
+            "the shortcut opened it"
+        );
+        let all = rt.state.overlays.palette.as_ref().unwrap().items.len();
+        type_text(&mut rt, "new fol");
+        let p = rt.state.overlays.palette.as_ref().unwrap();
+        assert_eq!(p.query.text, "new fol", "typing reached the box");
+        assert!(p.items.len() < all);
+        assert_eq!(p.items[0].id, "file.new_folder");
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.overlays.palette.is_none(), "Escape closes it");
+    }
+
+    #[test]
+    fn the_search_box_takes_typing_right_after_the_shortcut() {
+        let (mut rt, _work) = ops_runtime();
+        live(&mut rt);
+        rt.key(cmd_key('f', false));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.search.is_some());
+        type_text(&mut rt, "a.t");
+        assert_eq!(rt.state.search.as_ref().unwrap().query.text, "a.t");
+        assert_eq!(names(&rt), ["a.txt"], "the list narrowed as it was typed");
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.search.is_none());
+    }
+
+    #[test]
+    fn escape_while_recording_cancels_only_the_recording() {
+        let (mut rt, _work) = ops_runtime();
+        live(&mut rt);
+        rt.state.open_settings();
+        rt.state.start_recording("file.copy");
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, Key::Escape);
+        let ui = rt
+            .state
+            .overlays
+            .settings
+            .as_ref()
+            .expect("settings stays open");
+        assert!(ui.recording.is_none());
+        press(&mut rt, Key::Escape);
+        assert!(
+            rt.state.overlays.settings.is_none(),
+            "a second Escape closes the dialog"
+        );
+    }
+
+    #[test]
+    fn a_new_shortcut_is_recorded_from_a_real_key_press() {
+        let (mut rt, _work) = ops_runtime();
+        live(&mut rt);
+        rt.state.open_settings();
+        rt.state.start_recording("file.copy");
+        rt.frame(1.0 / 60.0);
+        rt.key(cmd_key('k', false));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state
+                .keymap
+                .lookup(&trailmix_commands::Chord::parse("Mod+K").unwrap()),
+            Some("file.copy")
+        );
+        assert!(
+            rt.state
+                .overlays
+                .settings
+                .as_ref()
+                .unwrap()
+                .recording
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_address_box_takes_typing_right_after_its_shortcut() {
+        let (mut rt, _work) = ops_runtime();
+        live(&mut rt);
+        rt.key(cmd_key('l', false));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.editing_address);
+        type_text(&mut rt, "zz");
+        assert!(
+            rt.state.address.text.ends_with("zz"),
+            "{}",
+            rt.state.address.text
+        );
+    }
+
+    #[test]
+    fn wildcards_work_in_the_folder_filter_too() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.begin_search();
+        rt.state.search.as_mut().unwrap().query = rune::TextEdit::new("*.txt");
+        rt.state.sync_overlays();
+        assert_eq!(names(&rt), ["a.txt", "b.txt"]);
     }
 }

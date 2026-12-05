@@ -240,10 +240,15 @@ impl Tab {
     }
 
     fn rebuild_view(&mut self) {
-        let needle = self.filter.to_lowercase();
+        // Same rules as the subfolder search: a word matches anywhere, `*` and `?` make a pattern.
+        let matcher = trailmix_core::search::Matcher::new(&self.filter);
         let entries = &self.entries;
         let mut view: Vec<usize> = (0..entries.len())
-            .filter(|&i| needle.is_empty() || entries[i].name.to_lowercase().contains(&needle))
+            .filter(|&i| {
+                matcher
+                    .as_ref()
+                    .is_none_or(|m| m.is_match(&entries[i].name))
+            })
             .collect();
         let spec = self.sort;
         view.sort_by(|&a, &b| compare_entries(&entries[a], &entries[b], spec));

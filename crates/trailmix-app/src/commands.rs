@@ -1,7 +1,7 @@
 //! Running commands by id, the command palette and the settings screen's state.
 //! Shortcuts, the palette, the right-click menu and (later) plugins all end up here.
 
-use crate::app::{App, config_path};
+use crate::app::App;
 use rune::{Key, KeyEvent, TextEdit};
 use trailmix_commands::{BUILTIN, Chord, ExtraCommand, Keymap, fuzzy};
 use trailmix_core::SortKey;
@@ -86,7 +86,7 @@ impl App {
     }
 
     pub fn save_settings(&mut self) {
-        if let Err(e) = self.settings.save(&config_path()) {
+        if let Err(e) = self.settings.save(&self.config_path) {
             // Failing to persist must never break the UI, but the user should know.
             self.notice = Some(format!("Could not save settings: {e}"));
         }
