@@ -20,6 +20,8 @@ pub struct Settings {
     pub show_preview: bool,
     /// Its width in points; the user drags the divider to change it.
     pub preview_width: f32,
+    /// Sidebar width in points (dragged by its edge).
+    pub sidebar_width: f32,
     /// Speed of animations: 1 is the framework's pace, higher is faster, 0 turns them off.
     pub animation_speed: f32,
     /// Glass look: translucent blurred panels over a soft colour wash (off by default).
@@ -52,6 +54,7 @@ impl Default for Settings {
             show_hidden_files: false,
             show_preview: false,
             preview_width: 320.0,
+            sidebar_width: 176.0,
             animation_speed: 2.0,
             glass: false,
             window_material: "none".into(),

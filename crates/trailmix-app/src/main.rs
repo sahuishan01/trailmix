@@ -1610,6 +1610,29 @@ mod tests {
     }
 
     #[test]
+    fn dragging_the_sidebar_edge_resizes_it_and_it_is_remembered() {
+        let (mut rt, _w) = ops_runtime();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let before = rt.state.sidebar_width();
+        assert_eq!(before, sidebar::WIDTH);
+        let (x, y) = rt.find("sidebar-divider").expect("sidebar divider");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 60.0, y);
+        rt.pointer_up(x + 60.0, y);
+        rt.frame(1.0 / 60.0);
+        assert!((rt.state.sidebar_width() - (before + 60.0)).abs() < 2.0);
+        let saved = Settings::load(&rt.state.config_path).settings();
+        assert!((saved.sidebar_width - rt.state.sidebar_width()).abs() < 0.5);
+        rt.state.set_sidebar_width(10_000.0);
+        assert_eq!(rt.state.sidebar_width(), sidebar::MAX_W);
+        rt.state.set_sidebar_width(1.0);
+        assert_eq!(rt.state.sidebar_width(), sidebar::MIN_W);
+    }
+
+    #[test]
     fn title_bar_buttons_stay_clear_of_the_window_buttons() {
         let (mut rt, _w) = ops_runtime();
         let cap = 3.0 * rune::Titlebar::CAPTION_BUTTON_WIDTH;

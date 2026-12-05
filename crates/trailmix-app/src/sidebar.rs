@@ -10,16 +10,34 @@ use trailmix_core::places::{Place, drives, standard_places};
 use trailmix_explorer::Command;
 use trailmix_theme::Tokens;
 
+/// The default width; the user's is `Settings::sidebar_width`.
 pub const WIDTH: f32 = 176.0;
+pub const MIN_W: f32 = 140.0;
+pub const MAX_W: f32 = 360.0;
+/// The draggable edge between the sidebar and the list.
+const HANDLE: f32 = 6.0;
 const MAX_PINS: usize = 50;
 
 impl App {
     pub fn sidebar_extent(&self) -> f32 {
         if self.settings.show_sidebar {
-            WIDTH + 1.0
+            self.sidebar_width() + HANDLE
         } else {
             0.0
         }
+    }
+
+    pub fn sidebar_width(&self) -> f32 {
+        let w = self.settings.sidebar_width;
+        if w.is_finite() {
+            w.clamp(MIN_W, MAX_W)
+        } else {
+            WIDTH
+        }
+    }
+
+    pub fn set_sidebar_width(&mut self, w: f32) {
+        self.settings.sidebar_width = w.clamp(MIN_W, MAX_W);
     }
 
     pub fn set_sidebar(&mut self, on: bool) {
@@ -282,7 +300,7 @@ pub fn sidebar(s: &App) -> El {
             col()
                 .role("navigation")
                 .label("Places")
-                .w(WIDTH)
+                .w(s.sidebar_width())
                 .h_full()
                 .min_h(0.0)
                 .fill(crate::glass::fill(
@@ -296,5 +314,24 @@ pub fn sidebar(s: &App) -> El {
                 })
                 .child(body),
         )
-        .child(el().w(1.0).h_full().fill(c(&k.border_subtle)))
+        .child(
+            el().key("sidebar-divider")
+                .role("separator")
+                .label("Resize sidebar")
+                .w(HANDLE)
+                .h_full()
+                .cursor(rune::Cursor::ResizeColumn)
+                .center()
+                .on_drag(
+                    |s: &mut App, d: &mut rune::Drag, _: &mut rune::Tx| match d.phase {
+                        rune::Phase::Down => d.data = s.sidebar_width(),
+                        rune::Phase::Move => s.set_sidebar_width(d.data + d.dx),
+                        rune::Phase::Up => {
+                            s.set_sidebar_width(d.data + d.dx);
+                            s.save_settings();
+                        }
+                    },
+                )
+                .child(el().w(1.0).h_full().fill(c(&k.border_subtle))),
+        )
 }
