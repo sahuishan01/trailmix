@@ -1512,12 +1512,31 @@ mod tests {
         // Now focused, its rows lose the `p-` prefix but must not change sides.
         rt.frame(0.5); // let any layout animation finish
         rt.frame(0.5);
-        let (x1, _) = rt.find(&format!("{a:x}")).expect("a.txt, focused");
+        let (x1, _) = rt.find(&format!("p-{a:x}")).expect("a.txt, focused");
         assert!(
             x1 > 500.0,
             "still on the right after taking focus: {x1} {x0}"
         );
         assert_eq!(rt.state.explorer.active().path(), work.as_path());
+    }
+
+    #[test]
+    fn moving_focus_keeps_every_pane_element_identity() {
+        let (mut rt, _work) = split_with_dst_on_the_left();
+        let keys = [
+            "pane",
+            "p-pane",
+            "rows",
+            "p-rows",
+            "list-scroll",
+            "p-list-scroll",
+        ];
+        let before: Vec<_> = keys.iter().map(|k| rt.find(k).is_some()).collect();
+        rt.state.run_command("pane.swap");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let after: Vec<_> = keys.iter().map(|k| rt.find(k).is_some()).collect();
+        assert_eq!(before, after, "keys are tied to the side, not to the focus");
     }
 
     #[test]

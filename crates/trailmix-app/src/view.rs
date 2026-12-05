@@ -232,8 +232,12 @@ fn pane_title(t: &trailmix_explorer::Tab) -> String {
         .unwrap_or_else(|| t.path().to_string_lossy().into_owned())
 }
 
-fn pk(passive: bool, key: &str) -> String {
-    if passive {
+/// Element keys follow the pane's side of the screen, not its focus, so focus moving between
+/// panes never changes an element's identity (which would redraw it and drop hover state).
+fn pk(s: &App, passive: bool, key: &str) -> String {
+    let right = s.explorer.partner().is_some()
+        && passive != (s.explorer.partner_index() < Some(s.explorer.active_index()));
+    if right {
         format!("p-{key}")
     } else {
         key.to_string()
@@ -261,7 +265,7 @@ fn panes(s: &App) -> El {
     let one = |passive: bool| {
         let focused = !passive;
         col()
-            .key(pk(passive, "pane"))
+            .key(pk(s, passive, "pane"))
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
@@ -307,7 +311,7 @@ fn header(s: &App, passive: bool) -> El {
     let k = &s.theme.tokens;
     let cell = |key: &'static str, label: &str, sk: SortKey, w: Option<f32>| {
         let e = el()
-            .key(pk(passive, &format!("sort-{key}")))
+            .key(pk(s, passive, &format!("sort-{key}")))
             .role("button")
             .label(format!("Sort by {label}"))
             .h_full()
@@ -355,7 +359,7 @@ fn list(s: &App, passive: bool) -> El {
             .child(text("This folder is empty").color(c(&k.text_muted)))
     } else {
         col()
-            .key(pk(passive, "rows"))
+            .key(pk(s, passive, "rows"))
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
@@ -364,10 +368,10 @@ fn list(s: &App, passive: bool) -> El {
                 // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
                     Some(trailmix_explorer::Row::Entry(e)) => {
-                        Cow::Owned(pk(passive, &format!("{:x}", e.id.0)))
+                        Cow::Owned(pk(s, passive, &format!("{:x}", e.id.0)))
                     }
                     Some(trailmix_explorer::Row::Header { label, .. }) => {
-                        Cow::Owned(pk(passive, &format!("group-{label}")))
+                        Cow::Owned(pk(s, passive, &format!("group-{label}")))
                     }
                     None => Cow::Borrowed(""),
                 },
@@ -381,7 +385,7 @@ fn list(s: &App, passive: bool) -> El {
             )
     };
     col()
-        .key(pk(passive, "list-scroll"))
+        .key(pk(s, passive, "list-scroll"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -429,7 +433,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
     };
     let marker = crate::icons::icon(k, category);
     row()
-        .key(pk(passive, &format!("row-{:x}", id.0)))
+        .key(pk(s, passive, &format!("row-{:x}", id.0)))
         .role("row")
         .label(e.name.clone())
         .w_full()
