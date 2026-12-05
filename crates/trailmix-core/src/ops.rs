@@ -96,6 +96,8 @@ pub enum Undo {
     RemoveCreated(PathBuf),
     /// Restore a trashed item to where it was (undoes a delete, or a replace).
     RestoreTrashed(PathBuf),
+    /// Undo a bulk rename: each `(from, to)` goes back, all together (so swaps work).
+    RenameBack(Vec<(PathBuf, PathBuf)>),
 }
 
 pub type Undos = Vec<Undo>;
@@ -238,6 +240,15 @@ pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
                 io_err(parent, fs::create_dir_all(parent))?;
             }
             move_path(from, to, &AtomicBool::new(false), &mut |_| {})
+        }
+        Undo::RenameBack(pairs) => {
+            let back: Vec<(PathBuf, String)> = pairs
+                .iter()
+                .filter_map(|(from, to)| {
+                    Some((from.clone(), to.file_name()?.to_string_lossy().into_owned()))
+                })
+                .collect();
+            crate::bulk::rename_many(&back).map(|_| ())
         }
         Undo::RemoveCreated(p) => io_err(p, backend.trash(p)),
         Undo::RestoreTrashed(p) => {

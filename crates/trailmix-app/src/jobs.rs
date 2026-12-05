@@ -25,6 +25,9 @@ pub enum JobKind {
     NewFile {
         parent: PathBuf,
     },
+    BulkRename {
+        renames: Vec<(PathBuf, String)>,
+    },
     Rename {
         path: PathBuf,
         new_name: String,
@@ -62,6 +65,7 @@ impl JobKind {
             JobKind::Trash(p) => format!("Deleting {}", n(p)),
             JobKind::NewFolder { .. } => "Creating folder".into(),
             JobKind::NewFile { .. } => "Creating file".into(),
+            JobKind::BulkRename { renames } => format!("Renaming {} items", renames.len()),
             JobKind::Rename { .. } => "Renaming".into(),
             JobKind::Undo(_) => "Undoing".into(),
             JobKind::Compress { sources, .. } => format!("Compressing {}", n(sources)),
@@ -259,6 +263,27 @@ pub fn run(
                 info: None,
             },
         },
+        JobKind::BulkRename { renames } => {
+            let dirs = parents(&renames.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
+            match trailmix_core::bulk::rename_many(&renames) {
+                Ok(undos) => Outcome {
+                    undos,
+                    dirs,
+                    reveal: None,
+                    error: None,
+                    select: None,
+                    info: Some(format!("Renamed {} items", renames.len())),
+                },
+                Err(e) => Outcome {
+                    undos: vec![],
+                    dirs,
+                    reveal: None,
+                    error: fail(e),
+                    select: None,
+                    info: None,
+                },
+            }
+        }
         JobKind::Rename { path, new_name } => {
             let dirs = parents(std::slice::from_ref(&path));
             match ops::rename(&path, &new_name) {
@@ -359,6 +384,11 @@ pub fn run(
                     }
                     Undo::RemoveCreated(p) | Undo::RestoreTrashed(p) => {
                         dirs.extend(parents(std::slice::from_ref(p)))
+                    }
+                    Undo::RenameBack(pairs) => {
+                        for (a, b) in pairs {
+                            dirs.extend(parents(&[a.clone(), b.clone()]));
+                        }
                     }
                 }
             }

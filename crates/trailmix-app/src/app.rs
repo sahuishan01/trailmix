@@ -467,7 +467,20 @@ impl App {
         self.sync_watches();
     }
 
+    /// F2: rename inline for one item, or open the bulk dialog for several.
+    pub fn rename_selection(&mut self) {
+        if self.explorer.active().selected_paths().len() > 1 {
+            self.open_bulk_rename();
+        } else {
+            self.dispatch(Command::BeginRename);
+        }
+    }
+
     pub fn menu_pick(&mut self, action: MenuAction) {
+        if action == MenuAction::Rename {
+            self.menu = None;
+            return self.rename_selection();
+        }
         self.menu = None;
         self.notice = None;
         self.info = None;
@@ -538,7 +551,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, fx: Effect) {
+    pub(crate) fn run(&mut self, fx: Effect) {
         match fx {
             Effect::List {
                 tab,
@@ -606,6 +619,7 @@ impl App {
                 self.start_job(JobKind::Paste { sources, dest, cut })
             }
             Effect::Trash(paths) => self.start_job(JobKind::Trash(paths)),
+            Effect::BulkRename(renames) => self.start_job(JobKind::BulkRename { renames }),
             Effect::NewFile { parent } => self.start_job(JobKind::NewFile { parent }),
             Effect::NewFolder { parent } => self.start_job(JobKind::NewFolder { parent }),
             Effect::Rename { path, new_name } => self.start_job(JobKind::Rename { path, new_name }),

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod bulk;
 mod commands;
 mod find;
 mod icons;
@@ -220,6 +221,30 @@ fn main() {
                 s.show_sync(d.clone());
                 s.run_command("view.split");
                 s.dispatch(Command::Navigate(d.join("src")));
+            }),
+            ("bulk", |s| {
+                s.theme = trailmix_theme::Theme::midnight();
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                for n in ["README.md", "Cargo.toml", "budget.xlsx", "todo.txt"] {
+                    s.dispatch(Command::Select(Select::Toggle(trailmix_core::EntryId::of(
+                        &d.join(n),
+                    ))));
+                }
+                s.open_bulk_rename();
+                if let Some(ui) = s.overlays.bulk.as_mut() {
+                    ui.prefix = rune::TextEdit::new("2024-");
+                    ui.rules.case = trailmix_core::bulk::CaseMode::Lower;
+                    ui.rules.number = trailmix_core::bulk::NumberAt::End;
+                    ui.rules.digits = 2;
+                }
+                s.sync_bulk();
+                if let Some(ui) = s.overlays.bulk.as_mut() {
+                    ui.rules.case = trailmix_core::bulk::CaseMode::Lower;
+                    ui.rules.number = trailmix_core::bulk::NumberAt::End;
+                    ui.rules.digits = 2;
+                }
+                s.bulk_set(|_| {});
             }),
             ("demo-sand", |s| {
                 s.theme = trailmix_theme::Theme::sand();
@@ -509,6 +534,83 @@ mod tests {
             "OLD",
             "undo brings the replaced file back"
         );
+    }
+
+    fn show_bulk(rt: &mut Runtime<App>) {
+        rt.state.run_command("file.bulk_rename");
+        rt.state.sync_bulk();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn f2_on_several_files_opens_bulk_rename_and_applying_renames_all_then_undo_restores() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        rt.state.run_command("file.rename"); // F2 with two selected
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.overlays.bulk.is_some(), "the dialog opens");
+        rt.state.overlays.bulk.as_mut().unwrap().prefix = rune::TextEdit::new("2024-");
+        show_bulk_sync(&mut rt);
+        click(&mut rt, "bulk-apply");
+        idle(&mut rt);
+        assert!(work.join("2024-a.txt").exists() && work.join("2024-b.txt").exists());
+        assert!(!work.join("a.txt").exists());
+        assert!(rt.state.overlays.bulk.is_none());
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(work.join("a.txt").exists() && work.join("b.txt").exists());
+        assert!(!work.join("2024-a.txt").exists());
+    }
+
+    fn show_bulk_sync(rt: &mut Runtime<App>) {
+        rt.state.sync_bulk();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn bulk_rename_blocks_a_clash_and_numbers_in_view_order() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        show_bulk(&mut rt);
+        {
+            let ui = rt.state.overlays.bulk.as_mut().unwrap();
+            ui.find = rune::TextEdit::new("a");
+            ui.replace = rune::TextEdit::new("b");
+        }
+        show_bulk_sync(&mut rt);
+        let ui = rt.state.overlays.bulk.as_ref().unwrap();
+        assert!(
+            ui.problems() > 0 && !ui.can_apply(),
+            "b.txt would be used twice"
+        );
+        click(&mut rt, "bulk-apply"); // disabled: does nothing
+        assert!(work.join("a.txt").exists() && rt.state.overlays.bulk.is_some());
+        // Switch to numbering instead.
+        {
+            let ui = rt.state.overlays.bulk.as_mut().unwrap();
+            ui.find = rune::TextEdit::new("");
+            ui.replace = rune::TextEdit::new("");
+        }
+        rt.state.bulk_set(|r| {
+            r.number = trailmix_core::bulk::NumberAt::End;
+            r.digits = 2;
+        });
+        show_bulk_sync(&mut rt);
+        click(&mut rt, "bulk-apply");
+        idle(&mut rt);
+        assert!(work.join("a 01.txt").exists() && work.join("b 02.txt").exists());
+    }
+
+    #[test]
+    fn escape_closes_the_bulk_dialog_without_renaming() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["a.txt", "b.txt"]);
+        show_bulk(&mut rt);
+        click(&mut rt, "bulk-cancel");
+        assert!(rt.state.overlays.bulk.is_none() && work.join("a.txt").exists());
     }
 
     #[test]

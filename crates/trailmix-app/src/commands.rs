@@ -39,6 +39,7 @@ pub struct SettingsUi {
 pub struct Overlays {
     pub palette: Option<Palette>,
     pub settings: Option<SettingsUi>,
+    pub bulk: Option<crate::bulk::BulkUi>,
 }
 
 pub fn is_mac() -> bool {
@@ -113,7 +114,8 @@ impl App {
             "file.cut" => self.dispatch(C::Cut),
             "file.paste" => self.dispatch(C::Paste),
             "file.copy_path" => self.menu_pick(MenuAction::CopyPath),
-            "file.rename" => self.dispatch(C::BeginRename),
+            "file.rename" => self.rename_selection(),
+            "file.bulk_rename" => self.open_bulk_rename(),
             "file.trash" => self.dispatch(C::Trash),
             "file.new_folder" => self.dispatch(C::NewFolder),
             "file.new_file" => self.dispatch(C::NewFile),
@@ -244,7 +246,7 @@ impl App {
             self.palette_refresh();
             changed = true;
         }
-        self.sync_search() || changed
+        self.sync_bulk() | self.sync_search() | changed
     }
 
     pub fn palette_move(&mut self, delta: i32) {

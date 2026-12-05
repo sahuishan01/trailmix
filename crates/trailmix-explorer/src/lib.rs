@@ -154,6 +154,8 @@ pub enum Effect {
     NewFile {
         parent: PathBuf,
     },
+    /// Rename several items at once, as one undoable step: `(path, new name)`.
+    BulkRename(Vec<(PathBuf, String)>),
     Rename {
         path: PathBuf,
         new_name: String,

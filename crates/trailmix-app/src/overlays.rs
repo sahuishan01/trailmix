@@ -12,7 +12,7 @@ const PALETTE_W: f32 = 560.0;
 const PALETTE_ROW: f32 = 32.0;
 const PALETTE_ROWS: usize = 10;
 
-fn scrim(key: &str, window: (f32, f32)) -> El {
+pub(crate) fn scrim(key: &str, window: (f32, f32)) -> El {
     el().key(key.to_string())
         .absolute(0.0, 0.0)
         .w(window.0)

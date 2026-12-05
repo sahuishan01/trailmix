@@ -45,6 +45,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(context_menu(s, window))
         .child(crate::overlays::palette(s, window))
         .child(crate::overlays::settings(s, window))
+        .child(crate::bulk::dialog(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {

@@ -110,7 +110,7 @@ impl Explorer {
                     MenuItem::act(CopyPath, "Copy as path", "", true),
                     MenuItem::act(Paste, "Paste", "Ctrl+V", can_paste),
                     MenuItem::Separator,
-                    MenuItem::act(Rename, "Rename", "F2", one),
+                    MenuItem::act(Rename, "Rename", "F2", !picked.is_empty()),
                     danger(Trash, "Delete", "Del"),
                     MenuItem::Separator,
                     MenuItem::act(Compress, "Compress to ZIP", "", true),

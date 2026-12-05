@@ -178,6 +178,7 @@ cmds! {
     ("file.paste", "Paste", ["Mod+V"]),
     ("file.copy_path", "Copy as path", ["Mod+Shift+C"]),
     ("file.rename", "Rename", ["F2"]),
+    ("file.bulk_rename", "Rename selection…", ["Shift+F2"]),
     ("file.trash", "Move to trash", ["Delete"]),
     ("file.new_folder", "New folder", ["Mod+Shift+N"]),
     ("file.new_file", "New file", ["Mod+Alt+N"]),

@@ -492,13 +492,16 @@ mod menu_tests {
         ex.update(Command::Select(Select::All));
         let m = ex.context_menu(Target::Entry(id("b")));
         assert_eq!(ex.active().selection.len(), 3);
-        for single in [MenuAction::Open, MenuAction::Rename, MenuAction::OpenWith] {
+        for single in [MenuAction::Open, MenuAction::OpenWith] {
             assert_eq!(
                 enabled(&m, single),
                 Some(false),
                 "{single:?} needs exactly one item"
             );
         }
+        // Rename with several selected opens the bulk dialog.
+        assert_eq!(enabled(&m, MenuAction::Rename), Some(true));
+        {}
         for many in [
             MenuAction::Cut,
             MenuAction::Copy,
