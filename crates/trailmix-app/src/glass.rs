@@ -24,10 +24,16 @@ pub enum Surface {
     Elevated,
 }
 
+/// Whether surfaces let the window behind them show: with Glass on, and also whenever a window
+/// material is chosen (an opaque panel would hide it, leaving it visible only at the borders).
+pub fn see_through(s: &App) -> bool {
+    s.settings.glass || !matches!(s.material_plan(), trailmix_material::Resolved::Plain)
+}
+
 /// Fill for a surface: its solid theme colour normally, translucent with glass on.
 pub fn fill(s: &App, token: &Hex, surface: Surface) -> Color {
     let base = c(token);
-    if !s.settings.glass {
+    if !see_through(s) {
         return base;
     }
     let k = &s.theme.tokens;
