@@ -366,7 +366,7 @@ fn list(s: &App, passive: bool) -> El {
             .min_w(0.0)
             .growth(GrowthSpec::default())
             .virtual_rows(
-                t.display_len() + TAIL_ROWS, // blank space after the last row: always somewhere to right-click
+                t.display_len(),
                 ROW_H,
                 // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
@@ -420,8 +420,6 @@ fn list(s: &App, passive: bool) -> El {
         .child(scrollbar(s, list_key, pos))
 }
 
-/// Blank rows after the last entry, so there is always empty space to right-click.
-const TAIL_ROWS: usize = 3;
 const SCROLL_W: f32 = 12.0;
 
 /// An always-visible scroll bar: drag the thumb, or click the track to page toward the click.
@@ -568,7 +566,17 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(marker)
-                .child(name_cell(s, e)),
+                .child(name_cell(s, e))
+                .child(
+                    // Like Explorer: right-click on the name opens the file's menu, on the empty
+                    // part of the row beside it opens the folder menu (New, Paste, …).
+                    el().grow(1.0).h_full().on_secondary_press(
+                        move |s: &mut App, press: PointerPress, _: &mut Tx| {
+                            focus_pane(s, passive);
+                            s.open_menu(press.x, press.y, Target::Background)
+                        },
+                    ),
+                ),
         )
         .child(
             el().w(SIZE_W)

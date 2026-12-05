@@ -640,24 +640,27 @@ mod tests {
     }
 
     #[test]
-    fn a_full_folder_still_ends_in_empty_space_that_opens_the_folder_menu() {
+    fn in_a_full_folder_the_name_opens_the_file_menu_and_the_row_gap_the_folder_menu() {
         let (mut rt, work) = ops_runtime();
         many_files(&mut rt, &work);
-        let (x, y) = rt.find("list-scroll-thumb").expect("thumb");
-        rt.pointer_move(x, y);
-        rt.pointer_down(x, y);
-        rt.pointer_move(x, y + 2000.0);
-        rt.pointer_up(x, y + 2000.0);
-        for _ in 0..30 {
-            rt.frame(0.1); // let the scroll settle
-        }
-        rt.secondary_down(500.0, 600.0);
-        rt.secondary_up(500.0, 600.0);
+        let key = format!("{:x}", entry_id(&rt, "f03.txt").0);
+        let (cx, cy) = rt.find(&key).expect("row");
+        // Beside the (short) name: the folder menu, with New file.
+        rt.secondary_down(cx, cy);
+        rt.secondary_up(cx, cy);
         rt.frame(1.0 / 60.0);
         assert!(
             rt.find("menu-newfile").is_some(),
-            "blank space after the last row"
+            "folder menu from the row gap"
         );
+        rt.state.close_menu();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        // On the name itself: the file's own menu.
+        rt.secondary_down(60.0, cy);
+        rt.secondary_up(60.0, cy);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("menu-open").is_some() && rt.find("menu-newfile").is_none());
     }
 
     #[test]
@@ -820,7 +823,8 @@ mod tests {
         use trailmix_explorer::menu::MenuAction;
         let (mut rt, _work) = ops_runtime();
         let key = format!("{:x}", entry_id(&rt, "a.txt").0);
-        let (x, y) = rt.find(&key).expect("row for a.txt");
+        let (_, y) = rt.find(&key).expect("row for a.txt");
+        let x = 60.0; // on the name; the empty part of the row opens the folder menu
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(1.0 / 60.0);
