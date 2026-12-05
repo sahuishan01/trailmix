@@ -1606,6 +1606,27 @@ mod tests {
     }
 
     #[test]
+    fn material_strengths_can_be_adjusted_and_are_saved() {
+        let (mut rt, _w) = ops_runtime();
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.settings.surface_opacity, 72);
+        click(&mut rt, "opacity-dec");
+        click(&mut rt, "opacity-dec");
+        assert_eq!(rt.state.settings.surface_opacity, 62);
+        click(&mut rt, "tint-strength-inc");
+        assert_eq!(rt.state.settings.tint_strength, 110);
+        let saved = Settings::load(&rt.state.config_path).settings();
+        assert_eq!((saved.surface_opacity, saved.tint_strength), (62, 110));
+        // Stays within its range.
+        for _ in 0..30 {
+            rt.state.step_surface_opacity(-5);
+        }
+        assert_eq!(rt.state.settings.surface_opacity, 20);
+    }
+
+    #[test]
     fn window_material_is_chosen_in_settings_and_saved_for_the_next_start() {
         let (mut rt, _w) = ops_runtime();
         assert_eq!(rt.state.settings.window_material, "none");

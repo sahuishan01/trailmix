@@ -27,6 +27,11 @@ pub struct Settings {
     /// System window material, applied at the next start: none, mica, mica-alt, acrylic (Windows 11)
     /// or blur (Wayland). Falls back to a plain window where the system cannot do it.
     pub window_material: String,
+    /// How much of the theme's glass opacity surfaces keep while they let the window behind
+    /// show (percent, 20–100): lower shows more of the material.
+    pub surface_opacity: u8,
+    /// How strong the tint over a Windows 10 blur/acrylic is (percent, 0–150).
+    pub tint_strength: u8,
     /// Tint the Size and Modified cells in three steps so big and recent files stand out.
     pub color_code_rows: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
@@ -50,6 +55,8 @@ impl Default for Settings {
             animation_speed: 2.0,
             glass: false,
             window_material: "none".into(),
+            surface_opacity: 72,
+            tint_strength: 100,
             color_code_rows: true,
             show_sidebar: true,
             favorites: Vec::new(),

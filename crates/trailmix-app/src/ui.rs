@@ -39,7 +39,7 @@ pub fn section_label(k: &Tokens, label: &str) -> El {
         .color(c(&k.text_muted))
 }
 
-type Pick = Box<dyn Fn(&mut App)>;
+pub type Pick = Box<dyn Fn(&mut App)>;
 
 /// One choice of a segmented control: element key, label, whether it is the current one,
 /// and what picking it does.
@@ -127,6 +127,35 @@ pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
         });
     }
     track
+}
+
+/// A "−  value  +" control for a number that moves in steps.
+pub fn stepper(k: &Tokens, key: &str, value: String, dec: Pick, inc: Pick) -> El {
+    let btn = |id: String, label: &str, f: Pick| {
+        el().key(id)
+            .role("button")
+            .label(label.to_string())
+            .size(26.0, 26.0)
+            .radius(6.0)
+            .center()
+            .fill(c(&k.bg_recessed))
+            .border(1.0, c(&k.border_subtle))
+            .hover_fill(c(&k.row_hover))
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .on_press(f)
+            .child(text(label.to_string()).color(c(&k.text_primary)))
+    };
+    row()
+        .gap(8.0)
+        .items_center()
+        .child(btn(format!("{key}-dec"), "−", dec))
+        .child(
+            el().w(52.0)
+                .center()
+                .child(mono(value, c(&k.text_primary), 12.5)),
+        )
+        .child(btn(format!("{key}-inc"), "+", inc))
 }
 
 /// A labelled form row: fixed-width label on the left, the control after it.

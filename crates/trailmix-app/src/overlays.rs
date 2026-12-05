@@ -365,6 +365,40 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 ),
             );
     }
+    if show_material {
+        appearance = appearance
+            .child(form_row(
+                k,
+                "Surface opacity",
+                crate::ui::stepper(
+                    k,
+                    "opacity",
+                    format!("{}%", s.settings.surface_opacity),
+                    Box::new(|s| s.step_surface_opacity(-5)),
+                    Box::new(|s| s.step_surface_opacity(5)),
+                ),
+            ))
+            .child(form_row(
+                k,
+                "Tint strength",
+                crate::ui::stepper(
+                    k,
+                    "tint-strength",
+                    format!("{}%", s.settings.tint_strength),
+                    Box::new(|s| s.step_tint_strength(-10)),
+                    Box::new(|s| s.step_tint_strength(10)),
+                ),
+            ))
+            .child(
+                row().w_full().child(el().w(162.0)).child(
+                    text("Lower opacity lets more of the window material show through the panels. Tint strength darkens or lightens the Windows 10 blur and acrylic.")
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted))
+                        .wrap()
+                        .grow(1.0),
+                ),
+            );
+    }
     if show_tint {
         appearance = appearance.child(form_row(
             k,

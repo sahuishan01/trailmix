@@ -314,6 +314,19 @@ impl App {
         self.save_settings();
     }
 
+    pub fn step_surface_opacity(&mut self, delta: i32) {
+        let v = (i32::from(self.settings.surface_opacity) + delta).clamp(20, 100);
+        self.settings.surface_opacity = v as u8;
+        self.save_settings();
+    }
+
+    pub fn step_tint_strength(&mut self, delta: i32) {
+        let v = (i32::from(self.settings.tint_strength) + delta).clamp(0, 150);
+        self.settings.tint_strength = v as u8;
+        self.refresh_material();
+        self.save_settings();
+    }
+
     /// What the Window setting means on this machine.
     pub fn material_plan(&self) -> trailmix_material::Resolved {
         trailmix_material::resolve(
@@ -331,11 +344,17 @@ impl App {
             Resolved::Plain => (rune::WindowBackdrop::None, None),
             Resolved::Native(kind) => (crate::glass::material_of(kind), None),
             Resolved::Accent(a) => {
+                let scale = f32::from(self.settings.tint_strength) / 100.0;
+                let by = |a: u8| (f32::from(a) * scale).round().clamp(0.0, 255.0) as u8;
                 let tint = match a {
-                    Accent::Acrylic => abgr(&k.glass_tint.0, None),
-                    Accent::Blur => abgr(&k.bg_window.0, Some(0x66)),
+                    Accent::Acrylic => {
+                        // The theme's own tint alpha, scaled.
+                        let own = trailmix_material::abgr(&k.glass_tint.0, None) >> 24;
+                        abgr(&k.glass_tint.0, Some(by(own as u8)))
+                    }
+                    Accent::Blur => abgr(&k.bg_window.0, Some(by(0x66))),
                     // Mica is muted and nearly flat: a calm, fairly opaque wash.
-                    Accent::MicaWash => abgr(&k.bg_window.0, Some(0xb8)),
+                    Accent::MicaWash => abgr(&k.bg_window.0, Some(by(0xb8))),
                 };
                 (rune::WindowBackdrop::None, Some((a, tint)))
             }

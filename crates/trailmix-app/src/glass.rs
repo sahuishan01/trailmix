@@ -44,11 +44,7 @@ pub fn fill(s: &App, token: &Hex, surface: Surface) -> Color {
         Surface::Elevated => k.glass_elevated_alpha,
     };
     // With a real window material behind, go further: the material should be seen, not hinted.
-    let reach = if matches!(s.material_plan(), trailmix_material::Resolved::Plain) {
-        1.0
-    } else {
-        0.72
-    };
+    let reach = f32::from(s.settings.surface_opacity.clamp(20, 100)) / 100.0;
     base.alpha(f32::from(pct) / 100.0 * reach)
 }
 
