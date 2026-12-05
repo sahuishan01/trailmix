@@ -1444,4 +1444,35 @@ mod tests {
         assert!(rt.state.menu.is_none());
         assert_eq!(rt.state.info.as_deref(), Some("Opening the app chooser…"));
     }
+
+    #[test]
+    fn the_chooser_entry_is_reachable_wherever_the_menu_opens() {
+        let (mut rt, _work) = ops_runtime();
+        for y in (0..640).step_by(40) {
+            for x in [10.0f32, 500.0, 990.0] {
+                pick(&mut rt, &["a.txt"]);
+                rt.state.open_menu(
+                    x,
+                    y as f32,
+                    trailmix_explorer::menu::Target::Entry(entry_id(&rt, "a.txt")),
+                );
+                {
+                    let m = rt.state.menu.as_mut().unwrap();
+                    m.apps.clear();
+                    m.chooser = true;
+                    m.sub_open = true;
+                }
+                rt.invalidate();
+                rt.frame(1.0 / 60.0);
+                let (cx, cy) = rt
+                    .find("menu-choose")
+                    .unwrap_or_else(|| panic!("no chooser entry at {x},{y}"));
+                assert!(
+                    cx >= 0.0 && cx <= 1000.0 && cy >= 0.0 && cy <= 640.0,
+                    "off screen at {x},{y}: {cx},{cy}"
+                );
+                rt.state.close_menu();
+            }
+        }
+    }
 }
