@@ -144,15 +144,16 @@ mod tests {
             [0, 1_048_575, 1_048_576, 104_857_599, 104_857_600].map(size_tier),
             [0, 0, 1, 1, 2]
         );
-        let now = at(10_000_000);
-        let ago = |d: u64| at(10_000_000 - d * 86_400);
-        assert_eq!(age_tier(Some(ago(0)), now), 2);
-        assert_eq!(age_tier(Some(ago(6)), now), 2);
-        assert_eq!(age_tier(Some(ago(7)), now), 1);
-        assert_eq!(age_tier(Some(ago(29)), now), 1);
-        assert_eq!(age_tier(Some(ago(30)), now), 0);
+        let sec = |n: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(n);
+        let now = sec(10_000_000);
+        let ago = |d: u64| Some(sec(10_000_000 - d * 86_400));
+        assert_eq!(age_tier(ago(0), now), 2);
+        assert_eq!(age_tier(ago(6), now), 2);
+        assert_eq!(age_tier(ago(7), now), 1);
+        assert_eq!(age_tier(ago(29), now), 1);
+        assert_eq!(age_tier(ago(30), now), 0);
         assert_eq!(age_tier(None, now), 0);
         // A date in the future counts as recent, not as a crash.
-        assert_eq!(age_tier(at(10_000_500), now), 2);
+        assert_eq!(age_tier(Some(sec(10_000_500)), now), 2);
     }
 }
