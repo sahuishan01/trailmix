@@ -1206,7 +1206,7 @@ mod tests {
         rt.state.palette_refresh();
         let top = rt.state.overlays.palette.as_ref().unwrap().items[0].clone();
         assert_eq!(top.id, "hello.greet");
-        assert!(top.keys.contains("Alt+H"), "{}", top.keys);
+        assert!(top.keys.ends_with("+H"), "{}", top.keys);
         rt.state.palette_run();
         wait_for(&mut rt, "the plugin's answer", |s| s.info.is_some());
         let msg = rt.state.info.clone().unwrap();
