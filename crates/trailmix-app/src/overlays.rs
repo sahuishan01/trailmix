@@ -180,11 +180,20 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_hidden = hit("Hidden files show hide dotfiles");
     let show_prev = hit("Preview pane show hide side panel");
     let show_tint = hit("Color rows size date modified tint shade");
+    let show_material = hit("Window material mica acrylic blur transparent backdrop");
     let show_glass = hit("Glass effect blur translucent frosted");
     let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
     let mut appearance = col().w_full().gap(8.0);
-    if show_theme || show_hidden || show_prev || show_anim || show_side || show_tint || show_glass {
+    if show_theme
+        || show_hidden
+        || show_prev
+        || show_anim
+        || show_side
+        || show_tint
+        || show_glass
+        || show_material
+    {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
@@ -266,6 +275,37 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     s.set_glass(false)
                 })),
         );
+    }
+    if show_material {
+        let mut opts = row().gap(8.0).items_center();
+        for (id, label) in [
+            ("none", "None"),
+            ("mica", "Mica"),
+            ("mica-alt", "Mica Alt"),
+            ("acrylic", "Acrylic"),
+            ("blur", "Blur"),
+        ] {
+            opts = opts.child(chip(
+                k,
+                format!("material-{id}"),
+                label,
+                s.settings.window_material == id,
+                move |s| s.set_window_material(id),
+            ));
+        }
+        appearance = appearance
+            .child(
+                row()
+                    .gap(8.0)
+                    .items_center()
+                    .child(text("Window").color(c(&k.text)).w(100.0))
+                    .child(opts),
+            )
+            .child(
+                text("Window material: Mica and Acrylic need Windows 11, Blur needs a Wayland compositor with blur. Applies after restart; elsewhere the window stays plain.")
+                    .color(c(&k.text_muted))
+                    .wrap(),
+            );
     }
     if show_tint {
         appearance = appearance.child(

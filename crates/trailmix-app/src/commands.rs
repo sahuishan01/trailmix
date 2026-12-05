@@ -307,6 +307,11 @@ impl App {
         }
     }
 
+    pub fn set_window_material(&mut self, name: &str) {
+        self.settings.window_material = name.to_string();
+        self.save_settings();
+    }
+
     pub fn set_glass(&mut self, on: bool) {
         self.settings.glass = on;
         self.save_settings();

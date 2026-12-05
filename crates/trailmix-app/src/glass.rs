@@ -29,6 +29,33 @@ pub fn blur(s: &App) -> f32 {
     if s.settings.glass { PANEL_BLUR } else { 0.0 }
 }
 
+/// The system backdrop a setting value asks for.
+pub fn material(name: &str) -> rune::WindowBackdrop {
+    match name {
+        "mica" => rune::WindowBackdrop::Mica,
+        "mica-alt" => rune::WindowBackdrop::MicaAlt,
+        "acrylic" => rune::WindowBackdrop::Acrylic,
+        "blur" => rune::WindowBackdrop::Blur,
+        _ => rune::WindowBackdrop::None,
+    }
+}
+
+/// The window's own background: the theme colour, or see-through where the system draws a
+/// material behind the window. Unfocused windows get the solid colour because Windows replaces
+/// the material with a flat grey then.
+pub fn root_fill(s: &App, active: rune::WindowBackdrop) -> Color {
+    let bg = c(&s.theme.tokens.bg);
+    if !active.is_active() || !s.focused {
+        return bg;
+    }
+    match active {
+        // Wayland blur is untinted: tint it ourselves.
+        rune::WindowBackdrop::Blur => bg.alpha(0.78),
+        rune::WindowBackdrop::Acrylic => bg.alpha(0.40),
+        _ => Color::TRANSPARENT,
+    }
+}
+
 /// Large soft blobs of the accent and a complementary hue behind everything, so the blurred
 /// panels have something to frost. Empty (and free) with glass off.
 pub fn wash(s: &App, window: (f32, f32)) -> Vec<El> {

@@ -131,6 +131,8 @@ pub struct App {
     pub(crate) preview_token: u64,
     /// Share of the list area the left pane takes in split view.
     pub split_ratio: f32,
+    /// Whether the window has focus (a system material is drawn only while it does).
+    pub focused: bool,
     pub places: Vec<trailmix_core::places::Place>,
     pub drive_space: std::collections::HashMap<PathBuf, trailmix_core::places::Space>,
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
@@ -235,6 +237,7 @@ impl App {
             preview: None,
             preview_token: 0,
             split_ratio: 0.5,
+            focused: true,
             places: Vec::new(),
             drive_space: Default::default(),
             win_size: std::cell::Cell::new([0.0, 0.0]),

@@ -162,7 +162,8 @@ fn main() {
             return;
         }
     }
-    let app = rune::App::new(AppSpec::<App> {
+    let material = glass::material(&Settings::load(&config_path()).settings().window_material);
+    let mut app = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
         setup: Some(|s, waker| s.attach(waker)),
@@ -334,7 +335,7 @@ fn main() {
                 }
             }),
             ("glass", |s| {
-                s.theme = trailmix_theme::Theme::dark();
+                s.theme = trailmix_theme::Theme::aurora_night();
                 s.settings.glass = true;
                 s.settings.show_preview = true;
                 s.refresh_places();
@@ -359,6 +360,12 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }),
+            ("aurora-day", |s| {
+                s.theme = trailmix_theme::Theme::aurora_day();
+                s.settings.glass = true;
+                s.show_sync(app::demo_dir());
+                s.open_settings();
+            }),
             ("demo-light", |s| {
                 s.theme = trailmix_theme::Theme::light();
                 s.show_sync(app::demo_dir());
@@ -374,6 +381,17 @@ fn main() {
             view::view,
         )
     });
+    app = app.on_focus(|s, focused, _| s.focused = focused);
+    if material.is_active() {
+        // A system material shows through a transparent window; where the system cannot draw
+        // it, Rune falls back to an opaque theme-coloured window by itself.
+        app = app
+            .window_options(rune::WindowOptions {
+                transparent: true,
+                ..Default::default()
+            })
+            .window_backdrop(material);
+    }
     // So `tm <path>` can bring this window to the front. Everything that uses it runs on this
     // (the UI) thread, hence a thread-local rather than a shared handle.
     let handle = app.handle();
@@ -1554,6 +1572,33 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert!(rt.find("props-layer").is_none());
+    }
+
+    #[test]
+    fn window_material_is_chosen_in_settings_and_saved_for_the_next_start() {
+        let (mut rt, _w) = ops_runtime();
+        assert_eq!(rt.state.settings.window_material, "none");
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "material-mica");
+        assert_eq!(rt.state.settings.window_material, "mica");
+        assert_eq!(
+            Settings::load(&rt.state.config_path)
+                .settings()
+                .window_material,
+            "mica"
+        );
+        assert!(glass::material("mica").is_active() && !glass::material("none").is_active());
+        assert!(
+            !glass::material("typo").is_active(),
+            "unknown names are plain windows"
+        );
+        // The aurora themes exist and are selectable.
+        rt.state.set_theme_by_id("trailmix-aurora-night");
+        assert!(rt.state.theme.dark);
+        rt.state.set_theme_by_id("trailmix-aurora-day");
+        assert!(!rt.state.theme.dark);
     }
 
     // ---- preview pane

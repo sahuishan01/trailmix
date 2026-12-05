@@ -197,12 +197,59 @@ impl Theme {
         }
     }
 
+    /// Deep teal-indigo with a mint accent: made for the glass look (the washes behind the
+    /// panels pick up the accent and read as northern lights).
+    pub fn aurora_night() -> Theme {
+        Theme {
+            id: "trailmix-aurora-night".into(),
+            name: "Aurora Night".into(),
+            dark: true,
+            tokens: Tokens {
+                bg: h("#0a1118"),
+                surface: h("#10202b"),
+                surface_hover: h("#173043"),
+                border: h("#24465c"),
+                text: h("#e6f4f1"),
+                text_muted: h("#86a8ad"),
+                accent: h("#5eead4"),
+                accent_text: h("#04201c"),
+                danger: h("#ff7b8a"),
+                folder: h("#f6c667"),
+                selection: h("#5eead433"),
+            },
+        }
+    }
+
+    /// Pearl white with a teal accent: the light counterpart of Aurora Night.
+    pub fn aurora_day() -> Theme {
+        Theme {
+            id: "trailmix-aurora-day".into(),
+            name: "Aurora Day".into(),
+            dark: false,
+            tokens: Tokens {
+                bg: h("#eef5f6"),
+                surface: h("#fafdfd"),
+                surface_hover: h("#e1eef0"),
+                border: h("#c6dadd"),
+                text: h("#12292e"),
+                text_muted: h("#56747a"),
+                accent: h("#0f9f8f"),
+                accent_text: h("#ffffff"),
+                danger: h("#c9302c"),
+                folder: h("#d99a1e"),
+                selection: h("#0f9f8f24"),
+            },
+        }
+    }
+
     pub fn builtin() -> Vec<Theme> {
         vec![
             Theme::dark(),
             Theme::light(),
             Theme::midnight(),
             Theme::sand(),
+            Theme::aurora_night(),
+            Theme::aurora_day(),
         ]
     }
 

@@ -24,6 +24,9 @@ pub struct Settings {
     pub animation_speed: f32,
     /// Glass look: translucent blurred panels over a soft colour wash (off by default).
     pub glass: bool,
+    /// System window material, applied at the next start: none, mica, mica-alt, acrylic (Windows 11)
+    /// or blur (Wayland). Falls back to a plain window where the system cannot do it.
+    pub window_material: String,
     /// Tint the Size and Modified cells in three steps so big and recent files stand out.
     pub color_code_rows: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
@@ -46,6 +49,7 @@ impl Default for Settings {
             preview_width: 320.0,
             animation_speed: 2.0,
             glass: false,
+            window_material: "none".into(),
             color_code_rows: true,
             show_sidebar: true,
             favorites: Vec::new(),
