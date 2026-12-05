@@ -239,7 +239,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
     let show_update =
-        hit("Updates check automatically github releases new version prerelease builds");
+        hit("Version about updates check automatically github releases new prerelease builds");
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
@@ -504,6 +504,25 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     }
     if show_update {
         appearance = appearance
+            .child(form_row(
+                k,
+                "Version",
+                row()
+                    .gap(10.0)
+                    .items_center()
+                    .child(
+                        text(format!("Trailmix {}", trailmix_update::Version::current()))
+                            .key("app-version")
+                            .color(c(&k.text_primary)),
+                    )
+                    .child(small_chip(
+                        k,
+                        "check-updates".into(),
+                        "Check now",
+                        false,
+                        |s| s.check_for_updates(true),
+                    )),
+            ))
             .child(form_row(
                 k,
                 "Check for updates",

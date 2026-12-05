@@ -1692,6 +1692,20 @@ mod tests {
     }
 
     #[test]
+    fn settings_shows_the_running_version() {
+        let (mut rt, _w) = ops_runtime();
+        rt.state.open_settings();
+        rt.frame(1.0 / 60.0);
+        rt.state.overlays.settings.as_mut().unwrap().query = rune::TextEdit::new("version");
+        rt.invalidate();
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("app-version").is_some(), "version label");
+        assert!(rt.find("check-updates").is_some(), "check button");
+    }
+
+    #[test]
     fn an_available_update_is_offered_in_the_status_bar() {
         let (mut rt, _w) = ops_runtime();
         rt.frame(1.0 / 60.0);
