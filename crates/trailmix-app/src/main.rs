@@ -25,7 +25,7 @@ fn init() -> App {
 }
 
 fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {
-    let mut changed = s.drain() | s.sync_overlays();
+    let mut changed = s.drain() | s.sync_overlays() | s.scroll_moved();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
         if tx.focused() == Some(key.as_str()) || tries >= 5 {
@@ -521,14 +521,6 @@ mod tests {
         idle(&mut rt);
         rt.state.dispatch(Command::Paste);
         idle(&mut rt);
-        eprintln!(
-            "DBG {:?} {:?} {:?} {:?} {:?}",
-            rt.find("conflict"),
-            rt.find("sort-name"),
-            rt.find("cf-cancel"),
-            rt.find("toolbar"),
-            rt.find("split")
-        );
         click(&mut rt, "cf-cancel");
         idle(&mut rt);
         assert_eq!(
@@ -634,30 +626,75 @@ mod tests {
         assert!(!work.join("a (2).txt").exists() && !work.join("a.txt (2)").exists());
     }
 
-    #[test]
-    fn a_full_folder_can_still_be_right_clicked_in_the_side_gutter() {
-        let (mut rt, work) = ops_runtime();
-        for i in 0..40 {
+    fn many_files(rt: &mut Runtime<App>, work: &std::path::Path) {
+        for i in 0..60 {
             std::fs::write(work.join(format!("f{i:02}.txt")), "x").unwrap();
         }
         rt.state.dispatch(Command::Refresh);
-        idle(&mut rt);
-        let (gx, gy) = rt.find("gutter").expect("gutter strip");
-        rt.secondary_down(gx, gy);
-        rt.secondary_up(gx, gy);
+        idle(rt);
+        // The list reports its scroll range as it lays out; redraw so the bar can use it.
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.menu.is_some(), "folder menu opens from the gutter");
-        assert!(rt.find("menu-newfile").is_some());
-        // A row's own menu is unchanged.
-        rt.state.close_menu();
+        rt.state.scroll_moved();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
-        let key = format!("{:x}", entry_id(&rt, "f00.txt").0);
-        let (x, y) = rt.find(&key).expect("row");
-        rt.secondary_down(x, y);
-        rt.secondary_up(x, y);
+    }
+
+    #[test]
+    fn a_full_folder_still_ends_in_empty_space_that_opens_the_folder_menu() {
+        let (mut rt, work) = ops_runtime();
+        many_files(&mut rt, &work);
+        let (x, y) = rt.find("list-scroll-thumb").expect("thumb");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + 2000.0);
+        rt.pointer_up(x, y + 2000.0);
+        for _ in 0..30 {
+            rt.frame(0.1); // let the scroll settle
+        }
+        rt.secondary_down(500.0, 600.0);
+        rt.secondary_up(500.0, 600.0);
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("menu-open").is_some() && rt.find("menu-newfile").is_none());
+        assert!(
+            rt.find("menu-newfile").is_some(),
+            "blank space after the last row"
+        );
+    }
+
+    #[test]
+    fn the_scroll_bar_shows_for_long_lists_and_dragging_the_thumb_scrolls() {
+        let (mut rt, work) = ops_runtime();
+        assert!(
+            rt.find("list-scroll-thumb").is_none(),
+            "short list: no thumb"
+        );
+        many_files(&mut rt, &work);
+        let (x, y) = rt
+            .find("list-scroll-thumb")
+            .expect("a thumb for a long list");
+        let before = rt.state.scroll_pos[0].get()[0];
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + 80.0);
+        rt.pointer_up(x, y + 80.0);
+        rt.frame(1.0 / 60.0);
+        let after = rt.state.scroll_pos[0].get()[0];
+        assert!(
+            after > before + 100.0,
+            "dragged 80 px of thumb: {before} -> {after}"
+        );
+        // Clicking the track below the thumb pages down.
+        rt.state.scroll_moved();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let (bx, by) = rt
+            .find("list-scroll-bar-down")
+            .expect("track below the thumb");
+        let paged_from = rt.state.scroll_pos[0].get()[0];
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.scroll_pos[0].get()[0] > paged_from);
     }
 
     #[test]

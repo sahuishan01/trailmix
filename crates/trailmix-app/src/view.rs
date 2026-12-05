@@ -343,10 +343,8 @@ fn header(s: &App, passive: bool) -> El {
             Some(DATE_W),
         ))
         // Lines the columns up with the rows, which leave a side strip.
-        .child(el().w(GUTTER_W))
+        .child(el().w(SCROLL_W))
 }
-
-const GUTTER_W: f32 = 14.0;
 
 fn list(s: &App, passive: bool) -> El {
     let k = &s.theme.tokens;
@@ -368,7 +366,7 @@ fn list(s: &App, passive: bool) -> El {
             .min_w(0.0)
             .growth(GrowthSpec::default())
             .virtual_rows(
-                t.display_len() + 1, // one blank row at the end: always somewhere to right-click
+                t.display_len() + TAIL_ROWS, // blank space after the last row: always somewhere to right-click
                 ROW_H,
                 // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
@@ -378,24 +376,31 @@ fn list(s: &App, passive: bool) -> El {
                     Some(trailmix_explorer::Row::Header { label, .. }) => {
                         Cow::Owned(pk(s, passive, &format!("group-{label}")))
                     }
-                    None => Cow::Borrowed("tail"),
+                    None => Cow::Owned(pk(s, passive, &format!("tail-{i}"))),
                 },
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
                     Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e, passive),
                     Some(trailmix_explorer::Row::Header { label, count }) => {
                         group_row(s, label, count)
                     }
-                    None => el(),
+                    None => el().w_full().h(ROW_H),
                 },
             )
     };
-    col()
-        .key(pk(s, passive, "list-scroll"))
-        .w_full()
+    let side = usize::from(pk(s, passive, "") == "p-");
+    let seen = s.scroll_pos[side].clone();
+    let list_key = pk(s, passive, "list-scroll");
+    let pos = s.scroll_pos[side].get();
+    let scroller = col()
+        .key(list_key.clone())
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
+        })
+        .on_scroll_offset(move |at| {
+            seen.set([at.offset[1], at.max[1], at.viewport[1]]);
         })
         .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
             focus_pane(s, passive);
@@ -406,13 +411,76 @@ fn list(s: &App, passive: bool) -> El {
             let mv = tx.drop_operation() == Some(rune::DragOperation::Move);
             s.drop_into(dest, files, mv);
         })
+        .child(body);
+    row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(scroller)
+        .child(scrollbar(s, list_key, pos))
+}
+
+/// Blank rows after the last entry, so there is always empty space to right-click.
+const TAIL_ROWS: usize = 3;
+const SCROLL_W: f32 = 12.0;
+
+/// An always-visible scroll bar: drag the thumb, or click the track to page toward the click.
+/// `pos` is `[offset, max offset, viewport height]` as last reported by the list.
+fn scrollbar(s: &App, list_key: String, pos: [f32; 3]) -> El {
+    let k = &s.theme.tokens;
+    let [offset, max, view_h] = pos;
+    let track = col()
+        .key(format!("{list_key}-bar"))
+        .w(SCROLL_W)
+        .h_full()
+        .fill(c(&k.bg));
+    if max <= 0.5 || view_h <= 0.0 {
+        return track; // everything fits: nothing to scroll
+    }
+    let content = view_h + max;
+    let thumb_h = (view_h * view_h / content).clamp(28.0, view_h);
+    let room = (view_h - thumb_h).max(1.0);
+    let top = (offset / max).clamp(0.0, 1.0) * room;
+    let (up_key, down_key) = (list_key.clone(), list_key.clone());
+    let drag_key = list_key.clone();
+    track
         .child(
-            // The strip on the right belongs to no row, so a full folder still has somewhere to
-            // right-click for the folder menu (New file, Paste, …).
-            row()
+            el().key(format!("{list_key}-bar-up"))
                 .w_full()
-                .child(body.grow(1.0).min_w(0.0))
-                .child(el().key(pk(s, passive, "gutter")).w(GUTTER_W)),
+                .h(top)
+                .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                    tx.scroll_bar_page(up_key.clone(), -1)
+                }),
+        )
+        .child(
+            el().key(format!("{list_key}-thumb"))
+                .w_full()
+                .h(thumb_h)
+                .px(3.0)
+                .cursor(Cursor::Pointer)
+                .on_drag(
+                    move |_: &mut App, d: &mut rune::Drag, tx: &mut Tx| match d.phase {
+                        rune::Phase::Down => d.data = offset,
+                        _ => {
+                            let to = (d.data + d.dy * max / room).clamp(0.0, max);
+                            tx.scroll_to_y(drag_key.clone(), to);
+                        }
+                    },
+                )
+                .child(
+                    el().w_full()
+                        .h_full()
+                        .radius(3.0)
+                        .fill(c(&k.text_muted).alpha(0.55)),
+                ),
+        )
+        .child(
+            el().key(format!("{list_key}-bar-down"))
+                .w_full()
+                .grow(1.0)
+                .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                    tx.scroll_bar_page(down_key.clone(), 1)
+                }),
         )
 }
 

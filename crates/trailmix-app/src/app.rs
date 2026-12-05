@@ -110,6 +110,9 @@ pub struct App {
     pub want_focus: Option<(String, u8)>,
     /// The folder row a drag is hovering over (highlighted as a drop target).
     pub drop_over: Option<PathBuf>,
+    /// `[offset, max offset, viewport]` of the left and right list, as the lists last reported.
+    pub scroll_pos: [std::rc::Rc<std::cell::Cell<[f32; 3]>>; 2],
+    scroll_drawn: [[f32; 3]; 2],
     pub keymap: trailmix_commands::Keymap,
     pub extra_commands: Vec<trailmix_commands::ExtraCommand>,
     pub overlays: crate::commands::Overlays,
@@ -196,6 +199,8 @@ impl App {
             search: None,
             want_focus: None,
             drop_over: None,
+            scroll_pos: Default::default(),
+            scroll_drawn: Default::default(),
             keymap: Default::default(),
             extra_commands: Vec::new(),
             overlays: Default::default(),
@@ -699,6 +704,15 @@ impl App {
     /// Gives the window, taskbar and Dock an icon in the current theme's colours.
     pub fn apply_icon(&self) {
         apply_icon(&self.theme);
+    }
+
+    /// True when a list scrolled since the scroll bars were last drawn, so the view needs a
+    /// rebuild to move the thumbs.
+    pub fn scroll_moved(&mut self) -> bool {
+        let now = [self.scroll_pos[0].get(), self.scroll_pos[1].get()];
+        let moved = now != self.scroll_drawn;
+        self.scroll_drawn = now;
+        moved
     }
 
     pub fn toggle_theme(&mut self) {
