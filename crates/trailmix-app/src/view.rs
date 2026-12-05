@@ -140,6 +140,10 @@ fn toolbar(s: &App) -> El {
         .child(button(k, "refresh", "↻", true, |s| {
             s.dispatch(Command::Refresh)
         }))
+        .child(button(k, "new", "＋", true, |s| {
+            // Same menu as right-clicking empty space, dropped under the button.
+            s.open_menu(150.0, 78.0, Target::Background)
+        }))
         .child(address(s))
         .child(button(k, "split", "◫", true, |s| {
             s.dispatch(Command::ToggleSplit)
@@ -363,7 +367,7 @@ fn list(s: &App, passive: bool) -> El {
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                t.display_len(),
+                t.display_len() + 1, // one blank row at the end: always somewhere to right-click
                 ROW_H,
                 // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
@@ -373,7 +377,7 @@ fn list(s: &App, passive: bool) -> El {
                     Some(trailmix_explorer::Row::Header { label, .. }) => {
                         Cow::Owned(pk(s, passive, &format!("group-{label}")))
                     }
-                    None => Cow::Borrowed(""),
+                    None => Cow::Borrowed("tail"),
                 },
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
                     Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e, passive),

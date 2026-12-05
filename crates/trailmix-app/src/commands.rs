@@ -116,6 +116,7 @@ impl App {
             "file.rename" => self.dispatch(C::BeginRename),
             "file.trash" => self.dispatch(C::Trash),
             "file.new_folder" => self.dispatch(C::NewFolder),
+            "file.new_file" => self.dispatch(C::NewFile),
             "file.compress" => self.menu_pick(MenuAction::Compress),
             "file.extract" => self.menu_pick(MenuAction::Extract),
             "file.properties" => self.menu_pick(MenuAction::Properties),

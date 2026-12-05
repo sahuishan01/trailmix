@@ -22,6 +22,9 @@ pub enum JobKind {
     NewFolder {
         parent: PathBuf,
     },
+    NewFile {
+        parent: PathBuf,
+    },
     Rename {
         path: PathBuf,
         new_name: String,
@@ -58,6 +61,7 @@ impl JobKind {
             } => format!("Copying {}", n(sources)),
             JobKind::Trash(p) => format!("Deleting {}", n(p)),
             JobKind::NewFolder { .. } => "Creating folder".into(),
+            JobKind::NewFile { .. } => "Creating file".into(),
             JobKind::Rename { .. } => "Renaming".into(),
             JobKind::Undo(_) => "Undoing".into(),
             JobKind::Compress { sources, .. } => format!("Compressing {}", n(sources)),
@@ -214,6 +218,24 @@ pub fn run(
             }
         }
         JobKind::NewFolder { parent } => match ops::create_dir(&parent, "New folder") {
+            Ok((path, undo)) => Outcome {
+                undos: vec![undo],
+                dirs: vec![parent],
+                reveal: Some(path),
+                error: None,
+                select: None,
+                info: None,
+            },
+            Err(e) => Outcome {
+                undos: vec![],
+                dirs: vec![parent],
+                reveal: None,
+                error: fail(e),
+                select: None,
+                info: None,
+            },
+        },
+        JobKind::NewFile { parent } => match ops::create_file(&parent, "New file.txt") {
             Ok((path, undo)) => Outcome {
                 undos: vec![undo],
                 dirs: vec![parent],

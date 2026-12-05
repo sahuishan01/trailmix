@@ -40,6 +40,8 @@ pub enum Command {
     Trash,
     /// Create a folder here, then select it and start renaming it.
     NewFolder,
+    /// Create an empty file here, then select it and start renaming it.
+    NewFile,
     /// Start renaming the focused entry.
     BeginRename,
     CommitRename(String),
@@ -107,6 +109,7 @@ impl Command {
             Command::Paste => "explorer.paste",
             Command::Trash => "explorer.trash",
             Command::NewFolder => "explorer.new_folder",
+            Command::NewFile => "explorer.new_file",
             Command::BeginRename => "explorer.rename",
             Command::CommitRename(_) => "explorer.commit_rename",
             Command::CancelRename => "explorer.cancel_rename",
@@ -146,6 +149,9 @@ pub enum Effect {
     },
     Trash(Vec<PathBuf>),
     NewFolder {
+        parent: PathBuf,
+    },
+    NewFile {
         parent: PathBuf,
     },
     Rename {
@@ -747,6 +753,9 @@ impl Explorer {
                     vec![Effect::Trash(paths)]
                 }
             }
+            Command::NewFile => vec![Effect::NewFile {
+                parent: self.active().path().to_path_buf(),
+            }],
             Command::NewFolder => vec![Effect::NewFolder {
                 parent: self.active().path().to_path_buf(),
             }],

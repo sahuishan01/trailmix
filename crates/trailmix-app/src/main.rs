@@ -572,6 +572,33 @@ mod tests {
     }
 
     #[test]
+    fn new_file_from_the_empty_space_menu_creates_renames_and_undoes() {
+        use trailmix_explorer::menu::MenuAction;
+        let (mut rt, work) = ops_runtime();
+        rt.secondary_down(500.0, 560.0);
+        rt.secondary_up(500.0, 560.0);
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "menu-newfile");
+        idle(&mut rt);
+        assert!(work.join("New file.txt").is_file());
+        assert!(rt.state.explorer.active().renaming.is_some());
+        // A second one never overwrites the first.
+        rt.state.menu_pick(MenuAction::NewFile);
+        idle(&mut rt);
+        assert!(work.join("New file (2).txt").is_file());
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(!work.join("New file (2).txt").exists() && work.join("New file.txt").exists());
+    }
+
+    #[test]
+    fn the_toolbar_plus_button_opens_the_folder_menu() {
+        let (mut rt, _work) = ops_runtime();
+        click(&mut rt, "new");
+        assert!(rt.find("menu-newfile").is_some() && rt.find("menu-newfolder").is_some());
+    }
+
+    #[test]
     fn an_invalid_rename_shows_a_message_and_changes_nothing() {
         let (mut rt, work) = ops_runtime();
         pick(&mut rt, &["a.txt"]);
@@ -1497,6 +1524,21 @@ mod tests {
             rt.state.explorer.partner().unwrap().path(),
             work.join("dst")
         );
+    }
+
+    #[test]
+    fn right_clicking_empty_space_opens_the_folder_menu() {
+        let (mut rt, _work) = ops_runtime();
+        // Well below the two files, and (in an empty folder) anywhere in the list.
+        for (x, y) in [(500.0, 560.0), (900.0, 300.0), (60.0, 600.0)] {
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.menu.is_some(), "no menu at {x},{y}");
+            rt.state.close_menu();
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+        }
     }
 
     #[test]

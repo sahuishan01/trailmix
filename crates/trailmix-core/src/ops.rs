@@ -178,6 +178,15 @@ pub fn create_dir(parent: &Path, base: &str) -> Result<(PathBuf, Undo), OpError>
     Ok((p.clone(), Undo::RemoveCreated(p)))
 }
 
+/// Creates an empty file named `base` (or `base (2)` etc. when taken). Never overwrites.
+pub fn create_file(parent: &Path, base: &str) -> Result<(PathBuf, Undo), OpError> {
+    validate_name(base).map_err(OpError::Invalid)?;
+    let p = unique_path(parent, base);
+    let made = fs::OpenOptions::new().write(true).create_new(true).open(&p);
+    io_err(&p, made.map(|_| ()))?;
+    Ok((p.clone(), Undo::RemoveCreated(p)))
+}
+
 pub fn trash_all(
     paths: &[PathBuf],
     backend: &dyn TrashBackend,

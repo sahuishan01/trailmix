@@ -16,6 +16,8 @@ pub enum MenuAction {
     Rename,
     Trash,
     NewFolder,
+    NewFile,
+    SelectAll,
     Compress,
     Extract,
     Properties,
@@ -68,7 +70,10 @@ impl Explorer {
                 self.update(Command::Select(Select::Clear));
                 vec![
                     MenuItem::act(NewFolder, "New folder", "Ctrl+Shift+N", true),
+                    MenuItem::act(NewFile, "New file", "", true),
+                    MenuItem::Separator,
                     MenuItem::act(Paste, "Paste", "Ctrl+V", can_paste),
+                    MenuItem::act(SelectAll, "Select all", "Ctrl+A", true),
                     MenuItem::Separator,
                     MenuItem::act(Refresh, "Refresh", "Ctrl+R", true),
                     MenuItem::act(CopyPath, "Copy folder path", "", true),
@@ -130,6 +135,8 @@ impl Explorer {
             MenuAction::Rename => Command::BeginRename,
             MenuAction::Trash => Command::Trash,
             MenuAction::NewFolder => Command::NewFolder,
+            MenuAction::NewFile => Command::NewFile,
+            MenuAction::SelectAll => Command::Select(Select::All),
             MenuAction::Compress => Command::Compress,
             MenuAction::Extract => Command::Extract,
             MenuAction::Properties => Command::Properties,

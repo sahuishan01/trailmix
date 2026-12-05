@@ -576,6 +576,7 @@ impl App {
                 self.start_job(JobKind::Paste { sources, dest, cut })
             }
             Effect::Trash(paths) => self.start_job(JobKind::Trash(paths)),
+            Effect::NewFile { parent } => self.start_job(JobKind::NewFile { parent }),
             Effect::NewFolder { parent } => self.start_job(JobKind::NewFolder { parent }),
             Effect::Rename { path, new_name } => self.start_job(JobKind::Rename { path, new_name }),
             Effect::Undo => match self.undo_stack.pop() {
