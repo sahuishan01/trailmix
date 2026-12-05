@@ -143,8 +143,16 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
         .h(if usage.is_some() { 44.0 } else { 28.0 })
         .px(8.0)
         .gap(8.0)
-        .radius(6.0)
+        .radius(8.0)
         .items_center()
+        .border(
+            1.0,
+            if here {
+                c(&k.row_selected_border)
+            } else {
+                rune::color::Color::TRANSPARENT
+            },
+        )
         .fill(if here {
             c(&k.row_selected_bg)
         } else {
@@ -272,7 +280,11 @@ pub fn sidebar(s: &App) -> El {
                 .w(WIDTH)
                 .h_full()
                 .min_h(0.0)
-                .fill(crate::glass::fill(s, &k.bg_window))
+                .fill(crate::glass::fill(
+                    s,
+                    &k.bg_window,
+                    crate::glass::Surface::Sidebar,
+                ))
                 .backdrop_blur(crate::glass::blur(s))
                 .scroll(ScrollSpec {
                     stick_bottom: false,

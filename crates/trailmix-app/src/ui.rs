@@ -71,7 +71,7 @@ pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
     let mut track = row()
         .gap(2.0)
         .padding(3.0)
-        .radius(8.0)
+        .radius(9.0)
         .items_center()
         .fill(c(&k.bg_recessed))
         .border(1.0, c(&k.border_subtle));
@@ -81,7 +81,7 @@ pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
             .role("button")
             .label(o.label.clone())
             .h(26.0)
-            .px(10.0)
+            .px(8.0)
             .radius(6.0)
             .center()
             .focusable(true)
@@ -99,6 +99,13 @@ pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
         track = track.child(if o.active {
             pill.fill(c(&k.bg_elevated))
                 .border(1.0, c(&k.border_strong))
+                .shadow(
+                    1.0,
+                    4.0,
+                    rune::color::hex("#000000")
+                        .unwrap_or(Color::TRANSPARENT)
+                        .alpha(0.28),
+                )
         } else {
             pill.fill(Color::TRANSPARENT).hover_fill(c(&k.row_hover))
         });

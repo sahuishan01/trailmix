@@ -65,6 +65,20 @@ pub struct Tokens {
     pub drive_critical: Hex,
     pub danger_text: Hex,
     pub danger_hover_bg: Hex,
+    // Glass: how opaque each kind of surface is while "Glass effect" is on (percent), and the
+    // edge light that makes a floating surface read as glass.
+    /// Sidebar.
+    pub glass_sidebar_alpha: u8,
+    /// Tab bar, toolbar, status bar, preview pane.
+    pub glass_chrome_alpha: u8,
+    /// The file list: kept high so names, sizes and dates stay sharp.
+    pub glass_content_alpha: u8,
+    /// Context menus and dialogs.
+    pub glass_elevated_alpha: u8,
+    /// 1px outline around floating surfaces.
+    pub glass_border_outer: Hex,
+    /// 1px highlight along the top inner edge of floating surfaces.
+    pub glass_specular_top: Hex,
 }
 
 impl Tokens {
@@ -156,8 +170,8 @@ impl Palette {
             text_muted: h(self.text[2]),
             row_hover: alpha(ink, hover),
             row_zebra: alpha(ink, zebra),
-            row_selected_bg: alpha(self.accent, if self.dark { 20 } else { 14 }),
-            row_selected_border: alpha(self.accent, 55),
+            row_selected_bg: alpha(self.accent, 20),
+            row_selected_border: alpha(self.accent, 45),
             accent: h(self.accent),
             accent_text: h(self.accent_text),
             folder: h(self.folder),
@@ -166,6 +180,20 @@ impl Palette {
             drive_critical: h(crit),
             danger_text: h(danger),
             danger_hover_bg: alpha(danger, 14),
+            glass_sidebar_alpha: if self.dark { 68 } else { 72 },
+            glass_chrome_alpha: if self.dark { 72 } else { 76 },
+            glass_content_alpha: if self.dark { 90 } else { 92 },
+            glass_elevated_alpha: if self.dark { 80 } else { 84 },
+            glass_border_outer: if self.dark {
+                alpha("#ffffff", 12)
+            } else {
+                alpha("#000000", 8)
+            },
+            glass_specular_top: if self.dark {
+                alpha("#ffffff", 18)
+            } else {
+                alpha("#ffffff", 75)
+            },
         }
     }
 }
@@ -392,6 +420,31 @@ mod tests {
         // Light themes tint with black, dark ones with white.
         assert!(Theme::light().tokens.row_zebra.0.starts_with("#000000"));
         assert!(Theme::midnight().tokens.row_zebra.0.starts_with("#ffffff"));
+    }
+
+    #[test]
+    fn glass_tokens_follow_the_spec() {
+        let (d, l) = (Theme::dark().tokens, Theme::sand().tokens);
+        assert_eq!(
+            [
+                d.glass_sidebar_alpha,
+                d.glass_chrome_alpha,
+                d.glass_content_alpha,
+                d.glass_elevated_alpha
+            ],
+            [68, 72, 90, 80]
+        );
+        assert_eq!(
+            [
+                l.glass_sidebar_alpha,
+                l.glass_chrome_alpha,
+                l.glass_content_alpha,
+                l.glass_elevated_alpha
+            ],
+            [72, 76, 92, 84]
+        );
+        assert_eq!(d.glass_border_outer.0, "#ffffff1f");
+        assert_eq!(l.glass_specular_top.0, "#ffffffbf");
     }
 
     #[test]

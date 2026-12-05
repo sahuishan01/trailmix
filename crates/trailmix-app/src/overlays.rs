@@ -13,16 +13,23 @@ const PALETTE_W: f32 = 560.0;
 const PALETTE_ROW: f32 = 32.0;
 const PALETTE_ROWS: usize = 10;
 
-pub(crate) fn scrim(key: &str, window: (f32, f32)) -> El {
+pub(crate) fn scrim(s: &App, key: &str, window: (f32, f32)) -> El {
     el().key(key.to_string())
         .absolute(0.0, 0.0)
         .w(window.0)
         .h(window.1)
-        .fill(
-            rune::color::hex("#000000")
-                .unwrap_or(rune::color::Color::TRANSPARENT)
-                .alpha(0.45),
-        )
+        .fill(crate::glass::scrim_color(s))
+}
+
+/// A grouped card inside a dialog: one step smaller in radius than the dialog (14 → 10).
+fn card(k: &Tokens, inner: El) -> El {
+    col()
+        .w_full()
+        .padding(16.0)
+        .radius(10.0)
+        .fill(c(&k.row_zebra))
+        .border(1.0, c(&k.border_subtle))
+        .child(inner)
 }
 
 /// A compact secondary button for rows and headers.
@@ -189,14 +196,18 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
         .label("Command palette")
         .absolute(x, 70.0)
         .w(PALETTE_W.min(window.0 - 16.0))
-        .radius(10.0)
-        .fill(crate::glass::fill(s, &k.bg_elevated))
+        .radius(14.0)
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_elevated,
+            crate::glass::Surface::Elevated,
+        ))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border_subtle))
         .child(el().w_full().px(14.0).py(10.0).child(input))
         .child(el().w_full().h(1.0).fill(c(&k.border_subtle)))
         .child(list);
-    scrim("palette-layer", window)
+    let panel = crate::glass::float(s, panel, 14.0, PALETTE_W.min(window.0 - 16.0));
+    scrim(s, "palette-layer", window)
         .modal(true, |s: &mut App| s.close_palette())
         .child(panel)
 }
@@ -235,15 +246,15 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         )
     };
     let mut appearance = col().w_full().gap(4.0);
-    if show_theme
+    let any_appearance = show_theme
         || show_hidden
         || show_prev
         || show_anim
         || show_side
         || show_tint
         || show_glass
-        || show_material
-    {
+        || show_material;
+    if any_appearance {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
@@ -459,10 +470,13 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         .absolute(x, y)
         .w(w)
         .h(h)
-        .radius(12.0)
-        .fill(crate::glass::fill(s, &k.bg_elevated))
+        .radius(14.0)
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_elevated,
+            crate::glass::Surface::Elevated,
+        ))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border_strong))
         .child(
             row()
                 .w_full()
@@ -517,14 +531,21 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                                 }),
                         ),
                 )
-                .child(appearance)
+                .child(if any_appearance {
+                    card(k, appearance)
+                } else {
+                    appearance
+                })
                 .child(plugins_section(s, &q))
                 .child(if shown_shortcuts > 0 || q.is_empty() {
-                    col()
-                        .w_full()
-                        .gap(6.0)
-                        .child(heading("Shortcuts"))
-                        .child(rows)
+                    card(
+                        k,
+                        col()
+                            .w_full()
+                            .gap(6.0)
+                            .child(heading("Shortcuts"))
+                            .child(rows),
+                    )
                 } else {
                     col().child(
                         text("No setting matches your search".to_string())
@@ -533,7 +554,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 })
                 .child(problems),
         );
-    scrim("settings-layer", window)
+    let panel = crate::glass::float(s, panel, 14.0, w);
+    scrim(s, "settings-layer", window)
         .modal(true, |s: &mut App| s.close_settings())
         .child(panel)
 }
@@ -561,7 +583,11 @@ pub fn search_bar(s: &App) -> El {
         .px(8.0)
         .gap(8.0)
         .items_center()
-        .fill(crate::glass::fill(s, &k.bg_secondary))
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_secondary,
+            crate::glass::Surface::Chrome,
+        ))
         .backdrop_blur(crate::glass::blur(s))
         .child(text("Search").color(c(&k.text_secondary)))
         .child(
@@ -651,7 +677,11 @@ pub fn search_results(s: &App) -> El {
         .key("search-results")
         .w_full()
         .h((HIT_ROW * 8.0 + 8.0).min(HIT_ROW * f.hits.len().max(1) as f32 + 8.0))
-        .fill(crate::glass::fill(s, &k.bg_elevated))
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_elevated,
+            crate::glass::Surface::Elevated,
+        ))
         .backdrop_blur(crate::glass::blur(s))
         .border(1.0, c(&k.border_subtle))
         .scroll(ScrollSpec {

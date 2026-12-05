@@ -9,24 +9,77 @@ use rune::color::Color;
 use rune::{El, el};
 use trailmix_theme::Hex;
 
-/// Panel opacity over the wash.
-const PANEL_ALPHA: f32 = 0.66;
 /// Blur radius behind panels, in points.
 const PANEL_BLUR: f32 = 22.0;
 
-/// Fill for a surface: opaque normally, translucent with glass on.
-pub fn fill(s: &App, token: &Hex) -> Color {
+/// What a surface is, which decides how see-through it gets with glass on.
+#[derive(Clone, Copy)]
+pub enum Surface {
+    Sidebar,
+    /// Tab bar, toolbar, status bar, preview pane.
+    Chrome,
+    /// The file list.
+    Content,
+    /// Menus and dialogs.
+    Elevated,
+}
+
+/// Fill for a surface: its solid theme colour normally, translucent with glass on.
+pub fn fill(s: &App, token: &Hex, surface: Surface) -> Color {
     let base = c(token);
-    if s.settings.glass {
-        base.alpha(PANEL_ALPHA)
-    } else {
-        base
+    if !s.settings.glass {
+        return base;
     }
+    let k = &s.theme.tokens;
+    let pct = match surface {
+        Surface::Sidebar => k.glass_sidebar_alpha,
+        Surface::Chrome => k.glass_chrome_alpha,
+        Surface::Content => k.glass_content_alpha,
+        Surface::Elevated => k.glass_elevated_alpha,
+    };
+    base.alpha(f32::from(pct) / 100.0)
 }
 
 /// Blur sigma for a surface: none normally.
 pub fn blur(s: &App) -> f32 {
     if s.settings.glass { PANEL_BLUR } else { 0.0 }
+}
+
+/// Dims the window behind a dialog.
+pub fn scrim_color(s: &App) -> Color {
+    let black = rune::color::hex("#000000").unwrap_or(Color::TRANSPARENT);
+    black.alpha(if s.theme.dark { 0.28 } else { 0.14 })
+}
+
+/// Gives a floating panel (`radius` is its corner radius, `width` its width) its edge: an
+/// outline all round, a bright line along the top inner edge and a wide soft shadow. The
+/// outline and the shadow stay (in the plain theme colours) with glass off; the specular
+/// line is glass only.
+pub fn float(s: &App, panel: El, radius: f32, width: f32) -> El {
+    let k = &s.theme.tokens;
+    let dark = s.theme.dark;
+    let black = rune::color::hex("#000000").unwrap_or(Color::TRANSPARENT);
+    let panel = panel
+        .border(
+            1.0,
+            if s.settings.glass {
+                c(&k.glass_border_outer)
+            } else {
+                c(&k.border_strong)
+            },
+        )
+        .shadow(18.0, 48.0, black.alpha(if dark { 0.45 } else { 0.18 }))
+        .shadow(2.0, 8.0, black.alpha(if dark { 0.30 } else { 0.10 }));
+    if !s.settings.glass {
+        return panel;
+    }
+    panel.child(
+        el().key("glass-specular")
+            .absolute(radius, 0.0)
+            .w((width - 2.0 * radius).max(0.0))
+            .h(1.0)
+            .fill(c(&k.glass_specular_top)),
+    )
 }
 
 /// The system backdrop a setting value asks for.
@@ -58,8 +111,10 @@ pub fn root_fill(s: &App, active: rune::WindowBackdrop) -> Color {
 
 /// Large soft blobs of the accent and a complementary hue behind everything, so the blurred
 /// panels have something to frost. Empty (and free) with glass off.
-pub fn wash(s: &App, window: (f32, f32)) -> Vec<El> {
-    if !s.settings.glass {
+pub fn wash(s: &App, window: (f32, f32), backdrop: rune::WindowBackdrop) -> Vec<El> {
+    // With a system material behind the window that is the depth; the wash is only for the
+    // plain window.
+    if !s.settings.glass || backdrop.is_active() {
         return Vec::new();
     }
     let k = &s.theme.tokens;

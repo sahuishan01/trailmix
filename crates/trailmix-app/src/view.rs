@@ -1,6 +1,7 @@
 //! Views: pure functions of `App`. No file logic lives here.
 
 use crate::app::App;
+use crate::glass::Surface;
 use rune::color::{self, Color};
 use rune::tok::type_;
 use rune::{
@@ -48,7 +49,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .min_h(0.0)
         .fill(crate::glass::root_fill(s, cx.window_backdrop()))
-        .children(crate::glass::wash(s, window))
+        .children(crate::glass::wash(s, window, cx.window_backdrop()))
         .child(tab_bar(s))
         .child(toolbar(s))
         .child(crate::overlays::search_bar(s))
@@ -64,7 +65,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(
                     col()
                         .key("lists")
-                        .fill(c(&k.bg_primary))
+                        .fill(crate::glass::fill(s, &k.bg_primary, Surface::Content))
                         .grow(1.0)
                         .min_w(0.0)
                         .min_h(0.0)
@@ -110,7 +111,7 @@ fn tab_bar(s: &App) -> El {
         .h(36.0)
         .px(8.0)
         .gap(4.0)
-        .fill(crate::glass::fill(s, &k.bg_window))
+        .fill(crate::glass::fill(s, &k.bg_window, Surface::Chrome))
         .backdrop_blur(crate::glass::blur(s))
         .items_end();
     let mid = |e: El| row().h(36.0).items_center().child(e);
@@ -130,12 +131,12 @@ fn tab_bar(s: &App) -> El {
                 .corners([6.0, 6.0, 0.0, 0.0])
                 .center()
                 .fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary)
+                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
                 } else {
                     Color::TRANSPARENT
                 })
                 .hover_fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary)
+                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
                 } else {
                     c(&k.row_hover)
                 })
@@ -177,7 +178,7 @@ fn toolbar(s: &App) -> El {
         .px(8.0)
         .gap(4.0)
         .items_center()
-        .fill(crate::glass::fill(s, &k.bg_secondary))
+        .fill(crate::glass::fill(s, &k.bg_secondary, Surface::Chrome))
         .backdrop_blur(crate::glass::blur(s))
         .child(button(k, "back", "←", t.can_back(), |s| {
             s.dispatch(Command::Back)
@@ -204,7 +205,7 @@ fn address(s: &App) -> El {
         .grow(1.0)
         .h(30.0)
         .px(6.0)
-        .radius(6.0)
+        .radius(8.0)
         .fill(c(&k.bg_recessed))
         .border(1.0, c(&k.border_subtle))
         .items_center();
@@ -245,7 +246,7 @@ fn address(s: &App) -> El {
                 .label(label.clone())
                 .px(6.0)
                 .h(24.0)
-                .radius(4.0)
+                .radius(6.0)
                 .center()
                 .focusable(true)
                 .cursor(Cursor::Pointer)
@@ -436,7 +437,7 @@ fn header(s: &App, passive: bool) -> El {
         .w_full()
         .h(30.0)
         .px(6.0)
-        .fill(c(&k.bg_primary))
+        .fill(crate::glass::fill(s, &k.bg_primary, Surface::Content))
         .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
         .child(cell("name", "Name", SortKey::Name, None, false))
         .child(cell("size", "Size", SortKey::Size, Some(SIZE_W), true))
@@ -538,7 +539,7 @@ fn scrollbar(s: &App, list_key: String, pos: [f32; 3]) -> El {
         .key(format!("{list_key}-bar"))
         .w(SCROLL_W)
         .h_full()
-        .fill(c(&k.bg_primary));
+        .fill(crate::glass::fill(s, &k.bg_primary, Surface::Content));
     if max <= 0.5 || view_h <= 0.0 {
         return track; // everything fits: nothing to scroll
     }
@@ -865,7 +866,7 @@ fn job_panel(s: &App) -> El {
                 .px(12.0)
                 .gap(10.0)
                 .items_center()
-                .fill(crate::glass::fill(s, &k.bg_secondary))
+                .fill(crate::glass::fill(s, &k.bg_secondary, Surface::Chrome))
                 .backdrop_blur(crate::glass::blur(s))
                 .child(text(j.label.clone()).color(c(&k.text_primary)))
                 .child(
@@ -912,7 +913,7 @@ fn status_bar(s: &App) -> El {
         .px(12.0)
         .gap(16.0)
         .items_center()
-        .fill(crate::glass::fill(s, &k.bg_window))
+        .fill(crate::glass::fill(s, &k.bg_window, Surface::Chrome))
         .backdrop_blur(crate::glass::blur(s))
         .border_sides([1.0, 0.0, 0.0, 0.0], c(&k.border_subtle))
         .child(text(msg).font(type_::LABEL).color(c(&k.text_secondary)));
@@ -930,6 +931,8 @@ const MENU_W: f32 = 236.0;
 const MENU_ROW: f32 = 28.0;
 const MENU_SEP: f32 = 9.0;
 const MENU_PAD: f32 = 4.0;
+/// Outer radius; hover items are `MENU_RADIUS - MENU_PAD` = 6 so the corners nest.
+const MENU_RADIUS: f32 = 10.0;
 
 fn menu_height(items: &[MenuItem]) -> f32 {
     MENU_PAD * 2.0
@@ -979,7 +982,7 @@ fn menu_row(
         .h(MENU_ROW)
         .px(10.0)
         .py(6.0)
-        .radius(4.0)
+        .radius(MENU_RADIUS - MENU_PAD)
         .items_center()
         .gap(8.0)
         .hover_fill(if danger && enabled {
@@ -1002,18 +1005,18 @@ fn menu_row(
 }
 
 fn menu_panel(s: &App, k: &Tokens, key: &str, x: f32, y: f32, height: f32, rows: Vec<El>) -> El {
-    col()
+    let panel = col()
         .key(key.to_string())
         .role("menu")
         .absolute(x, y)
         .w(MENU_W)
         .h(height)
         .padding(MENU_PAD)
-        .radius(6.0)
-        .fill(crate::glass::fill(s, &k.bg_elevated))
+        .radius(MENU_RADIUS)
+        .fill(crate::glass::fill(s, &k.bg_elevated, Surface::Elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border_strong))
-        .children(rows)
+        .children(rows);
+    crate::glass::float(s, panel, MENU_RADIUS, MENU_W)
 }
 
 /// The right-click menu. Empty (and free) when closed. A transparent layer behind it closes it
@@ -1172,9 +1175,9 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
         .py(14.0)
         .gap(6.0)
         .radius(10.0)
-        .fill(crate::glass::fill(s, &k.bg_elevated))
-        .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border_subtle));
+        .fill(crate::glass::fill(s, &k.bg_elevated, Surface::Elevated))
+        .backdrop_blur(crate::glass::blur(s));
+    body = crate::glass::float(s, body, 10.0, w);
     body = body.child(
         row()
             .items_center()
@@ -1218,7 +1221,7 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
             .color(c(&k.danger_text)),
         );
     }
-    crate::overlays::scrim("props-layer", window)
+    crate::overlays::scrim(s, "props-layer", window)
         .modal(true, |s: &mut App| s.close_properties())
         .child(body)
 }

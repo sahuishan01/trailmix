@@ -291,10 +291,13 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
         .absolute(x, y)
         .w(w)
         .h(h)
-        .radius(10.0)
-        .fill(crate::glass::fill(s, &k.bg_elevated))
+        .radius(14.0)
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_elevated,
+            crate::glass::Surface::Elevated,
+        ))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border_subtle))
         .child(
             col()
                 .w_full()
@@ -412,7 +415,8 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                         .child(text("Rename").color(c(&k.text_secondary)))
                 }),
         );
-    scrim("bulk-layer", window)
+    let panel = crate::glass::float(s, panel, 14.0, w);
+    scrim(s, "bulk-layer", window)
         .modal(true, |s: &mut App| s.close_bulk_rename())
         .child(panel)
 }
