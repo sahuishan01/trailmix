@@ -1,0 +1,121 @@
+//! Small shared building blocks of the visual language: all colours come from semantic
+//! tokens, never from literals.
+
+use crate::app::App;
+use crate::view::c;
+use rune::color::Color;
+use rune::{Cursor, El, Span, el, rich, row, text};
+use trailmix_theme::Tokens;
+
+/// Monospace text (sizes, dates, key caps) in the given colour.
+pub fn mono(t: impl Into<String>, color: Color, size: f32) -> El {
+    let t: String = t.into();
+    let n = t.len();
+    rich(t, vec![Span::new(0, n).mono().size(size)])
+        .color(color)
+        .truncate()
+}
+
+/// A 1px horizontal rule.
+pub fn hrule(color: Color) -> El {
+    el().w_full().h(1.0).fill(color)
+}
+
+/// A key-binding badge: monospace on a recessed well with a hairline border.
+pub fn keycap(k: &Tokens, label: &str) -> El {
+    el().px(7.0)
+        .h(22.0)
+        .radius(5.0)
+        .items_center()
+        .fill(c(&k.bg_recessed))
+        .border(1.0, c(&k.border_strong))
+        .child(mono(label, c(&k.text_secondary), 11.5))
+}
+
+/// An uppercase section label.
+pub fn section_label(k: &Tokens, label: &str) -> El {
+    text(label.to_uppercase())
+        .font(rune::tok::type_::SECTION)
+        .color(c(&k.text_muted))
+}
+
+type Pick = Box<dyn Fn(&mut App)>;
+
+/// One choice of a segmented control: element key, label, whether it is the current one,
+/// and what picking it does.
+pub struct Seg {
+    pub key: String,
+    pub label: String,
+    pub active: bool,
+    pub pick: Pick,
+}
+
+impl Seg {
+    pub fn new(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        active: bool,
+        pick: impl Fn(&mut App) + 'static,
+    ) -> Seg {
+        Seg {
+            key: key.into(),
+            label: label.into(),
+            active,
+            pick: Box::new(pick),
+        }
+    }
+}
+
+/// A compact segmented control: a recessed track with the current choice raised on a pill.
+pub fn segmented(k: &Tokens, options: Vec<Seg>) -> El {
+    let mut track = row()
+        .gap(2.0)
+        .padding(3.0)
+        .radius(8.0)
+        .items_center()
+        .fill(c(&k.bg_recessed))
+        .border(1.0, c(&k.border_subtle));
+    for o in options {
+        let pill = el()
+            .key(o.key)
+            .role("button")
+            .label(o.label.clone())
+            .h(26.0)
+            .px(10.0)
+            .radius(6.0)
+            .center()
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .on_press(o.pick)
+            .child(
+                text(o.label)
+                    .font(rune::tok::type_::LABEL)
+                    .color(if o.active {
+                        c(&k.text_primary)
+                    } else {
+                        c(&k.text_secondary)
+                    }),
+            );
+        track = track.child(if o.active {
+            pill.fill(c(&k.bg_elevated))
+                .border(1.0, c(&k.border_strong))
+        } else {
+            pill.fill(Color::TRANSPARENT).hover_fill(c(&k.row_hover))
+        });
+    }
+    track
+}
+
+/// A labelled form row: fixed-width label on the left, the control after it.
+pub fn form_row(k: &Tokens, label: &str, control: El) -> El {
+    row()
+        .w_full()
+        .min_h(36.0)
+        .gap(12.0)
+        .items_center()
+        .child(
+            el().w(150.0)
+                .child(text(label.to_string()).color(c(&k.text_primary))),
+        )
+        .child(control)
+}

@@ -16,17 +16,19 @@ use trailmix_explorer::menu::{MenuAction, MenuItem, Target};
 use trailmix_explorer::{Command, Select};
 use trailmix_theme::{Hex, Tokens};
 
-const ROW_H: f32 = 28.0;
-const SIZE_W: f32 = 90.0;
-const DATE_W: f32 = 150.0;
+const ROW_H: f32 = 32.0;
+const SIZE_W: f32 = 96.0;
+const DATE_W: f32 = 168.0;
+/// Gap between the right-aligned Size text and the Modified column.
+const SIZE_GAP: f32 = 20.0;
 
 /// Text-field colours from the theme: without them a field keeps the toolkit's own (light text
 /// in a dark scheme), which disappears on a light theme.
 pub(crate) fn ink(field: El, k: &Tokens) -> El {
     field
-        .color(c(&k.text))
+        .color(c(&k.text_primary))
         .caret_color(c(&k.accent))
-        .selection_color(c(&k.selection))
+        .selection_color(c(&k.row_selected_bg))
 }
 
 pub(crate) fn c(h: &Hex) -> Color {
@@ -34,6 +36,7 @@ pub(crate) fn c(h: &Hex) -> Color {
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let k = &s.theme.tokens;
     let window = cx.window_size();
     s.win_size.set([window.0, window.1]);
     match s.settings.animation_speed {
@@ -61,6 +64,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(
                     col()
                         .key("lists")
+                        .fill(c(&k.bg_primary))
                         .grow(1.0)
                         .min_w(0.0)
                         .min_h(0.0)
@@ -87,9 +91,9 @@ fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App
         .radius(6.0)
         .center()
         .child(text(label.to_string()).color(if enabled {
-            c(&k.text)
+            c(&k.text_primary)
         } else {
-            c(&k.text_muted).alpha(0.5)
+            c(&k.text_secondary).alpha(0.5)
         }));
     if enabled {
         b.focusable(true).cursor(Cursor::Pointer).on_press(f)
@@ -106,9 +110,10 @@ fn tab_bar(s: &App) -> El {
         .h(36.0)
         .px(8.0)
         .gap(4.0)
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_window))
         .backdrop_blur(crate::glass::blur(s))
-        .items_center();
+        .items_end();
+    let mid = |e: El| row().h(36.0).items_center().child(e);
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
         if ex.partner_index() == Some(i) {
@@ -120,22 +125,35 @@ fn tab_bar(s: &App) -> El {
             el().key(format!("tab-{}", id.0))
                 .role("tab")
                 .label(title.clone())
-                .px(12.0)
-                .h(28.0)
-                .radius(6.0)
+                .px(14.0)
+                .h(30.0)
+                .corners([6.0, 6.0, 0.0, 0.0])
                 .center()
-                .fill(if active { c(&k.bg) } else { Color::TRANSPARENT })
+                .fill(if active {
+                    crate::glass::fill(s, &k.bg_secondary)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(if active {
+                    crate::glass::fill(s, &k.bg_secondary)
+                } else {
+                    c(&k.row_hover)
+                })
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.activate_tab(id))
-                .child(text(title).color(if active { c(&k.text) } else { c(&k.text_muted) })),
+                .child(text(title).color(if active {
+                    c(&k.text_primary)
+                } else {
+                    c(&k.text_secondary)
+                })),
         );
     }
-    bar.child(button(k, "new-tab", "+", true, |s| {
+    bar.child(mid(button(k, "new-tab", "+", true, |s| {
         s.dispatch(Command::NewTab)
-    }))
+    })))
     .child(spacer())
-    .child(crate::overlays::chip(
+    .child(mid(crate::overlays::chip(
         k,
         "group".into(),
         &format!("Group: {}", ex.active().group.label()),
@@ -143,11 +161,11 @@ fn tab_bar(s: &App) -> El {
         |s| {
             s.run_command("view.group_next");
         },
-    ))
-    .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
-    .child(button(k, "settings-open", "⚙", true, |s| {
+    )))
+    .child(mid(button(k, "theme", "◐", true, |s| s.toggle_theme())))
+    .child(mid(button(k, "settings-open", "⚙", true, |s| {
         s.open_settings()
-    }))
+    })))
 }
 
 fn toolbar(s: &App) -> El {
@@ -155,11 +173,12 @@ fn toolbar(s: &App) -> El {
     let t = s.explorer.active();
     row()
         .w_full()
-        .h(40.0)
+        .h(42.0)
         .px(8.0)
         .gap(4.0)
         .items_center()
-        .fill(c(&k.bg))
+        .fill(crate::glass::fill(s, &k.bg_secondary))
+        .backdrop_blur(crate::glass::blur(s))
         .child(button(k, "back", "←", t.can_back(), |s| {
             s.dispatch(Command::Back)
         }))
@@ -186,8 +205,8 @@ fn address(s: &App) -> El {
         .h(30.0)
         .px(6.0)
         .radius(6.0)
-        .fill(crate::glass::fill(s, k))
-        .backdrop_blur(crate::glass::blur(s))
+        .fill(c(&k.bg_recessed))
+        .border(1.0, c(&k.border_subtle))
         .items_center();
     if s.editing_address {
         return frame.child(
@@ -207,6 +226,7 @@ fn address(s: &App) -> El {
                 .on_submit(|s: &mut App, _| s.commit_address_edit()),
         );
     }
+    let total = s.explorer.active().path().components().count();
     let mut crumbs = row().items_center().gap(2.0);
     let mut acc = PathBuf::new();
     for (i, comp) in s.explorer.active().path().components().enumerate() {
@@ -230,7 +250,11 @@ fn address(s: &App) -> El {
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.dispatch(Command::Navigate(target.clone())))
-                .child(text(label).color(c(&k.text))),
+                .child(text(label).color(if i + 1 == total {
+                    c(&k.text_primary)
+                } else {
+                    c(&k.text_secondary)
+                })),
         );
     }
     frame.child(crumbs).child(
@@ -315,9 +339,9 @@ fn panes(s: &App, avail: f32) -> El {
                     .px(8.0)
                     .items_center()
                     .fill(if focused {
-                        c(&k.surface_hover)
+                        c(&k.bg_recessed)
                     } else {
-                        c(&k.surface)
+                        c(&k.bg_secondary)
                     })
                     .gap(8.0)
                     .child(
@@ -325,7 +349,7 @@ fn panes(s: &App, avail: f32) -> El {
                             .color(if focused {
                                 c(&k.accent)
                             } else {
-                                c(&k.text_muted)
+                                c(&k.text_secondary)
                             })
                             .truncate()
                             .grow(1.0),
@@ -363,7 +387,7 @@ fn panes(s: &App, avail: f32) -> El {
                         _ => s.split_ratio = (d.data + d.dx / avail.max(100.0)).clamp(0.15, 0.85),
                     },
                 )
-                .child(el().w(1.0).h_full().fill(c(&k.border))),
+                .child(el().w(1.0).h_full().fill(c(&k.border_subtle))),
         )
         .child(one(!left_is_partner))
 }
@@ -379,7 +403,7 @@ fn sort_arrow(s: &App, passive: bool, key: SortKey) -> &'static str {
 
 fn header(s: &App, passive: bool) -> El {
     let k = &s.theme.tokens;
-    let cell = |key: &'static str, label: &str, sk: SortKey, w: Option<f32>| {
+    let cell = |key: &'static str, label: &str, sk: SortKey, w: Option<f32>, right: bool| {
         let e = el()
             .key(pk(s, passive, &format!("sort-{key}")))
             .role("button")
@@ -393,7 +417,16 @@ fn header(s: &App, passive: bool) -> El {
                 focus_pane(s, passive);
                 s.dispatch(Command::SortBy(sk))
             })
-            .child(text(format!("{label}{}", sort_arrow(s, passive, sk))).color(c(&k.text_muted)));
+            .child(
+                text(format!("{label}{}", sort_arrow(s, passive, sk)))
+                    .font(type_::LABEL)
+                    .color(c(&k.text_secondary)),
+            );
+        let e = if right {
+            e.justify_end().pr(SIZE_GAP)
+        } else {
+            e
+        };
         match w {
             Some(w) => e.w(w),
             None => e.grow(1.0),
@@ -401,17 +434,18 @@ fn header(s: &App, passive: bool) -> El {
     };
     row()
         .w_full()
-        .h(28.0)
-        .px(8.0)
-        .fill(crate::glass::fill(s, k))
-        .backdrop_blur(crate::glass::blur(s))
-        .child(cell("name", "Name", SortKey::Name, None))
-        .child(cell("size", "Size", SortKey::Size, Some(SIZE_W)))
+        .h(30.0)
+        .px(6.0)
+        .fill(c(&k.bg_primary))
+        .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+        .child(cell("name", "Name", SortKey::Name, None, false))
+        .child(cell("size", "Size", SortKey::Size, Some(SIZE_W), true))
         .child(cell(
             "modified",
             "Modified",
             SortKey::Modified,
             Some(DATE_W),
+            false,
         ))
         // Lines the columns up with the rows, which leave a side strip.
         .child(el().w(SCROLL_W))
@@ -424,12 +458,12 @@ fn list(s: &App, passive: bool) -> El {
         col()
             .w_full()
             .padding(24.0)
-            .child(text(format!("Can't open this folder: {err}")).color(c(&k.danger)))
+            .child(text(format!("Can't open this folder: {err}")).color(c(&k.danger_text)))
     } else if t.display_len() == 0 && !t.loading {
         col()
             .w_full()
             .padding(24.0)
-            .child(text("This folder is empty").color(c(&k.text_muted)))
+            .child(text("This folder is empty").color(c(&k.text_secondary)))
     } else {
         col()
             .key(pk(s, passive, "rows"))
@@ -450,7 +484,7 @@ fn list(s: &App, passive: bool) -> El {
                     None => Cow::Owned(pk(s, passive, &format!("tail-{i}"))),
                 },
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
-                    Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e, passive),
+                    Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e, passive, i),
                     Some(trailmix_explorer::Row::Header {
                         label,
                         count,
@@ -504,7 +538,7 @@ fn scrollbar(s: &App, list_key: String, pos: [f32; 3]) -> El {
         .key(format!("{list_key}-bar"))
         .w(SCROLL_W)
         .h_full()
-        .fill(c(&k.bg));
+        .fill(c(&k.bg_primary));
     if max <= 0.5 || view_h <= 0.0 {
         return track; // everything fits: nothing to scroll
     }
@@ -542,7 +576,7 @@ fn scrollbar(s: &App, list_key: String, pos: [f32; 3]) -> El {
                     el().w_full()
                         .h_full()
                         .radius(3.0)
-                        .fill(c(&k.text_muted).alpha(0.55)),
+                        .fill(c(&k.text_secondary).alpha(0.55)),
                 ),
         )
         .child(
@@ -575,11 +609,11 @@ fn group_row(s: &App, label: &str, count: usize, collapsed: bool, passive: bool)
             s.dispatch(Command::ToggleGroup(name.clone()))
         })
         .child(text(if collapsed { "▸" } else { "▾" }).color(c(&k.text_muted)))
-        .child(text(label.to_string()).color(c(&k.accent)))
+        .child(text(label.to_string()).color(c(&k.text_primary)))
         .child(text(format!("{count}")).color(c(&k.text_muted)))
 }
 
-fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
+fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> El {
     let k = &s.theme.tokens;
     let t = tab_for(s, passive);
     let selected = t.selection.contains(&e.id);
@@ -603,14 +637,30 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
         .w_full()
         .h(ROW_H)
         .px(8.0)
+        .radius(6.0)
         .items_center()
         .fill(if s.drop_over.as_deref() == Some(e.path.as_path()) {
             c(&k.accent).alpha(0.28)
         } else if selected {
-            c(&k.selection)
+            c(&k.row_selected_bg)
+        } else if s.settings.color_code_rows && index % 2 == 1 {
+            c(&k.row_zebra)
         } else {
             Color::TRANSPARENT
         })
+        .hover_fill(if selected {
+            c(&k.row_selected_bg)
+        } else {
+            c(&k.row_hover)
+        })
+        .border(
+            1.0,
+            if selected {
+                c(&k.row_selected_border)
+            } else {
+                Color::TRANSPARENT
+            },
+        )
         .focusable(true)
         .on_press(move |s: &mut App| {
             focus_pane(s, passive);
@@ -659,23 +709,25 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
                     ),
                 ),
         )
-        .child(tier_cell(
-            s,
-            SIZE_W,
-            size,
-            (!is_dir).then(|| trailmix_core::fmt::size_tier(e.size)),
-            c(&k.accent),
-        ))
-        .child(tier_cell(
-            s,
-            DATE_W,
-            format_time(e.modified),
-            Some(trailmix_core::fmt::age_tier(
-                e.modified,
-                std::time::SystemTime::now(),
-            )),
-            color::hex("#2fb67c").unwrap_or(Color::TRANSPARENT),
-        ));
+        .child(
+            el().w(SIZE_W)
+                .h_full()
+                .pr(SIZE_GAP)
+                .items_center()
+                .justify_end()
+                .child(crate::ui::mono(size, c(&k.text_secondary), 12.0)),
+        )
+        .child(
+            el().w(DATE_W)
+                .h_full()
+                .px(8.0)
+                .items_center()
+                .child(crate::ui::mono(
+                    format_time(e.modified),
+                    c(&k.text_secondary),
+                    12.0,
+                )),
+        );
     if !is_dir {
         return r;
     }
@@ -695,29 +747,11 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
     })
 }
 
-/// A Size or Modified cell, shaded in one of three steps of `tone` when colour coding is on.
-fn tier_cell(s: &App, w: f32, label: String, tier: Option<u8>, tone: Color) -> El {
-    let k = &s.theme.tokens;
-    let shade = match (s.settings.color_code_rows, tier) {
-        (true, Some(t)) => tone.alpha([0.07, 0.17, 0.32][usize::from(t.min(2))]),
-        _ => Color::TRANSPARENT,
-    };
-    el().w(w).h_full().px(4.0).py(3.0).child(
-        el().w_full()
-            .h_full()
-            .px(4.0)
-            .radius(4.0)
-            .fill(shade)
-            .items_center()
-            .child(text(label).color(c(&k.text_muted))),
-    )
-}
-
 /// The name, or the rename box when this entry is being renamed.
 fn name_cell(s: &App, e: &trailmix_core::Entry) -> El {
     let k = &s.theme.tokens;
     if s.explorer.active().renaming != Some(e.id) {
-        return text(e.name.clone()).color(c(&k.text));
+        return text(e.name.clone()).color(c(&k.text_primary));
     }
     ink(text_input(&s.rename_edit, type_::BODY), k)
         .key("rename-edit")
@@ -746,11 +780,11 @@ fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'stat
         .h(26.0)
         .radius(6.0)
         .center()
-        .fill(c(&k.surface_hover))
+        .fill(c(&k.bg_recessed))
         .focusable(true)
         .cursor(Cursor::Pointer)
         .on_press(f)
-        .child(text(label.to_string()).color(c(&k.text)))
+        .child(text(label.to_string()).color(c(&k.text_primary)))
 }
 
 /// Shown while a copy or move waits for the user to decide about a name clash.
@@ -782,7 +816,7 @@ fn conflict_banner(s: &App) -> El {
         .py(8.0)
         .gap(6.0)
         .fill(c(&k.accent).alpha(0.16))
-        .child(text(format!("“{name}” already exists in {where_}")).color(c(&k.text)))
+        .child(text(format!("“{name}” already exists in {where_}")).color(c(&k.text_primary)))
         .child(
             row()
                 .gap(6.0)
@@ -831,14 +865,14 @@ fn job_panel(s: &App) -> El {
                 .px(12.0)
                 .gap(10.0)
                 .items_center()
-                .fill(crate::glass::fill(s, k))
+                .fill(crate::glass::fill(s, &k.bg_secondary))
                 .backdrop_blur(crate::glass::blur(s))
-                .child(text(j.label.clone()).color(c(&k.text)))
+                .child(text(j.label.clone()).color(c(&k.text_primary)))
                 .child(
                     el().w(160.0)
                         .h(6.0)
                         .radius(3.0)
-                        .fill(c(&k.border))
+                        .fill(c(&k.border_subtle))
                         .child(el().w(160.0 * frac).h(6.0).radius(3.0).fill(c(&k.accent))),
                 )
                 .child(
@@ -847,7 +881,7 @@ fn job_panel(s: &App) -> El {
                         human_size(j.progress.bytes_done),
                         human_size(j.progress.bytes_total)
                     ))
-                    .color(c(&k.text_muted)),
+                    .color(c(&k.text_secondary)),
                 )
                 .child(spacer())
                 .child(small_button(
@@ -878,15 +912,16 @@ fn status_bar(s: &App) -> El {
         .px(12.0)
         .gap(16.0)
         .items_center()
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_window))
         .backdrop_blur(crate::glass::blur(s))
-        .child(text(msg).color(c(&k.text_muted)));
+        .border_sides([1.0, 0.0, 0.0, 0.0], c(&k.border_subtle))
+        .child(text(msg).font(type_::LABEL).color(c(&k.text_secondary)));
     let bar = match &s.info {
-        Some(i) => bar.child(text(i.clone()).color(c(&k.text))),
+        Some(i) => bar.child(text(i.clone()).color(c(&k.text_primary))),
         None => bar,
     };
     match &s.notice {
-        Some(n) => bar.child(text(n.clone()).color(c(&k.danger))),
+        Some(n) => bar.child(text(n.clone()).color(c(&k.danger_text))),
         None => bar,
     }
 }
@@ -894,7 +929,7 @@ fn status_bar(s: &App) -> El {
 const MENU_W: f32 = 236.0;
 const MENU_ROW: f32 = 28.0;
 const MENU_SEP: f32 = 9.0;
-const MENU_PAD: f32 = 6.0;
+const MENU_PAD: f32 = 4.0;
 
 fn menu_height(items: &[MenuItem]) -> f32 {
     MENU_PAD * 2.0
@@ -930,11 +965,11 @@ fn menu_row(
     f: impl Fn(&mut App) + 'static,
 ) -> El {
     let fg = if !enabled {
-        c(&k.text_muted).alpha(0.5)
+        c(&k.text_muted)
     } else if danger {
-        c(&k.danger)
+        c(&k.danger_text)
     } else {
-        c(&k.text)
+        c(&k.text_primary)
     };
     let mut r = row()
         .key(key)
@@ -943,12 +978,18 @@ fn menu_row(
         .w_full()
         .h(MENU_ROW)
         .px(10.0)
-        .radius(5.0)
+        .py(6.0)
+        .radius(4.0)
         .items_center()
         .gap(8.0)
+        .hover_fill(if danger && enabled {
+            c(&k.danger_hover_bg)
+        } else {
+            c(&k.row_hover)
+        })
         .child(text(label.to_string()).color(fg).grow(1.0));
     if !shortcut.is_empty() {
-        r = r.child(text(shortcut.to_string()).color(c(&k.text_muted)));
+        r = r.child(crate::ui::mono(shortcut, c(&k.text_muted), 11.0));
     }
     if submenu {
         r = r.child(text("▸").color(fg));
@@ -968,10 +1009,10 @@ fn menu_panel(s: &App, k: &Tokens, key: &str, x: f32, y: f32, height: f32, rows:
         .w(MENU_W)
         .h(height)
         .padding(MENU_PAD)
-        .radius(8.0)
-        .fill(crate::glass::fill(s, k))
+        .radius(6.0)
+        .fill(crate::glass::fill(s, &k.bg_elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border))
+        .border(1.0, c(&k.border_strong))
         .children(rows)
 }
 
@@ -994,7 +1035,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                         .h(MENU_SEP)
                         .px(6.0)
                         .items_center()
-                        .child(el().w_full().h(1.0).fill(c(&k.border))),
+                        .child(el().w_full().h(1.0).fill(c(&k.border_subtle))),
                 );
                 cursor += MENU_SEP;
             }
@@ -1028,7 +1069,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                     on,
                 );
                 if m.hot == Some(i) {
-                    r = r.fill(c(&k.border));
+                    r = r.fill(c(&k.border_subtle));
                 }
                 rows.push(r);
                 cursor += MENU_ROW;
@@ -1106,9 +1147,9 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
             .gap(12.0)
             .child(
                 el().w(90.0)
-                    .child(text(label.to_string()).color(c(&k.text_muted))),
+                    .child(text(label.to_string()).color(c(&k.text_secondary))),
             )
-            .child(text(value).color(c(&k.text)))
+            .child(text(value).color(c(&k.text_primary)))
     };
     let when = |t| {
         let v = format_time(t);
@@ -1131,9 +1172,9 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
         .py(14.0)
         .gap(6.0)
         .radius(10.0)
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border));
+        .border(1.0, c(&k.border_subtle));
     body = body.child(
         row()
             .items_center()
@@ -1144,7 +1185,7 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
                     d.title.clone()
                 })
                 .font(type_::TITLE)
-                .color(c(&k.text)),
+                .color(c(&k.text_primary)),
             )
             .child(spacer())
             .child(small_button(k, "props-close", "Close", |s: &mut App| {
@@ -1174,7 +1215,7 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
                 "{} item(s) could not be read, so the totals may be low",
                 d.unreadable
             ))
-            .color(c(&k.danger)),
+            .color(c(&k.danger_text)),
         );
     }
     crate::overlays::scrim("props-layer", window)

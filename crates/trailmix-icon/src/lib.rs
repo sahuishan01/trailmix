@@ -308,6 +308,6 @@ mod tests {
     fn svg_mentions_the_theme_colours() {
         let p = Palette::of(&Theme::sand());
         let s = svg(&p);
-        assert!(s.contains("#c2570c") && s.contains("#ffffff") && s.starts_with("<svg"));
+        assert!(s.contains("#d97706") && s.contains("#ffffff") && s.starts_with("<svg"));
     }
 }

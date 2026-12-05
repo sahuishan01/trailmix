@@ -15,6 +15,7 @@ mod overlays;
 mod plugins;
 mod preview;
 mod sidebar;
+mod ui;
 mod view;
 
 use app::{App, config_path, home_dir};

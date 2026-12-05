@@ -104,7 +104,7 @@ fn divider(s: &App) -> El {
                 }
             },
         )
-        .child(el().w(1.0).h_full().fill(c(&k.border)))
+        .child(el().w(1.0).h_full().fill(c(&k.border_subtle)))
 }
 
 /// The pane with its divider, or an empty keyed element when the pane is off.
@@ -114,15 +114,15 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
     }
     let k = &s.theme.tokens;
     let w = s.settings.preview_width.clamp(MIN_W, MAX_W);
-    let muted = |t: String| text(t).color(c(&k.text_muted)).wrap();
+    let muted = |t: String| text(t).font(type_::LABEL).color(c(&k.text_muted)).wrap();
     let mut body = col()
         .key("preview-body")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(12.0)
-        .py(12.0)
-        .gap(8.0);
+        .px(16.0)
+        .py(16.0)
+        .gap(10.0);
     match &s.preview {
         None => body = body.child(muted("Select a file to preview it.".into())),
         Some(p) => {
@@ -134,9 +134,10 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
             body = body.child(
                 text(name)
                     .font(type_::TITLE)
-                    .color(c(&k.text))
+                    .color(c(&k.text_primary))
                     .wrap_anywhere(),
             );
+            body = body.child(crate::ui::hrule(c(&k.border_subtle)));
             match &p.content {
                 None => body = body.child(muted("Loading…".into())),
                 Some(Preview::Image { path, size }) => {
@@ -175,10 +176,21 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                                 stick_bottom: false,
                             })
                             .child(
-                                text(t.clone())
-                                    .color(c(&k.text))
-                                    .wrap_anywhere()
-                                    .selectable(true),
+                                col()
+                                    .w_full()
+                                    .padding(12.0)
+                                    .radius(6.0)
+                                    .fill(c(&k.bg_recessed))
+                                    .border(1.0, c(&k.border_subtle))
+                                    .child(
+                                        rune::rich(
+                                            t.clone(),
+                                            vec![rune::Span::new(0, t.len()).mono().size(12.5)],
+                                        )
+                                        .color(c(&k.text_primary))
+                                        .wrap_anywhere()
+                                        .selectable(true),
+                                    ),
                             ),
                     );
                 }
@@ -188,7 +200,11 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                     for (n, is_dir) in names {
                         list = list.child(
                             text(if *is_dir { format!("{n}/") } else { n.clone() })
-                                .color(if *is_dir { c(&k.folder) } else { c(&k.text) })
+                                .color(if *is_dir {
+                                    c(&k.folder)
+                                } else {
+                                    c(&k.text_primary)
+                                })
                                 .truncate(),
                         );
                     }
@@ -229,7 +245,7 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                 .w(w)
                 .h_full()
                 .min_h(0.0)
-                .fill(crate::glass::fill(s, k))
+                .fill(crate::glass::fill(s, &k.bg_secondary))
                 .backdrop_blur(crate::glass::blur(s))
                 .child(body),
         )

@@ -23,31 +23,151 @@ fn h(s: &str) -> Hex {
     Hex(s.to_string())
 }
 
+/// Semantic design tokens: views ask for a role ("recessed surface", "subtle border"), never
+/// for a colour. Any colour may carry alpha (`#rrggbbaa`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
-    pub bg: Hex,
-    pub surface: Hex,
-    pub surface_hover: Hex,
-    pub border: Hex,
-    pub text: Hex,
+    // Surfaces, from the outside in.
+    /// Sidebar, tab bar, status bar: the frame around the content.
+    pub bg_window: Hex,
+    /// The file list.
+    pub bg_primary: Hex,
+    /// Toolbar and preview pane.
+    pub bg_secondary: Hex,
+    /// Context menus and dialogs.
+    pub bg_elevated: Hex,
+    /// Wells: breadcrumb pill, code preview, input fields, segmented-control tracks.
+    pub bg_recessed: Hex,
+    // Borders.
+    /// Pane dividers and table rules.
+    pub border_subtle: Hex,
+    /// Popovers, inputs and buttons.
+    pub border_strong: Hex,
+    // Text.
+    pub text_primary: Hex,
+    pub text_secondary: Hex,
     pub text_muted: Hex,
+    // Interactive.
+    pub row_hover: Hex,
+    /// Faint tint on every other row when "Row colours" is on.
+    pub row_zebra: Hex,
+    pub row_selected_bg: Hex,
+    pub row_selected_border: Hex,
     pub accent: Hex,
     pub accent_text: Hex,
-    pub danger: Hex,
     /// Folder icons.
-    #[serde(default = "default_folder")]
     pub folder: Hex,
-    /// Background of selected rows (may carry alpha).
-    #[serde(default = "default_selection")]
-    pub selection: Hex,
+    // Status.
+    pub drive_normal: Hex,
+    /// A drive over 75% full.
+    pub drive_warn: Hex,
+    /// A drive over 90% full.
+    pub drive_critical: Hex,
+    pub danger_text: Hex,
+    pub danger_hover_bg: Hex,
 }
 
-fn default_folder() -> Hex {
-    h("#e0a82e")
+impl Tokens {
+    /// Every token with its name, for validation and tooling.
+    pub fn all(&self) -> [(&'static str, &Hex); 22] {
+        [
+            ("bg_window", &self.bg_window),
+            ("bg_primary", &self.bg_primary),
+            ("bg_secondary", &self.bg_secondary),
+            ("bg_elevated", &self.bg_elevated),
+            ("bg_recessed", &self.bg_recessed),
+            ("border_subtle", &self.border_subtle),
+            ("border_strong", &self.border_strong),
+            ("text_primary", &self.text_primary),
+            ("text_secondary", &self.text_secondary),
+            ("text_muted", &self.text_muted),
+            ("row_hover", &self.row_hover),
+            ("row_zebra", &self.row_zebra),
+            ("row_selected_bg", &self.row_selected_bg),
+            ("row_selected_border", &self.row_selected_border),
+            ("accent", &self.accent),
+            ("accent_text", &self.accent_text),
+            ("folder", &self.folder),
+            ("drive_normal", &self.drive_normal),
+            ("drive_warn", &self.drive_warn),
+            ("drive_critical", &self.drive_critical),
+            ("danger_text", &self.danger_text),
+            ("danger_hover_bg", &self.danger_hover_bg),
+        ]
+    }
+
+    /// The small, stable set of colours plugins are given (the original token names), so
+    /// restyling the app never breaks a plugin.
+    pub fn plugin_view(&self) -> serde_json::Value {
+        serde_json::json!({
+            "bg": self.bg_primary, "surface": self.bg_secondary,
+            "surface_hover": self.row_hover, "border": self.border_subtle,
+            "text": self.text_primary, "text_muted": self.text_secondary,
+            "accent": self.accent, "accent_text": self.accent_text,
+            "danger": self.danger_text, "folder": self.folder,
+            "selection": self.row_selected_bg,
+        })
+    }
 }
 
-fn default_selection() -> Hex {
-    h("#6ea8fe38")
+/// `#rrggbb` plus an alpha percentage.
+fn alpha(hex: &str, percent: u32) -> Hex {
+    let base = &hex[..7];
+    Hex(format!("{base}{:02x}", (percent * 255 + 50) / 100))
+}
+
+/// Everything a theme author chooses; the rest follows from whether it is dark or light.
+struct Palette {
+    dark: bool,
+    window: &'static str,
+    primary: &'static str,
+    secondary: &'static str,
+    elevated: &'static str,
+    recessed: &'static str,
+    text: [&'static str; 3],
+    accent: &'static str,
+    accent_text: &'static str,
+    folder: &'static str,
+}
+
+impl Palette {
+    fn tokens(&self) -> Tokens {
+        let ink = if self.dark { "#ffffff" } else { "#000000" };
+        let (sub, strong, hover, zebra) = if self.dark {
+            (9, 17, 5, 3)
+        } else {
+            (8, 15, 5, 3)
+        };
+        let (warn, crit, danger) = if self.dark {
+            ("#d9a441", "#e5786d", "#f87171")
+        } else {
+            ("#b7791f", "#c2410c", "#dc2626")
+        };
+        Tokens {
+            bg_window: h(self.window),
+            bg_primary: h(self.primary),
+            bg_secondary: h(self.secondary),
+            bg_elevated: h(self.elevated),
+            bg_recessed: h(self.recessed),
+            border_subtle: alpha(ink, sub),
+            border_strong: alpha(ink, strong),
+            text_primary: h(self.text[0]),
+            text_secondary: h(self.text[1]),
+            text_muted: h(self.text[2]),
+            row_hover: alpha(ink, hover),
+            row_zebra: alpha(ink, zebra),
+            row_selected_bg: alpha(self.accent, if self.dark { 20 } else { 14 }),
+            row_selected_border: alpha(self.accent, 55),
+            accent: h(self.accent),
+            accent_text: h(self.accent_text),
+            folder: h(self.folder),
+            drive_normal: alpha(self.accent, 80),
+            drive_warn: h(warn),
+            drive_critical: h(crit),
+            danger_text: h(danger),
+            danger_hover_bg: alpha(danger, 14),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,20 +212,7 @@ impl Theme {
         if self.id.trim().is_empty() {
             return Err(ThemeError::EmptyId);
         }
-        let k = &self.tokens;
-        for (name, v) in [
-            ("bg", &k.bg),
-            ("surface", &k.surface),
-            ("surface_hover", &k.surface_hover),
-            ("border", &k.border),
-            ("text", &k.text),
-            ("text_muted", &k.text_muted),
-            ("accent", &k.accent),
-            ("accent_text", &k.accent_text),
-            ("danger", &k.danger),
-            ("folder", &k.folder),
-            ("selection", &k.selection),
-        ] {
+        for (name, v) in self.tokens.all() {
             if !v.is_valid() {
                 return Err(ThemeError::BadColor(name));
             }
@@ -118,19 +225,19 @@ impl Theme {
             id: "trailmix-dark".into(),
             name: "Trailmix Dark".into(),
             dark: true,
-            tokens: Tokens {
-                bg: h("#101216"),
-                surface: h("#171a20"),
-                surface_hover: h("#1f232b"),
-                border: h("#272c36"),
-                text: h("#e8eaee"),
-                text_muted: h("#8b93a1"),
-                accent: h("#7c9cff"),
-                accent_text: h("#0a0f1f"),
-                danger: h("#ff6b6b"),
-                folder: h("#f2b84b"),
-                selection: h("#7c9cff2e"),
-            },
+            tokens: Palette {
+                dark: true,
+                window: "#111318",
+                primary: "#161920",
+                secondary: "#13161C",
+                elevated: "#1C2029",
+                recessed: "#0D0F14",
+                text: ["#E6E8EE", "#8B92A5", "#52586A"],
+                accent: "#3B82F6",
+                accent_text: "#FFFFFF",
+                folder: "#E5B04A",
+            }
+            .tokens(),
         }
     }
 
@@ -139,19 +246,19 @@ impl Theme {
             id: "trailmix-light".into(),
             name: "Trailmix Light".into(),
             dark: false,
-            tokens: Tokens {
-                bg: h("#f4f5f7"),
-                surface: h("#ffffff"),
-                surface_hover: h("#eceef2"),
-                border: h("#dcdfe5"),
-                text: h("#16181d"),
-                text_muted: h("#5f6776"),
-                accent: h("#4f6df5"),
-                accent_text: h("#ffffff"),
-                danger: h("#d92d20"),
-                folder: h("#e0a21b"),
-                selection: h("#4f6df524"),
-            },
+            tokens: Palette {
+                dark: false,
+                window: "#F3F4F6",
+                primary: "#FFFFFF",
+                secondary: "#F9FAFB",
+                elevated: "#FFFFFF",
+                recessed: "#ECEEF2",
+                text: ["#111827", "#4B5563", "#9CA3AF"],
+                accent: "#2563EB",
+                accent_text: "#FFFFFF",
+                folder: "#D9A21B",
+            }
+            .tokens(),
         }
     }
 
@@ -160,19 +267,19 @@ impl Theme {
             id: "trailmix-midnight".into(),
             name: "Midnight".into(),
             dark: true,
-            tokens: Tokens {
-                bg: h("#0b0d17"),
-                surface: h("#12162a"),
-                surface_hover: h("#1a2040"),
-                border: h("#232a4d"),
-                text: h("#e4e8ff"),
-                text_muted: h("#8089b3"),
-                accent: h("#8b7bff"),
-                accent_text: h("#0d0b1f"),
-                danger: h("#ff7a90"),
-                folder: h("#ffb454"),
-                selection: h("#8b7bff33"),
-            },
+            tokens: Palette {
+                dark: true,
+                window: "#0B0D12",
+                primary: "#10131A",
+                secondary: "#0D1017",
+                elevated: "#171B24",
+                recessed: "#080A0E",
+                text: ["#E2E8F0", "#94A3B8", "#475569"],
+                accent: "#6366F1",
+                accent_text: "#FFFFFF",
+                folder: "#E5B04A",
+            }
+            .tokens(),
         }
     }
 
@@ -181,64 +288,61 @@ impl Theme {
             id: "trailmix-sand".into(),
             name: "Sand".into(),
             dark: false,
-            tokens: Tokens {
-                bg: h("#f3efe7"),
-                surface: h("#fbf8f2"),
-                surface_hover: h("#ebe5d8"),
-                border: h("#d9d1c0"),
-                text: h("#2b2620"),
-                text_muted: h("#7a6f5f"),
-                accent: h("#c2570c"),
-                accent_text: h("#ffffff"),
-                danger: h("#b42318"),
-                folder: h("#d99a1e"),
-                selection: h("#c2570c24"),
-            },
+            tokens: Palette {
+                dark: false,
+                window: "#F2EFE9",
+                primary: "#FAF8F5",
+                secondary: "#F5F2EC",
+                elevated: "#FFFFFF",
+                recessed: "#EAE5DC",
+                text: ["#292524", "#57534E", "#A8A29E"],
+                accent: "#D97706",
+                accent_text: "#FFFFFF",
+                folder: "#D99A1E",
+            }
+            .tokens(),
         }
     }
 
-    /// Deep teal-indigo with a mint accent: made for the glass look (the washes behind the
-    /// panels pick up the accent and read as northern lights).
     pub fn aurora_night() -> Theme {
         Theme {
             id: "trailmix-aurora-night".into(),
             name: "Aurora Night".into(),
             dark: true,
-            tokens: Tokens {
-                bg: h("#0a1118"),
-                surface: h("#10202b"),
-                surface_hover: h("#173043"),
-                border: h("#24465c"),
-                text: h("#e6f4f1"),
-                text_muted: h("#86a8ad"),
-                accent: h("#5eead4"),
-                accent_text: h("#04201c"),
-                danger: h("#ff7b8a"),
-                folder: h("#f6c667"),
-                selection: h("#5eead433"),
-            },
+            tokens: Palette {
+                dark: true,
+                window: "#12171D",
+                primary: "#171E26",
+                secondary: "#141A21",
+                elevated: "#1E2731",
+                recessed: "#0E1318",
+                text: ["#E2ECE9", "#8BA0A8", "#53666E"],
+                accent: "#14B8A6",
+                accent_text: "#04201C",
+                folder: "#E5B04A",
+            }
+            .tokens(),
         }
     }
 
-    /// Pearl white with a teal accent: the light counterpart of Aurora Night.
     pub fn aurora_day() -> Theme {
         Theme {
             id: "trailmix-aurora-day".into(),
             name: "Aurora Day".into(),
             dark: false,
-            tokens: Tokens {
-                bg: h("#eef5f6"),
-                surface: h("#fafdfd"),
-                surface_hover: h("#e1eef0"),
-                border: h("#c6dadd"),
-                text: h("#12292e"),
-                text_muted: h("#56747a"),
-                accent: h("#0f9f8f"),
-                accent_text: h("#ffffff"),
-                danger: h("#c9302c"),
-                folder: h("#d99a1e"),
-                selection: h("#0f9f8f24"),
-            },
+            tokens: Palette {
+                dark: false,
+                window: "#EBF0F0",
+                primary: "#F7FAFA",
+                secondary: "#F0F5F5",
+                elevated: "#FFFFFF",
+                recessed: "#E2E9E9",
+                text: ["#0F172A", "#475569", "#94A3B8"],
+                accent: "#0D9488",
+                accent_text: "#FFFFFF",
+                folder: "#D99A1E",
+            }
+            .tokens(),
         }
     }
 
@@ -268,21 +372,53 @@ mod tests {
         for t in &all {
             t.validate().unwrap();
         }
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 6);
         let mut ids: Vec<_> = all.iter().map(|t| t.id.clone()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 4, "ids are unique");
+        assert_eq!(ids.len(), 6, "ids are unique");
     }
 
     #[test]
-    fn old_theme_files_without_the_new_tokens_still_load() {
-        let mut v: toml::Table = toml::from_str(&Theme::dark().to_toml()).unwrap();
-        let tokens = v.get_mut("tokens").unwrap().as_table_mut().unwrap();
-        tokens.remove("folder");
-        tokens.remove("selection");
-        let t = Theme::from_toml(&toml::to_string(&v).unwrap()).unwrap();
-        assert!(t.tokens.folder.is_valid() && t.tokens.selection.is_valid());
+    fn presets_use_the_specified_surfaces_text_and_accent() {
+        let d = Theme::dark().tokens;
+        assert_eq!(d.bg_window.0, "#111318");
+        assert_eq!(d.bg_recessed.0, "#0D0F14");
+        assert_eq!(d.text_muted.0, "#52586A");
+        assert_eq!(d.accent.0, "#3B82F6");
+        let l = Theme::aurora_day().tokens;
+        assert_eq!(l.bg_primary.0, "#F7FAFA");
+        assert_eq!(l.accent.0, "#0D9488");
+        // Light themes tint with black, dark ones with white.
+        assert!(Theme::light().tokens.row_zebra.0.starts_with("#000000"));
+        assert!(Theme::midnight().tokens.row_zebra.0.starts_with("#ffffff"));
+    }
+
+    #[test]
+    fn alpha_is_written_as_two_hex_digits() {
+        assert_eq!(alpha("#ffffff", 100).0, "#ffffffff");
+        assert_eq!(alpha("#3B82F6", 0).0, "#3B82F600");
+        assert_eq!(alpha("#000000", 50).0, "#00000080");
+    }
+
+    #[test]
+    fn plugins_still_get_the_original_token_names() {
+        let v = Theme::dark().tokens.plugin_view();
+        for key in [
+            "bg",
+            "surface",
+            "surface_hover",
+            "border",
+            "text",
+            "text_muted",
+            "accent",
+            "accent_text",
+            "danger",
+            "folder",
+            "selection",
+        ] {
+            assert!(v.get(key).is_some(), "{key}");
+        }
     }
 
     #[test]

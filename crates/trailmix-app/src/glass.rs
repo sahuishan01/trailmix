@@ -5,9 +5,9 @@
 
 use crate::app::App;
 use crate::view::c;
-use rune::color::{self, Color};
+use rune::color::Color;
 use rune::{El, el};
-use trailmix_theme::Tokens;
+use trailmix_theme::Hex;
 
 /// Panel opacity over the wash.
 const PANEL_ALPHA: f32 = 0.66;
@@ -15,8 +15,8 @@ const PANEL_ALPHA: f32 = 0.66;
 const PANEL_BLUR: f32 = 22.0;
 
 /// Fill for a surface: opaque normally, translucent with glass on.
-pub fn fill(s: &App, k: &Tokens) -> Color {
-    let base = c(&k.surface);
+pub fn fill(s: &App, token: &Hex) -> Color {
+    let base = c(token);
     if s.settings.glass {
         base.alpha(PANEL_ALPHA)
     } else {
@@ -44,7 +44,7 @@ pub fn material(name: &str) -> rune::WindowBackdrop {
 /// material behind the window. Unfocused windows get the solid colour because Windows replaces
 /// the material with a flat grey then.
 pub fn root_fill(s: &App, active: rune::WindowBackdrop) -> Color {
-    let bg = c(&s.theme.tokens.bg);
+    let bg = c(&s.theme.tokens.bg_primary);
     if !active.is_active() || !s.focused {
         return bg;
     }
@@ -63,10 +63,9 @@ pub fn wash(s: &App, window: (f32, f32)) -> Vec<El> {
         return Vec::new();
     }
     let k = &s.theme.tokens;
-    let dark = s.theme.dark;
     let a = c(&k.accent);
-    let b = color::hex(if dark { "#b06cf0" } else { "#f08c6c" }).unwrap_or(a);
-    let strength = if dark { 0.42 } else { 0.30 };
+    // One hue only (the accent), kept faint: the wash frosts the chrome, not the file list.
+    let strength = if s.theme.dark { 0.16 } else { 0.12 };
     let blob = |key: &str, at: [f32; 2], tone: Color, r: f32| {
         el().key(key.to_string())
             .absolute(0.0, 0.0)
@@ -80,6 +79,6 @@ pub fn wash(s: &App, window: (f32, f32)) -> Vec<El> {
     };
     vec![
         blob("glass-wash-a", [0.12, 0.08], a, 0.75),
-        blob("glass-wash-b", [0.92, 0.95], b, 0.7),
+        blob("glass-wash-b", [0.95, 0.95], a, 0.6),
     ]
 }

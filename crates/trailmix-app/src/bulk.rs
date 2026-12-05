@@ -156,7 +156,7 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
     let w = (window.0 - 32.0).clamp(360.0, W);
     let h = (window.1 - 40.0).clamp(300.0, 640.0);
     let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
-    let label = |t: &str| text(t.to_string()).color(c(&k.text_muted)).w(84.0);
+    let label = |t: &str| text(t.to_string()).color(c(&k.text_secondary)).w(84.0);
     let field = |key: &'static str,
                  name: &str,
                  ph: &str,
@@ -169,7 +169,7 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                 .px(8.0)
                 .radius(6.0)
                 .items_center()
-                .fill(c(&k.surface_hover))
+                .fill(c(&k.bg_recessed))
                 .child(
                     crate::view::ink(text_input(value, type_::BODY), k)
                         .key(key)
@@ -228,11 +228,11 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
             row()
                 .gap(6.0)
                 .items_center()
-                .child(text(name.to_string()).color(c(&k.text_muted)))
+                .child(text(name.to_string()).color(c(&k.text_secondary)))
                 .child(chip(k, format!("{key}-dec"), "−", false, move |s| {
                     s.bulk_set(|r| set(r, v.saturating_sub(1).max(lo)))
                 }))
-                .child(text(v.to_string()).color(c(&k.text)).w(28.0))
+                .child(text(v.to_string()).color(c(&k.text_primary)).w(28.0))
                 .child(chip(k, format!("{key}-inc"), "+", false, move |s| {
                     s.bulk_set(|r| set(r, (v + 1).min(hi)))
                 }))
@@ -253,8 +253,8 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
     for (i, p) in ui.preview.iter().enumerate() {
         let (new_color, note) = match &p.status {
             Status::Ok => (c(&k.accent), String::new()),
-            Status::Unchanged => (c(&k.text_muted), String::new()),
-            Status::Problem(why) => (c(&k.danger), why.clone()),
+            Status::Unchanged => (c(&k.text_secondary), String::new()),
+            Status::Problem(why) => (c(&k.danger_text), why.clone()),
         };
         rows = rows.child(
             row()
@@ -264,12 +264,12 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                 .px(8.0)
                 .gap(10.0)
                 .items_center()
-                .child(text(p.old.clone()).color(c(&k.text)).grow(1.0))
-                .child(text("→").color(c(&k.text_muted)))
+                .child(text(p.old.clone()).color(c(&k.text_primary)).grow(1.0))
+                .child(text("→").color(c(&k.text_secondary)))
                 .child({
                     let mut cell = col().grow(1.0).child(text(p.new.clone()).color(new_color));
                     if !note.is_empty() {
-                        cell = cell.child(text(note).color(c(&k.danger)));
+                        cell = cell.child(text(note).color(c(&k.danger_text)));
                     }
                     cell
                 }),
@@ -292,15 +292,15 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
         .w(w)
         .h(h)
         .radius(10.0)
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border))
+        .border(1.0, c(&k.border_subtle))
         .child(
             col()
                 .w_full()
                 .padding(14.0)
                 .gap(8.0)
-                .child(text(format!("Rename {} items", ui.paths.len())).color(c(&k.text)))
+                .child(text(format!("Rename {} items", ui.paths.len())).color(c(&k.text_primary)))
                 .child(field(
                     "bulk-find",
                     "Find",
@@ -364,7 +364,7 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                         .child(numbering),
                 ),
         )
-        .child(el().w_full().h(1.0).fill(c(&k.border)))
+        .child(el().w_full().h(1.0).fill(c(&k.border_subtle)))
         .child(
             col()
                 .key("bulk-preview")
@@ -376,7 +376,7 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                 })
                 .child(rows),
         )
-        .child(el().w_full().h(1.0).fill(c(&k.border)))
+        .child(el().w_full().h(1.0).fill(c(&k.border_subtle)))
         .child(
             row()
                 .w_full()
@@ -387,9 +387,9 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                 .child(
                     text(summary)
                         .color(if ui.problems() > 0 {
-                            c(&k.danger)
+                            c(&k.danger_text)
                         } else {
-                            c(&k.text_muted)
+                            c(&k.text_secondary)
                         })
                         .grow(1.0),
                 )
@@ -406,10 +406,10 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
                         .px(12.0)
                         .radius(6.0)
                         .center()
-                        .fill(c(&k.surface_hover))
+                        .fill(c(&k.bg_recessed))
                         .hit()
                         .cursor(Cursor::NotAllowed)
-                        .child(text("Rename").color(c(&k.text_muted)))
+                        .child(text("Rename").color(c(&k.text_secondary)))
                 }),
         );
     scrim("bulk-layer", window)

@@ -85,7 +85,7 @@ fn glyph(k: &Tokens, g: Glyph, active: bool) -> El {
     let tone = if active {
         c(&k.accent)
     } else {
-        c(&k.text_muted)
+        c(&k.text_secondary)
     };
     match g {
         Glyph::Folder | Glyph::Pin => col()
@@ -126,66 +126,69 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
         .flatten();
     let usage = space.map(|sp| {
         let f = sp.used_fraction();
-        let hex = if f < 0.7 {
-            "#2fb67c"
-        } else if f < 0.9 {
-            "#e5a63d"
+        let tone = if f > 0.9 {
+            &k.drive_critical
+        } else if f > 0.75 {
+            &k.drive_warn
         } else {
-            "#e5604d"
+            &k.drive_normal
         };
-        (
-            f,
-            rune::color::hex(hex).unwrap_or(rune::color::Color::TRANSPARENT),
-            sp,
-        )
+        (f, c(tone), sp)
     });
     let mut r = row()
         .key(key.clone())
         .role("link")
         .label(label.to_string())
         .w_full()
-        .h(if usage.is_some() { 46.0 } else { 28.0 })
+        .h(if usage.is_some() { 44.0 } else { 28.0 })
         .px(8.0)
-        .gap(6.0)
+        .gap(8.0)
         .radius(6.0)
         .items_center()
         .fill(if here {
-            c(&k.accent).alpha(0.16)
-        } else if let Some((_, tone, _)) = usage {
-            // Rows take a faint tint of how full the drive is.
-            tone.alpha(0.10)
+            c(&k.row_selected_bg)
         } else {
             rune::color::Color::TRANSPARENT
+        })
+        .hover_fill(if here {
+            c(&k.row_selected_bg)
+        } else {
+            c(&k.row_hover)
         })
         .focusable(true)
         .cursor(Cursor::Pointer)
         .on_press(move |s: &mut App| s.dispatch(Command::Navigate(go.clone())))
         .child(glyph(k, g, here))
         .child({
-            let mut block = col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(3.0)
-                .child(text(label.to_string()).color(c(&k.text)).truncate());
+            let name = text(label.to_string())
+                .color(c(&k.text_primary))
+                .truncate()
+                .grow(1.0);
             if let Some((f, tone, sp)) = usage {
-                block = block
+                // Name left, free space right, the bar directly beneath.
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(5.0)
+                    .child(
+                        row().w_full().gap(8.0).items_center().child(name).child(
+                            text(format!("{} free", human_size(sp.free)))
+                                .font(type_::LABEL)
+                                .color(c(&k.text_secondary)),
+                        ),
+                    )
                     .child(
                         row()
                             .w_full()
                             .h(4.0)
                             .radius(2.0)
-                            .fill(c(&k.text_muted).alpha(0.2))
+                            .fill(c(&k.bg_recessed))
                             .child(el().grow(f.max(0.02)).h_full().radius(2.0).fill(tone))
                             .child(el().grow((1.0 - f).max(0.0001)).h_full()),
                     )
-                    .child(
-                        text(format!("{} free", human_size(sp.free)))
-                            .font(type_::LABEL)
-                            .color(c(&k.text_muted))
-                            .truncate(),
-                    );
+            } else {
+                col().grow(1.0).min_w(0.0).child(name)
             }
-            block
         });
     if pinned {
         let gone = path;
@@ -197,7 +200,7 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
                 .center()
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.unpin(&gone))
-                .child(text("×").color(c(&k.text_muted))),
+                .child(text("×").color(c(&k.text_secondary))),
         );
     }
     r
@@ -214,12 +217,12 @@ pub fn sidebar(s: &App) -> El {
         col()
             .w_full()
             .px(8.0)
-            .pt(if first { 4.0 } else { 14.0 })
+            .pt(if first { 4.0 } else { 16.0 })
             .pb(4.0)
             .child(
                 text(t.to_uppercase())
                     .font(type_::SECTION)
-                    .color(c(&k.text_muted).alpha(0.8)),
+                    .color(c(&k.text_muted)),
             )
     };
     let mut body = col().w_full().gap(1.0).px(6.0).py(6.0);
@@ -269,12 +272,12 @@ pub fn sidebar(s: &App) -> El {
                 .w(WIDTH)
                 .h_full()
                 .min_h(0.0)
-                .fill(crate::glass::fill(s, k))
+                .fill(crate::glass::fill(s, &k.bg_window))
                 .backdrop_blur(crate::glass::blur(s))
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
                 .child(body),
         )
-        .child(el().w(1.0).h_full().fill(c(&k.border)))
+        .child(el().w(1.0).h_full().fill(c(&k.border_subtle)))
 }

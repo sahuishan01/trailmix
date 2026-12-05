@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::commands::is_mac;
+use crate::ui::{Seg, form_row};
 use crate::view::c;
 use rune::tok::type_;
 use rune::{Cursor, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, spacer, text, text_input};
@@ -24,6 +25,42 @@ pub(crate) fn scrim(key: &str, window: (f32, f32)) -> El {
         )
 }
 
+/// A compact secondary button for rows and headers.
+pub(crate) fn small_chip(
+    k: &Tokens,
+    key: String,
+    label: &str,
+    active: bool,
+    f: impl Fn(&mut App) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label.to_string())
+        .h(24.0)
+        .px(10.0)
+        .radius(5.0)
+        .center()
+        .fill(if active {
+            c(&k.accent)
+        } else {
+            c(&k.bg_recessed)
+        })
+        .border(1.0, c(&k.border_subtle))
+        .hover_fill(if active {
+            c(&k.accent)
+        } else {
+            c(&k.row_hover)
+        })
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .on_press(f)
+        .child(text(label.to_string()).font(type_::LABEL).color(if active {
+            c(&k.accent_text)
+        } else {
+            c(&k.text_primary)
+        }))
+}
+
 pub(crate) fn chip(
     k: &Tokens,
     key: String,
@@ -41,7 +78,7 @@ pub(crate) fn chip(
         .fill(if active {
             c(&k.accent)
         } else {
-            c(&k.surface_hover)
+            c(&k.bg_recessed)
         })
         .focusable(true)
         .cursor(Cursor::Pointer)
@@ -49,7 +86,7 @@ pub(crate) fn chip(
         .child(text(label.to_string()).color(if active {
             c(&k.accent_text)
         } else {
-            c(&k.text)
+            c(&k.text_primary)
         }))
 }
 
@@ -80,14 +117,18 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
                 title = title.child(text(std::mem::take(&mut run)).color(if run_hot {
                     c(&k.accent)
                 } else {
-                    c(&k.text)
+                    c(&k.text_primary)
                 }));
             }
             run_hot = hot;
             run.push(*ch);
         }
         if !run.is_empty() {
-            title = title.child(text(run).color(if run_hot { c(&k.accent) } else { c(&k.text) }));
+            title = title.child(text(run).color(if run_hot {
+                c(&k.accent)
+            } else {
+                c(&k.text_primary)
+            }));
         }
         let mut r = row()
             .key(format!("palette-row-{i}"))
@@ -101,10 +142,10 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
             .gap(8.0)
             .child(title);
         if !item.keys.is_empty() {
-            r = r.child(text(item.keys.clone()).color(c(&k.text_muted)));
+            r = r.child(text(item.keys.clone()).color(c(&k.text_secondary)));
         }
         if i == p.sel {
-            r = r.fill(c(&k.surface_hover));
+            r = r.fill(c(&k.bg_recessed));
         }
         list = list.child(
             r.cursor(Cursor::Pointer)
@@ -116,7 +157,7 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
             el().h(PALETTE_ROW)
                 .px(10.0)
                 .items_center()
-                .child(text("No matching command").color(c(&k.text_muted))),
+                .child(text("No matching command").color(c(&k.text_secondary))),
         );
     }
     let input = crate::view::ink(text_input(&p.query, type_::BODY), k)
@@ -149,11 +190,11 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
         .absolute(x, 70.0)
         .w(PALETTE_W.min(window.0 - 16.0))
         .radius(10.0)
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border))
+        .border(1.0, c(&k.border_subtle))
         .child(el().w_full().px(14.0).py(10.0).child(input))
-        .child(el().w_full().h(1.0).fill(c(&k.border)))
+        .child(el().w_full().h(1.0).fill(c(&k.border_subtle)))
         .child(list);
     scrim("palette-layer", window)
         .modal(true, |s: &mut App| s.close_palette())
@@ -173,18 +214,27 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     );
     let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
 
-    let heading = |t: &str| text(t.to_string()).color(c(&k.text_muted));
+    let heading = |t: &str| crate::ui::section_label(k, t);
     let q = ui.query.text.trim().to_string();
     let hit = |label: &str| q.is_empty() || fuzzy(&q, label).is_some();
     let show_theme = hit("Theme appearance colors");
     let show_hidden = hit("Hidden files show hide dotfiles");
     let show_prev = hit("Preview pane show hide side panel");
-    let show_tint = hit("Color rows size date modified tint shade");
+    let show_tint = hit("Color rows size date modified tint shade zebra");
     let show_material = hit("Window material mica acrylic blur transparent backdrop");
     let show_glass = hit("Glass effect blur translucent frosted");
     let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
-    let mut appearance = col().w_full().gap(8.0);
+    let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
+        crate::ui::segmented(
+            k,
+            vec![
+                Seg::new(on_key, "On", on, move |s| set(s, true)),
+                Seg::new(off_key, "Off", !on, move |s| set(s, false)),
+            ],
+        )
+    };
+    let mut appearance = col().w_full().gap(4.0);
     if show_theme
         || show_hidden
         || show_prev
@@ -197,181 +247,127 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
-        let mut themes = row().gap(8.0).items_center();
-        for t in trailmix_theme::Theme::builtin() {
-            let id = t.id.clone();
-            themes = themes.child(chip(
-                k,
-                format!("theme-{}", t.id),
-                &t.name,
-                s.theme.id == t.id,
-                move |s| s.set_theme_by_id(&id),
-            ));
-        }
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Theme").color(c(&k.text)).w(100.0))
-                .child(themes),
-        );
+        let opts = trailmix_theme::Theme::builtin()
+            .into_iter()
+            .map(|t| {
+                let id = t.id.clone();
+                Seg::new(
+                    format!("theme-{}", t.id),
+                    t.name.clone(),
+                    s.theme.id == t.id,
+                    move |s| s.set_theme_by_id(&id),
+                )
+            })
+            .collect();
+        appearance = appearance.child(form_row(k, "Theme", crate::ui::segmented(k, opts)));
     }
     if show_hidden {
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Hidden files").color(c(&k.text)).w(100.0))
-                .child(chip(
-                    k,
-                    "hidden-on".into(),
-                    "Show",
-                    s.settings.show_hidden_files,
-                    |s| s.set_default_hidden(true),
-                ))
-                .child(chip(
-                    k,
-                    "hidden-off".into(),
-                    "Hide",
-                    !s.settings.show_hidden_files,
-                    |s| s.set_default_hidden(false),
-                )),
-        );
+        appearance = appearance.child(form_row(
+            k,
+            "Hidden files",
+            crate::ui::segmented(
+                k,
+                vec![
+                    Seg::new("hidden-on", "Show", s.settings.show_hidden_files, |s| {
+                        s.set_default_hidden(true)
+                    }),
+                    Seg::new("hidden-off", "Hide", !s.settings.show_hidden_files, |s| {
+                        s.set_default_hidden(false)
+                    }),
+                ],
+            ),
+        ));
     }
     if show_anim {
-        let mut opts = row().gap(8.0).items_center();
-        for (label, v) in [
+        let opts = [
             ("Off", 0.0),
             ("Normal", 1.0),
             ("Fast", 2.0),
             ("Faster", 4.0),
-        ] {
-            opts = opts.child(chip(
-                k,
+        ]
+        .into_iter()
+        .map(|(label, v)| {
+            Seg::new(
                 format!("anim-{label}"),
                 label,
                 (s.settings.animation_speed - v).abs() < 0.01,
                 move |s| s.set_animation_speed(v),
-            ));
-        }
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Animations").color(c(&k.text)).w(100.0))
-                .child(opts),
-        );
+            )
+        })
+        .collect();
+        appearance = appearance.child(form_row(k, "Animations", crate::ui::segmented(k, opts)));
     }
     if show_glass {
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Glass effect").color(c(&k.text)).w(100.0))
-                .child(chip(k, "glass-on".into(), "On", s.settings.glass, |s| {
-                    s.set_glass(true)
-                }))
-                .child(chip(k, "glass-off".into(), "Off", !s.settings.glass, |s| {
-                    s.set_glass(false)
-                })),
-        );
+        appearance = appearance.child(form_row(
+            k,
+            "Glass effect",
+            onoff("glass-on", "glass-off", s.settings.glass, |s, v| {
+                s.set_glass(v)
+            }),
+        ));
     }
     if show_material {
-        let mut opts = row().gap(8.0).items_center();
-        for (id, label) in [
+        let opts = [
             ("none", "None"),
             ("mica", "Mica"),
             ("mica-alt", "Mica Alt"),
             ("acrylic", "Acrylic"),
             ("blur", "Blur"),
-        ] {
-            opts = opts.child(chip(
-                k,
+        ]
+        .into_iter()
+        .map(|(id, label)| {
+            Seg::new(
                 format!("material-{id}"),
                 label,
                 s.settings.window_material == id,
                 move |s| s.set_window_material(id),
-            ));
-        }
-        appearance = appearance
-            .child(
-                row()
-                    .gap(8.0)
-                    .items_center()
-                    .child(text("Window").color(c(&k.text)).w(100.0))
-                    .child(opts),
             )
+        })
+        .collect();
+        appearance = appearance
+            .child(form_row(k, "Window", crate::ui::segmented(k, opts)))
             .child(
-                text("Window material: Mica and Acrylic need Windows 11, Blur needs a Wayland compositor with blur. Applies after restart; elsewhere the window stays plain.")
-                    .color(c(&k.text_muted))
-                    .wrap(),
+                row().w_full().child(el().w(162.0)).child(
+                    text("Mica and Acrylic need Windows 11, Blur needs a Wayland compositor with blur. Applies after restart; elsewhere the window stays plain.")
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted))
+                        .wrap()
+                        .grow(1.0),
+                ),
             );
     }
     if show_tint {
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Row colours").color(c(&k.text)).w(100.0))
-                .child(chip(
-                    k,
-                    "tint-on".into(),
-                    "On",
-                    s.settings.color_code_rows,
-                    |s| s.set_color_rows(true),
-                ))
-                .child(chip(
-                    k,
-                    "tint-off".into(),
-                    "Off",
-                    !s.settings.color_code_rows,
-                    |s| s.set_color_rows(false),
-                )),
-        );
+        appearance = appearance.child(form_row(
+            k,
+            "Row colours",
+            onoff("tint-on", "tint-off", s.settings.color_code_rows, |s, v| {
+                s.set_color_rows(v)
+            }),
+        ));
     }
     if show_side {
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Sidebar").color(c(&k.text)).w(100.0))
-                .child(chip(
-                    k,
-                    "sidebar-on".into(),
-                    "On",
-                    s.settings.show_sidebar,
-                    |s| s.set_sidebar(true),
-                ))
-                .child(chip(
-                    k,
-                    "sidebar-off".into(),
-                    "Off",
-                    !s.settings.show_sidebar,
-                    |s| s.set_sidebar(false),
-                )),
-        );
+        appearance = appearance.child(form_row(
+            k,
+            "Sidebar",
+            onoff(
+                "sidebar-on",
+                "sidebar-off",
+                s.settings.show_sidebar,
+                |s, v| s.set_sidebar(v),
+            ),
+        ));
     }
     if show_prev {
-        appearance = appearance.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(text("Preview pane").color(c(&k.text)).w(100.0))
-                .child(chip(
-                    k,
-                    "preview-on".into(),
-                    "On",
-                    s.settings.show_preview,
-                    |s| s.set_preview(true),
-                ))
-                .child(chip(
-                    k,
-                    "preview-off".into(),
-                    "Off",
-                    !s.settings.show_preview,
-                    |s| s.set_preview(false),
-                )),
-        );
+        appearance = appearance.child(form_row(
+            k,
+            "Preview pane",
+            onoff(
+                "preview-on",
+                "preview-off",
+                s.settings.show_preview,
+                |s, v| s.set_preview(v),
+            ),
+        ));
     }
 
     let mut rows = col().w_full().gap(2.0);
@@ -403,50 +399,54 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         shown_shortcuts += 1;
         let recording = ui.recording.as_deref() == Some(id.as_str());
         let chords = s.keymap.chords_for(&id);
-        let shown = if recording {
-            "Press the new shortcut… (Esc cancels)".to_string()
-        } else if chords.is_empty() {
-            "—".to_string()
-        } else {
-            chords
-                .iter()
-                .map(|c| c.display(is_mac()))
-                .collect::<Vec<_>>()
-                .join("  ·  ")
-        };
         let (a, b, d) = (id.clone(), id.clone(), id.clone());
+        let keys = if recording {
+            text("Press the new shortcut… (Esc cancels)").color(c(&k.accent))
+        } else if chords.is_empty() {
+            text("—").color(c(&k.text_muted))
+        } else {
+            let mut caps = row().gap(6.0).items_center();
+            for ch in chords.iter() {
+                caps = caps.child(crate::ui::keycap(k, &ch.display(is_mac())));
+            }
+            caps
+        };
         rows = rows.child(
             row()
                 .key(format!("shortcut-{id}"))
                 .w_full()
-                .h(34.0)
+                .h(36.0)
                 .px(8.0)
                 .gap(8.0)
                 .items_center()
-                .child(text(title).color(c(&k.text)).grow(1.0))
-                .child(text(shown).color(if recording {
-                    c(&k.accent)
-                } else {
-                    c(&k.text_muted)
-                }))
-                .child(chip(
+                .child(text(title).color(c(&k.text_primary)).grow(1.0))
+                .child(keys)
+                .child(small_chip(
                     k,
                     format!("rec-{id}"),
                     "Change",
                     recording,
                     move |s| s.start_recording(&a),
                 ))
-                .child(chip(k, format!("reset-{id}"), "Reset", false, move |s| {
-                    s.reset_shortcut(&b)
-                }))
-                .child(chip(k, format!("clear-{id}"), "Clear", false, move |s| {
-                    s.clear_shortcut(&d)
-                })),
+                .child(small_chip(
+                    k,
+                    format!("reset-{id}"),
+                    "Reset",
+                    false,
+                    move |s| s.reset_shortcut(&b),
+                ))
+                .child(small_chip(
+                    k,
+                    format!("clear-{id}"),
+                    "Clear",
+                    false,
+                    move |s| s.clear_shortcut(&d),
+                )),
         );
     }
     let mut problems = col().w_full().gap(2.0);
     for p in &s.keymap.problems {
-        problems = problems.child(text(p.clone()).color(c(&k.danger)));
+        problems = problems.child(text(p.clone()).color(c(&k.danger_text)));
     }
 
     let panel = col()
@@ -459,52 +459,80 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         .absolute(x, y)
         .w(w)
         .h(h)
-        .padding(16.0)
-        .gap(12.0)
-        .radius(10.0)
-        .fill(crate::glass::fill(s, k))
+        .radius(12.0)
+        .fill(crate::glass::fill(s, &k.bg_elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border))
+        .border(1.0, c(&k.border_strong))
         .child(
             row()
                 .w_full()
+                .h(48.0)
+                .px(20.0)
                 .items_center()
-                .child(text("Settings").color(c(&k.text)))
+                .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+                .child(
+                    text("Settings")
+                        .font(type_::TITLE)
+                        .color(c(&k.text_primary)),
+                )
                 .child(spacer())
-                .child(chip(k, "settings-close".into(), "Close", false, |s| {
-                    s.close_settings()
-                })),
+                .child(small_chip(
+                    k,
+                    "settings-close".into(),
+                    "Close",
+                    false,
+                    |s| s.close_settings(),
+                )),
         )
-        .child(
-            crate::view::ink(text_input(&ui.query, type_::BODY), k)
-                .key("settings-search")
-                .label("Search settings")
-                .single_line()
-                .autofocus()
-                .w_full()
-                .on_edit(|s: &mut App| {
-                    &mut s.overlays.settings.as_mut().expect("settings open").query
-                }),
-        )
-        .child(appearance)
-        .child(plugins_section(s, &q))
-        .child(if shown_shortcuts > 0 || q.is_empty() {
-            heading("Shortcuts")
-        } else {
-            text("No setting matches your search".to_string()).color(c(&k.text_muted))
-        })
         .child(
             col()
-                .key("shortcuts-scroll")
+                .key("settings-scroll")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(rows),
-        )
-        .child(problems);
+                .px(20.0)
+                .py(16.0)
+                .gap(20.0)
+                .child(
+                    // Not focused on open: a bare caret under the title looked like a stray bar.
+                    row()
+                        .w_full()
+                        .h(32.0)
+                        .px(10.0)
+                        .radius(6.0)
+                        .items_center()
+                        .fill(c(&k.bg_recessed))
+                        .border(1.0, c(&k.border_subtle))
+                        .child(
+                            crate::view::ink(text_input(&ui.query, type_::BODY), k)
+                                .key("settings-search")
+                                .label("Search settings")
+                                .single_line()
+                                .w_full()
+                                .on_edit(|s: &mut App| {
+                                    &mut s.overlays.settings.as_mut().expect("settings open").query
+                                }),
+                        ),
+                )
+                .child(appearance)
+                .child(plugins_section(s, &q))
+                .child(if shown_shortcuts > 0 || q.is_empty() {
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(heading("Shortcuts"))
+                        .child(rows)
+                } else {
+                    col().child(
+                        text("No setting matches your search".to_string())
+                            .color(c(&k.text_secondary)),
+                    )
+                })
+                .child(problems),
+        );
     scrim("settings-layer", window)
         .modal(true, |s: &mut App| s.close_settings())
         .child(panel)
@@ -533,9 +561,9 @@ pub fn search_bar(s: &App) -> El {
         .px(8.0)
         .gap(8.0)
         .items_center()
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_secondary))
         .backdrop_blur(crate::glass::blur(s))
-        .child(text("Search").color(c(&k.text_muted)))
+        .child(text("Search").color(c(&k.text_secondary)))
         .child(
             crate::view::ink(text_input(&f.query, type_::BODY), k)
                 .key("search-input")
@@ -567,7 +595,7 @@ pub fn search_bar(s: &App) -> El {
             let on = f.contents;
             move |s| s.set_search_contents(!on)
         }))
-        .child(text(status).color(c(&k.text_muted)))
+        .child(text(status).color(c(&k.text_secondary)))
         .child(chip(k, "search-close".into(), "Close", false, |s| {
             s.close_search()
         }))
@@ -595,36 +623,37 @@ pub fn search_results(s: &App) -> El {
             .and_then(|p| p.strip_prefix(&f.root).ok())
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        list =
-            list.child(
-                row()
-                    .key(format!("hit-{i}"))
-                    .role("option")
-                    .label(name.clone())
-                    .w_full()
-                    .h(HIT_ROW)
-                    .px(10.0)
-                    .gap(10.0)
-                    .radius(5.0)
-                    .items_center()
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.open_hit(i))
-                    .child(text(if h.is_dir { "▸" } else { " " }).color(c(&k.accent)))
-                    .child(text(name).color(c(&k.text)))
-                    .child(text(place).color(c(&k.text_muted)))
-                    .children(h.line.as_ref().map(|(n, l)| {
-                        text(format!("{n}: {l}")).color(c(&k.text_muted)).truncate()
-                    })),
-            );
+        list = list.child(
+            row()
+                .key(format!("hit-{i}"))
+                .role("option")
+                .label(name.clone())
+                .w_full()
+                .h(HIT_ROW)
+                .px(10.0)
+                .gap(10.0)
+                .radius(5.0)
+                .items_center()
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut App| s.open_hit(i))
+                .child(text(if h.is_dir { "▸" } else { " " }).color(c(&k.accent)))
+                .child(text(name).color(c(&k.text_primary)))
+                .child(text(place).color(c(&k.text_secondary)))
+                .children(h.line.as_ref().map(|(n, l)| {
+                    text(format!("{n}: {l}"))
+                        .color(c(&k.text_secondary))
+                        .truncate()
+                })),
+        );
     }
     col()
         .key("search-results")
         .w_full()
         .h((HIT_ROW * 8.0 + 8.0).min(HIT_ROW * f.hits.len().max(1) as f32 + 8.0))
-        .fill(crate::glass::fill(s, k))
+        .fill(crate::glass::fill(s, &k.bg_elevated))
         .backdrop_blur(crate::glass::blur(s))
-        .border(1.0, c(&k.border))
+        .border(1.0, c(&k.border_subtle))
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -636,7 +665,7 @@ fn plugins_section(s: &App, q: &str) -> El {
     let mut sec = col()
         .w_full()
         .gap(6.0)
-        .child(text("Plugins".to_string()).color(c(&k.text_muted)));
+        .child(crate::ui::section_label(k, "Plugins"));
     let infos: Vec<_> = s
         .plugins
         .as_ref()
@@ -654,7 +683,7 @@ fn plugins_section(s: &App, q: &str) -> El {
                 "None installed. Put plugins in {}",
                 s.plugins_dir().display()
             ))
-            .color(c(&k.text_muted)),
+            .color(c(&k.text_secondary)),
         );
     }
     for p in infos {
@@ -682,8 +711,8 @@ fn plugins_section(s: &App, q: &str) -> El {
                 .child(
                     col()
                         .grow(1.0)
-                        .child(text(format!("{} {}", p.name, p.version)).color(c(&k.text)))
-                        .child(text(format!("{status} · {perms}")).color(c(&k.text_muted))),
+                        .child(text(format!("{} {}", p.name, p.version)).color(c(&k.text_primary)))
+                        .child(text(format!("{status} · {perms}")).color(c(&k.text_secondary))),
                 )
                 .child(chip(
                     k,
@@ -695,7 +724,7 @@ fn plugins_section(s: &App, q: &str) -> El {
         );
     }
     for e in &s.plugin_problems {
-        sec = sec.child(text(e.clone()).color(c(&k.danger)));
+        sec = sec.child(text(e.clone()).color(c(&k.danger_text)));
     }
     sec
 }

@@ -55,7 +55,15 @@ impl App {
     }
 
     pub fn push_theme_to_plugins(&self) {
-        if let (Some(h), Ok(json)) = (&self.plugins, serde_json::to_string(&self.theme)) {
+        if let (Some(h), Ok(json)) = (
+            &self.plugins,
+            serde_json::to_string(&serde_json::json!({
+                "id": self.theme.id,
+                "name": self.theme.name,
+                "dark": self.theme.dark,
+                "tokens": self.theme.tokens.plugin_view(),
+            })),
+        ) {
             h.push_theme(&json);
         }
     }

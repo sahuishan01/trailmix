@@ -19,7 +19,7 @@ fn tint(category: Category, k: &Tokens) -> Color {
         Category::Sheet => "#2f9e5b",
         Category::Archive => "#b8895a",
         Category::Code => "#2f9fd8",
-        Category::Other => return c(&k.text_muted),
+        Category::Other => return c(&k.text_secondary),
     };
     color::hex(hex).unwrap_or(Color::TRANSPARENT)
 }
