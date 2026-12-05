@@ -151,6 +151,10 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tm-watch-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("open")).unwrap();
+        // FSEvents reports real paths, and the temp dir is behind a symlink on macOS.
+        if cfg!(target_os = "macos") {
+            return std::fs::canonicalize(&d).unwrap();
+        }
         d
     }
 
