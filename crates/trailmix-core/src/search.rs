@@ -1,5 +1,6 @@
-//! Searching a folder and everything inside it by name. Runs on a worker thread, reports in
-//! batches, can be cancelled, never follows links and never reads file contents.
+//! Searching a folder and everything inside it, by name or (opt-in) by file contents. Runs on a
+//! worker thread, reports in batches, can be cancelled and never follows links. Content
+//! search reads only small text files (see `CONTENT_MAX_BYTES`) and skips anything binary.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -10,13 +11,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Hit {
     pub path: PathBuf,
     pub is_dir: bool,
+    /// For content search: the first matching line (1-based) and its text, trimmed.
+    pub line: Option<(usize, String)>,
 }
+
+/// Files larger than this are not opened by a content search.
+pub const CONTENT_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct SearchOptions {
     pub show_hidden: bool,
     /// Stop after this many hits and say so.
     pub max_hits: usize,
+    /// Match the query inside files (plain text, ignoring case) instead of in names.
+    pub contents: bool,
 }
 
 impl Default for SearchOptions {
@@ -24,6 +32,7 @@ impl Default for SearchOptions {
         SearchOptions {
             show_hidden: false,
             max_hits: 5000,
+            contents: false,
         }
     }
 }
@@ -94,6 +103,29 @@ fn hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
+/// The first line of a small text file containing `needle` (already lowercase).
+fn first_line_with(path: &Path, needle: &str) -> Option<(usize, String)> {
+    use std::io::Read;
+    let f = fs::File::open(path).ok()?;
+    let meta = f.metadata().ok()?;
+    if !meta.is_file() || meta.len() > CONTENT_MAX_BYTES {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(meta.len() as usize);
+    f.take(CONTENT_MAX_BYTES).read_to_end(&mut buf).ok()?;
+    // Binary files (a NUL early on) are skipped, as are ones that are not UTF-8 text.
+    if buf[..buf.len().min(8192)].contains(&0) {
+        return None;
+    }
+    let text = std::str::from_utf8(&buf).ok()?;
+    text.lines().enumerate().find_map(|(i, l)| {
+        l.to_lowercase().contains(needle).then(|| {
+            let t: String = l.trim().chars().take(160).collect();
+            (i + 1, t)
+        })
+    })
+}
+
 /// Breadth-first, so shallow matches arrive first. `emit` gets batches of hits.
 pub fn search(
     root: &Path,
@@ -106,6 +138,7 @@ pub fn search(
     let Some(m) = Matcher::new(query) else {
         return end;
     };
+    let needle = query.trim().to_lowercase();
     let mut queue = VecDeque::from([root.to_path_buf()]);
     let mut batch: Vec<Hit> = Vec::new();
     let mut total = 0usize;
@@ -128,7 +161,16 @@ pub fn search(
             // `file_type` does not follow links, so a link to a folder is a hit but not descended.
             let Ok(ft) = entry.file_type() else { continue };
             let is_dir = ft.is_dir();
-            if m.is_match(&name) {
+            let mut line = None;
+            let matched = if opts.contents {
+                !is_dir && {
+                    line = first_line_with(&entry.path(), &needle);
+                    line.is_some()
+                }
+            } else {
+                m.is_match(&name)
+            };
+            if matched {
                 if total >= opts.max_hits {
                     end.truncated = true;
                     break 'walk;
@@ -137,6 +179,7 @@ pub fn search(
                 batch.push(Hit {
                     path: entry.path(),
                     is_dir,
+                    line,
                 });
                 if batch.len() >= 50 {
                     emit(std::mem::take(&mut batch));
@@ -293,5 +336,23 @@ mod tests {
         let (hits, end) = run(&d, "notes", &SearchOptions::default());
         assert_eq!(hits.len(), 1, "the loop is not walked");
         assert!(end.scanned < 100);
+    }
+
+    #[test]
+    fn content_search_finds_text_skips_binary_and_big_files_and_reports_the_line() {
+        let d = tree("content");
+        fs::write(d.join("a/code.rs"), "fn main() {\n    let NeedLe = 1;\n}\n").unwrap();
+        fs::write(d.join("bin.dat"), b"needle\0\0\0").unwrap();
+        fs::write(d.join("big.txt"), "needle ".repeat(400_000)).unwrap();
+        let o = SearchOptions {
+            contents: true,
+            ..Default::default()
+        };
+        let (hits, _) = run(&d, "needle", &o);
+        assert_eq!(rel(&d, &hits), ["a/code.rs"]);
+        assert_eq!(hits[0].line, Some((2, "let NeedLe = 1;".to_string())));
+        // Names do not matter in this mode, and an empty query finds nothing.
+        assert!(run(&d, "report", &o).0.is_empty());
+        assert!(run(&d, "  ", &o).0.is_empty());
     }
 }

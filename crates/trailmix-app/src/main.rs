@@ -1435,6 +1435,23 @@ mod tests {
         assert_eq!(saved.split_ratio, 0.3);
     }
 
+    #[test]
+    fn searching_in_files_lists_matching_files_with_the_line() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("dst/notes.txt"), "one\ntwo needle here\n").unwrap();
+        rt.state.begin_search();
+        rt.state.set_search_contents(true);
+        rt.state.search.as_mut().unwrap().query = rune::TextEdit::new("needle");
+        rt.state.sync_overlays();
+        wait_search(&mut rt);
+        let f = rt.state.search.as_ref().unwrap();
+        assert!(f.contents && f.deep);
+        assert_eq!(f.hits.len(), 1, "{:?}", f.hits);
+        assert_eq!(f.hits[0].line.as_ref().unwrap().0, 2);
+        // The folder list itself is not narrowed by the query in this mode.
+        assert_eq!(rt.state.explorer.active().filter, "");
+    }
+
     // ---- preview pane
 
     #[test]
@@ -1580,6 +1597,7 @@ mod tests {
             vec![trailmix_core::search::Hit {
                 path: work.join("dst/zzz.txt"),
                 is_dir: false,
+                line: None,
             }],
         );
         wait_search(&mut rt);

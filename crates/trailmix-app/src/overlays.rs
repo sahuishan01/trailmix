@@ -459,6 +459,10 @@ pub fn search_bar(s: &App) -> El {
                 move |s| s.set_search_deep(!deep)
             },
         ))
+        .child(chip(k, "search-contents".into(), "In files", f.contents, {
+            let on = f.contents;
+            move |s| s.set_search_contents(!on)
+        }))
         .child(text(status).color(c(&k.text_muted)))
         .child(chip(k, "search-close".into(), "Close", false, |s| {
             s.close_search()
@@ -487,24 +491,28 @@ pub fn search_results(s: &App) -> El {
             .and_then(|p| p.strip_prefix(&f.root).ok())
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        list = list.child(
-            row()
-                .key(format!("hit-{i}"))
-                .role("option")
-                .label(name.clone())
-                .w_full()
-                .h(HIT_ROW)
-                .px(10.0)
-                .gap(10.0)
-                .radius(5.0)
-                .items_center()
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut App| s.open_hit(i))
-                .child(text(if h.is_dir { "▸" } else { " " }).color(c(&k.accent)))
-                .child(text(name).color(c(&k.text)))
-                .child(text(place).color(c(&k.text_muted))),
-        );
+        list =
+            list.child(
+                row()
+                    .key(format!("hit-{i}"))
+                    .role("option")
+                    .label(name.clone())
+                    .w_full()
+                    .h(HIT_ROW)
+                    .px(10.0)
+                    .gap(10.0)
+                    .radius(5.0)
+                    .items_center()
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.open_hit(i))
+                    .child(text(if h.is_dir { "▸" } else { " " }).color(c(&k.accent)))
+                    .child(text(name).color(c(&k.text)))
+                    .child(text(place).color(c(&k.text_muted)))
+                    .children(h.line.as_ref().map(|(n, l)| {
+                        text(format!("{n}: {l}")).color(c(&k.text_muted)).truncate()
+                    })),
+            );
     }
     col()
         .key("search-results")

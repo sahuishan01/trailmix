@@ -16,6 +16,8 @@ pub struct SearchUi {
     pub query: TextEdit,
     /// Search below this folder too.
     pub deep: bool,
+    /// Look inside files instead of at names (implies `deep`).
+    pub contents: bool,
     pub(crate) token: u64,
     cancel: Arc<AtomicBool>,
     pub hits: Vec<Hit>,
@@ -40,6 +42,7 @@ impl App {
             self.search = Some(SearchUi {
                 query: TextEdit::new(""),
                 deep: false,
+                contents: false,
                 token: 0,
                 cancel: Arc::new(AtomicBool::new(false)),
                 hits: Vec::new(),
@@ -66,6 +69,15 @@ impl App {
         self.sync_search();
     }
 
+    pub fn set_search_contents(&mut self, on: bool) {
+        if let Some(s) = self.search.as_mut() {
+            s.contents = on;
+            s.deep = s.deep || on;
+            s.applied = "\u{0}force".into();
+        }
+        self.sync_search();
+    }
+
     /// Brings the filter and the walk in line with what is typed. Called every frame.
     pub fn sync_search(&mut self) -> bool {
         let Some(s) = self.search.as_mut() else {
@@ -85,13 +97,18 @@ impl App {
             s.end = None;
         }
         s.applied = typed.clone();
-        let (deep, token) = (s.deep, s.token + 1);
+        let (deep, token, contents) = (s.deep, s.token + 1, s.contents);
         s.token = token;
         s.stop();
         s.hits.clear();
         s.end = None;
         // The folder view always filters by the same text, so the list narrows at once.
-        self.dispatch(Command::SetFilter(typed.clone()));
+        // (Content search leaves the list alone: names are not what is being matched.)
+        self.dispatch(Command::SetFilter(if contents {
+            String::new()
+        } else {
+            typed.clone()
+        }));
         if !deep || typed.trim().is_empty() {
             return true;
         }
@@ -109,6 +126,7 @@ impl App {
         let spawned = rune::task::spawn("trailmix-search", move || {
             let opts = SearchOptions {
                 show_hidden,
+                contents,
                 ..Default::default()
             };
             let end = search(&here, &typed, &opts, &cancel, &mut |hits| {
