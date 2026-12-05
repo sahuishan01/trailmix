@@ -635,10 +635,29 @@ mod tests {
     }
 
     #[test]
-    fn the_toolbar_plus_button_opens_the_folder_menu() {
-        let (mut rt, _work) = ops_runtime();
-        click(&mut rt, "new");
-        assert!(rt.find("menu-newfile").is_some() && rt.find("menu-newfolder").is_some());
+    fn a_full_folder_can_still_be_right_clicked_in_the_side_gutter() {
+        let (mut rt, work) = ops_runtime();
+        for i in 0..40 {
+            std::fs::write(work.join(format!("f{i:02}.txt")), "x").unwrap();
+        }
+        rt.state.dispatch(Command::Refresh);
+        idle(&mut rt);
+        let (gx, gy) = rt.find("gutter").expect("gutter strip");
+        rt.secondary_down(gx, gy);
+        rt.secondary_up(gx, gy);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.menu.is_some(), "folder menu opens from the gutter");
+        assert!(rt.find("menu-newfile").is_some());
+        // A row's own menu is unchanged.
+        rt.state.close_menu();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let key = format!("{:x}", entry_id(&rt, "f00.txt").0);
+        let (x, y) = rt.find(&key).expect("row");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("menu-open").is_some() && rt.find("menu-newfile").is_none());
     }
 
     #[test]

@@ -140,10 +140,6 @@ fn toolbar(s: &App) -> El {
         .child(button(k, "refresh", "↻", true, |s| {
             s.dispatch(Command::Refresh)
         }))
-        .child(button(k, "new", "＋", true, |s| {
-            // Same menu as right-clicking empty space, dropped under the button.
-            s.open_menu(150.0, 78.0, Target::Background)
-        }))
         .child(address(s))
         .child(button(k, "split", "◫", true, |s| {
             s.dispatch(Command::ToggleSplit)
@@ -348,6 +344,8 @@ fn header(s: &App, passive: bool) -> El {
         ))
 }
 
+const GUTTER_W: f32 = 14.0;
+
 fn list(s: &App, passive: bool) -> El {
     let k = &s.theme.tokens;
     let t = tab_for(s, passive);
@@ -364,7 +362,8 @@ fn list(s: &App, passive: bool) -> El {
     } else {
         col()
             .key(pk(s, passive, "rows"))
-            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
             .growth(GrowthSpec::default())
             .virtual_rows(
                 t.display_len() + 1, // one blank row at the end: always somewhere to right-click
@@ -405,7 +404,14 @@ fn list(s: &App, passive: bool) -> El {
             let mv = tx.drop_operation() == Some(rune::DragOperation::Move);
             s.drop_into(dest, files, mv);
         })
-        .child(body)
+        .child(
+            // The strip on the right belongs to no row, so a full folder still has somewhere to
+            // right-click for the folder menu (New file, Paste, …).
+            row()
+                .w_full()
+                .child(body.grow(1.0).min_w(0.0))
+                .child(el().key(pk(s, passive, "gutter")).w(GUTTER_W)),
+        )
 }
 
 /// A heading above a group of entries.
