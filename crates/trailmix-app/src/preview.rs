@@ -62,6 +62,15 @@ impl App {
         true
     }
 
+    /// Width the preview pane (and its divider) takes from the window, 0 when off.
+    pub fn preview_extent(&self) -> f32 {
+        if self.settings.show_preview {
+            self.settings.preview_width.clamp(MIN_W, MAX_W) + 6.0
+        } else {
+            0.0
+        }
+    }
+
     pub fn set_preview(&mut self, on: bool) {
         self.settings.show_preview = on;
         if !on {

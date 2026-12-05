@@ -128,6 +128,8 @@ pub struct App {
     /// The preview pane's current subject, once something is selected and the pane is on.
     pub(crate) preview: Option<crate::preview::PreviewState>,
     pub(crate) preview_token: u64,
+    /// Share of the list area the left pane takes in split view.
+    pub split_ratio: f32,
     /// Decodes images for the preview pane; set once the window can be woken.
     pub(crate) images: Option<rune::ImageCache>,
     props_token: u64,
@@ -221,6 +223,7 @@ impl App {
             props: None,
             preview: None,
             preview_token: 0,
+            split_ratio: 0.5,
             images: None,
             props_token: 0,
             clipboard_out: None,

@@ -30,6 +30,8 @@ pub enum Command {
     SortBy(SortKey),
     /// Show the entries under headings.
     SetGroup(trailmix_core::group::GroupBy),
+    /// Folds or unfolds the group with this heading.
+    ToggleGroup(String),
     ToggleHidden,
     SetFilter(String),
     /// Remember the selection for a later `Paste`.
@@ -102,6 +104,7 @@ impl Command {
             Command::Select(_) => "explorer.select",
             Command::SortBy(_) => "explorer.sort_by",
             Command::SetGroup(_) => "explorer.group",
+            Command::ToggleGroup(_) => "explorer.toggle_group",
             Command::ToggleHidden => "explorer.toggle_hidden",
             Command::SetFilter(_) => "explorer.filter",
             Command::Copy => "explorer.copy",
@@ -193,6 +196,8 @@ pub struct Tab {
     pub group: trailmix_core::group::GroupBy,
     /// Where each heading goes; empty when not grouping. See `display_row`.
     groups: Vec<GroupHeader>,
+    /// Headings of the groups folded shut (their entries are left out of the view).
+    collapsed: HashSet<String>,
     pub filter: String,
     pub show_hidden: bool,
     /// Incremented per listing request; chunks from older requests are dropped.
@@ -214,11 +219,16 @@ struct GroupHeader {
     at: usize,
     label: String,
     count: usize,
+    collapsed: bool,
 }
 
 /// One line of the list as drawn: a group heading or an entry.
 pub enum Row<'a> {
-    Header { label: &'a str, count: usize },
+    Header {
+        label: &'a str,
+        count: usize,
+        collapsed: bool,
+    },
     Entry(&'a Entry),
 }
 
@@ -236,6 +246,7 @@ impl Tab {
             sort: SortSpec::default(),
             group: Default::default(),
             groups: Vec::new(),
+            collapsed: HashSet::new(),
             filter: String::new(),
             show_hidden,
             generation: 0,
@@ -281,6 +292,7 @@ impl Tab {
                 return Some(Row::Header {
                     label: &g.label,
                     count: g.count,
+                    collapsed: g.collapsed,
                 });
             }
         }
@@ -332,20 +344,24 @@ impl Tab {
                 a.0.cmp(&b.0)
                     .then_with(|| compare_entries(&entries[a.2], &entries[b.2], spec))
             });
-            for (n, (_, label, _)) in keyed.iter().enumerate() {
-                match self.groups.last_mut() {
-                    Some(g) if g.label == *label => g.count += 1,
-                    _ => {
-                        let at = n + self.groups.len();
-                        self.groups.push(GroupHeader {
-                            at,
-                            label: label.clone(),
-                            count: 1,
-                        });
-                    }
+            let mut shown: Vec<usize> = Vec::with_capacity(keyed.len());
+            for (_, label, i) in keyed {
+                if self.groups.last().is_none_or(|g| g.label != label) {
+                    let at = shown.len() + self.groups.len();
+                    self.groups.push(GroupHeader {
+                        at,
+                        collapsed: self.collapsed.contains(&label),
+                        label,
+                        count: 0,
+                    });
+                }
+                let g = self.groups.last_mut().expect("just pushed");
+                g.count += 1;
+                if !g.collapsed {
+                    shown.push(i);
                 }
             }
-            view = keyed.into_iter().map(|(_, _, i)| i).collect();
+            view = shown;
         }
         self.view = view;
         self.built_len = self.entries.len();
@@ -707,6 +723,15 @@ impl Explorer {
             Command::SetGroup(g) => {
                 let t = self.active_mut();
                 t.group = g;
+                t.collapsed.clear();
+                t.rebuild_view();
+                vec![]
+            }
+            Command::ToggleGroup(label) => {
+                let t = self.active_mut();
+                if !t.collapsed.remove(&label) {
+                    t.collapsed.insert(label);
+                }
                 t.rebuild_view();
                 vec![]
             }

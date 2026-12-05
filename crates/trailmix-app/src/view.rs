@@ -64,7 +64,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .min_w(0.0)
                         .min_h(0.0)
                         .child(unsplit_header(s))
-                        .child(panes(s)),
+                        .child(panes(s, window.0 - s.preview_extent())),
                 )
                 .child(crate::preview::pane(s, cx)),
         )
@@ -283,7 +283,7 @@ fn unsplit_header(s: &App) -> El {
 }
 
 /// One pane, or two side by side when split.
-fn panes(s: &App) -> El {
+fn panes(s: &App, avail: f32) -> El {
     let k = &s.theme.tokens;
     if s.explorer.partner().is_none() {
         return list(s, false);
@@ -291,11 +291,17 @@ fn panes(s: &App) -> El {
     // Panes keep their screen positions when focus moves: the one whose tab comes first stays
     // on the left, whichever of the two is focused.
     let left_is_partner = s.explorer.partner_index() < Some(s.explorer.active_index());
+    let ratio = s.split_ratio.clamp(0.15, 0.85);
     let one = |passive: bool| {
         let focused = !passive;
+        let share = if passive == left_is_partner {
+            ratio
+        } else {
+            1.0 - ratio
+        };
         col()
             .key(pk(s, passive, "pane"))
-            .grow(1.0)
+            .grow(share * 2.0)
             .min_w(0.0)
             .min_h(0.0)
             .child(
@@ -323,7 +329,22 @@ fn panes(s: &App) -> El {
         .grow(1.0)
         .min_h(0.0)
         .child(one(left_is_partner))
-        .child(el().w(1.0).h_full().fill(c(&k.border)))
+        .child(
+            el().key("split-divider")
+                .role("separator")
+                .label("Resize panes")
+                .w(7.0)
+                .h_full()
+                .cursor(Cursor::ResizeColumn)
+                .center()
+                .on_drag(
+                    move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| match d.phase {
+                        rune::Phase::Down => d.data = s.split_ratio,
+                        _ => s.split_ratio = (d.data + d.dx / avail.max(100.0)).clamp(0.15, 0.85),
+                    },
+                )
+                .child(el().w(1.0).h_full().fill(c(&k.border))),
+        )
         .child(one(!left_is_partner))
 }
 
@@ -409,9 +430,11 @@ fn list(s: &App, passive: bool) -> El {
                 },
                 move |s: &App, i| match tab_for(s, passive).display_row(i) {
                     Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e, passive),
-                    Some(trailmix_explorer::Row::Header { label, count }) => {
-                        group_row(s, label, count)
-                    }
+                    Some(trailmix_explorer::Row::Header {
+                        label,
+                        count,
+                        collapsed,
+                    }) => group_row(s, label, count, collapsed, passive),
                     None => el().w_full().h(ROW_H),
                 },
             )
@@ -512,8 +535,9 @@ fn scrollbar(s: &App, list_key: String, pos: [f32; 3]) -> El {
 }
 
 /// A heading above a group of entries.
-fn group_row(s: &App, label: &str, count: usize) -> El {
+fn group_row(s: &App, label: &str, count: usize, collapsed: bool, passive: bool) -> El {
     let k = &s.theme.tokens;
+    let name = label.to_string();
     row()
         .key(format!("group-row-{label}"))
         .role("heading")
@@ -523,6 +547,13 @@ fn group_row(s: &App, label: &str, count: usize) -> El {
         .px(8.0)
         .gap(8.0)
         .items_end()
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .on_press(move |s: &mut App| {
+            focus_pane(s, passive);
+            s.dispatch(Command::ToggleGroup(name.clone()))
+        })
+        .child(text(if collapsed { "▸" } else { "▾" }).color(c(&k.text_muted)))
         .child(text(label.to_string()).color(c(&k.accent)))
         .child(text(format!("{count}")).color(c(&k.text_muted)))
 }

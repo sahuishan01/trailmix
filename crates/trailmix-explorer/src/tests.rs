@@ -674,7 +674,7 @@ mod group_tests {
         let t = ex.active();
         (0..t.display_len())
             .map(|d| match t.display_row(d).expect("a row") {
-                Row::Header { label, count } => format!("## {label} ({count})"),
+                Row::Header { label, count, .. } => format!("## {label} ({count})"),
                 Row::Entry(e) => e.name.clone(),
             })
             .collect()
@@ -721,6 +721,28 @@ mod group_tests {
         ex.update(Command::SortBy(SortKey::Name));
         assert_eq!(drawn(&ex)[0], "## Folders (2)");
         assert_eq!(drawn(&ex)[1], "docs");
+    }
+
+    #[test]
+    fn a_folded_group_hides_its_entries_but_keeps_its_count_and_skips_navigation() {
+        let mut ex = mixed();
+        ex.update(Command::SetGroup(GroupBy::Kind));
+        ex.update(Command::Select(Select::Only(id("b.png"))));
+        ex.update(Command::ToggleGroup("Images".into()));
+        let d = drawn(&ex);
+        assert!(d.contains(&"## Images (2)".to_string()));
+        assert!(!d.contains(&"b.png".to_string()) && d.contains(&"notes.txt".to_string()));
+        assert!(
+            ex.active().selection.is_empty(),
+            "hidden entries are deselected"
+        );
+        ex.update(Command::ToggleGroup("Images".into()));
+        assert!(drawn(&ex).contains(&"b.png".to_string()));
+        // Changing the grouping forgets what was folded.
+        ex.update(Command::ToggleGroup("Images".into()));
+        ex.update(Command::SetGroup(GroupBy::Name));
+        ex.update(Command::SetGroup(GroupBy::Kind));
+        assert!(drawn(&ex).contains(&"b.png".to_string()));
     }
 
     #[test]

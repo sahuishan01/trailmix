@@ -1971,6 +1971,25 @@ mod tests {
     }
 
     #[test]
+    fn dragging_the_split_divider_resizes_the_panes() {
+        let (mut rt, _work) = split_with_dst_on_the_left();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (x, y) = rt.find("split-divider").expect("divider");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 150.0, y);
+        rt.pointer_up(x + 150.0, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.split_ratio > 0.6, "{}", rt.state.split_ratio);
+        let (x2, _) = rt.find("split-divider").unwrap();
+        assert!(x2 > x + 100.0, "the divider moved: {x} -> {x2}");
+    }
+
+    #[test]
     fn right_clicking_empty_space_opens_the_folder_menu() {
         let (mut rt, _work) = ops_runtime();
         // Well below the two files, and (in an empty folder) anywhere in the list.
