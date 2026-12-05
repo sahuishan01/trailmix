@@ -1612,14 +1612,21 @@ mod tests {
         rt.state.open_settings();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
+        // Blur exists on Windows and Linux; elsewhere nothing can be chosen.
+        let blur_ok = trailmix_material::support(rt.state.os, trailmix_material::Kind::Blur)
+            != trailmix_material::Support::No;
         click(&mut rt, "material-blur");
-        assert_eq!(rt.state.settings.window_material, "blur");
-        assert_eq!(
-            Settings::load(&rt.state.config_path)
-                .settings()
-                .window_material,
-            "blur"
-        );
+        if blur_ok {
+            assert_eq!(rt.state.settings.window_material, "blur");
+            assert_eq!(
+                Settings::load(&rt.state.config_path)
+                    .settings()
+                    .window_material,
+                "blur"
+            );
+        } else {
+            assert_eq!(rt.state.settings.window_material, "none");
+        }
         // A material this system lacks cannot be chosen.
         #[cfg(target_os = "linux")]
         {
@@ -1627,7 +1634,7 @@ mod tests {
             assert_eq!(rt.state.settings.window_material, "blur");
         }
         // Choosing one queues the backdrop for the window and asks for no restart.
-        assert!(rt.state.pending_backdrop.is_some());
+        assert_eq!(rt.state.pending_backdrop.is_some(), blur_ok);
         assert!(
             !glass::material_of(trailmix_material::Kind::parse("typo")).is_active(),
             "unknown names are plain windows"

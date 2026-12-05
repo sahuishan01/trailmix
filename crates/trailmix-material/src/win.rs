@@ -239,14 +239,17 @@ mod imp {
         unsafe { CallWindowProcW(PREV_PROC.load(Ordering::Acquire), hwnd, msg, w, l) }
     }
 
+    type WndProc = unsafe extern "system" fn(isize, u32, usize, isize) -> isize;
+
     pub fn attach(hwnd: isize) {
+        let wndproc: WndProc = proc;
         let mut st = lock();
         if st.hwnd == hwnd {
             return;
         }
         st.hwnd = hwnd;
         // SAFETY: subclassing our own window from its UI thread; `proc` matches WNDPROC.
-        let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as usize as isize) };
+        let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc as usize as isize) };
         PREV_PROC.store(prev, Ordering::Release);
         draw(&mut st);
     }
