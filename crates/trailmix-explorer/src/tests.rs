@@ -766,3 +766,68 @@ mod group_tests {
         assert_eq!(n, 6 + ex.active().group_headings());
     }
 }
+
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn splitting_adds_a_partner_pane_and_unsplitting_removes_it() {
+        let mut ex = loaded(vec![file("a")]);
+        assert!(ex.partner().is_none());
+        ex.update(Command::ToggleSplit);
+        assert_eq!(ex.partner().unwrap().path(), ex.active().path());
+        assert_eq!(ex.active_index(), 0, "focus stays on the original pane");
+        ex.update(Command::ToggleSplit);
+        assert!(ex.partner().is_none());
+    }
+
+    #[test]
+    fn swap_pane_trades_focus_and_back() {
+        let mut ex = loaded(vec![file("a")]);
+        ex.update(Command::ToggleSplit);
+        let (a, b) = (ex.active().id, ex.partner().unwrap().id);
+        ex.update(Command::SwapPane);
+        assert_eq!((ex.active().id, ex.partner().unwrap().id), (b, a));
+        ex.update(Command::SwapPane);
+        assert_eq!(ex.active().id, a);
+    }
+
+    #[test]
+    fn copy_and_move_to_other_target_the_other_panes_folder() {
+        let mut ex = loaded(vec![file("a")]);
+        ex.update(Command::ToggleSplit); // partner stays at /r
+        let fx = ex.update(Command::Navigate("/elsewhere".into()));
+        let (tab, g) = gen_of(&fx);
+        let e = {
+            let mut e = file("x");
+            e.path = PathBuf::from("/elsewhere/x");
+            e.id = EntryId::of(&e.path);
+            e
+        };
+        ex.apply_listing(tab, g, vec![e], true, true);
+        ex.update(Command::Select(Select::All));
+        for (cmd, cut) in [(Command::CopyToOther, false), (Command::MoveToOther, true)] {
+            let fx = ex.update(cmd);
+            assert_eq!(
+                fx,
+                vec![Effect::Paste {
+                    sources: vec![PathBuf::from("/elsewhere/x")],
+                    dest: PathBuf::from("/r"),
+                    cut
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn copy_needs_a_split_a_selection_and_a_different_folder() {
+        let mut ex = loaded(vec![file("a")]);
+        ex.update(Command::Select(Select::All));
+        assert!(ex.update(Command::CopyToOther).is_empty(), "not split");
+        ex.update(Command::ToggleSplit);
+        assert!(
+            ex.update(Command::CopyToOther).is_empty(),
+            "same folder in both panes"
+        );
+    }
+}

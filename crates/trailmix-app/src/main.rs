@@ -211,6 +211,13 @@ fn main() {
                 s.show_sync(app::demo_dir());
                 s.run_command("view.group_kind");
             }),
+            ("split", |s| {
+                s.theme = trailmix_theme::Theme::midnight();
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                s.run_command("view.split");
+                s.dispatch(Command::Navigate(d.join("src")));
+            }),
             ("demo-sand", |s| {
                 s.theme = trailmix_theme::Theme::sand();
                 let d = app::demo_dir();
@@ -511,6 +518,14 @@ mod tests {
         idle(&mut rt);
         rt.state.dispatch(Command::Paste);
         idle(&mut rt);
+        eprintln!(
+            "DBG {:?} {:?} {:?} {:?} {:?}",
+            rt.find("conflict"),
+            rt.find("sort-name"),
+            rt.find("cf-cancel"),
+            rt.find("toolbar"),
+            rt.find("split")
+        );
         click(&mut rt, "cf-cancel");
         idle(&mut rt);
         assert_eq!(
@@ -1443,6 +1458,61 @@ mod tests {
         rt.state.menu_open_with(None);
         assert!(rt.state.menu.is_none());
         assert_eq!(rt.state.info.as_deref(), Some("Opening the app chooser…"));
+    }
+
+    fn split_with_dst_on_the_left() -> (Runtime<App>, std::path::PathBuf) {
+        let (mut rt, work) = ops_runtime();
+        rt.state.run_command("view.split");
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        for _ in 0..200 {
+            rt.state.drain();
+            if rt.state.explorer.partner().is_some_and(|p| !p.loading) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        (rt, work)
+    }
+
+    #[test]
+    fn a_split_draws_two_panes_and_clicking_the_other_one_focuses_it() {
+        let (mut rt, work) = split_with_dst_on_the_left();
+        assert!(rt.find("p-pane").is_some(), "second pane is drawn");
+        // The other pane (the original folder) lists a.txt; click it.
+        let key = format!("p-{:x}", trailmix_core::EntryId::of(&work.join("a.txt")).0);
+        let (x, y) = rt.find(&key).expect("a.txt in the other pane");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.explorer.active().path(), work.as_path());
+        assert_eq!(
+            rt.state.explorer.active().selected_paths(),
+            vec![work.join("a.txt")]
+        );
+        assert_eq!(
+            rt.state.explorer.partner().unwrap().path(),
+            work.join("dst")
+        );
+    }
+
+    #[test]
+    fn copy_to_the_other_pane_lands_in_its_folder_and_move_removes_the_source() {
+        let (mut rt, work) = split_with_dst_on_the_left();
+        rt.state.run_command("pane.swap"); // focus the pane showing `work`
+        pick(&mut rt, &["a.txt"]);
+        rt.state.run_command("pane.copy_other");
+        idle(&mut rt);
+        assert!(work.join("dst").join("a.txt").exists());
+        assert!(work.join("a.txt").exists());
+        pick(&mut rt, &["b.txt"]);
+        rt.state.run_command("pane.move_other");
+        idle(&mut rt);
+        assert!(work.join("dst").join("b.txt").exists());
+        assert!(!work.join("b.txt").exists());
     }
 
     #[test]

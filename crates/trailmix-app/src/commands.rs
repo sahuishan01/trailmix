@@ -129,6 +129,10 @@ impl App {
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
             "view.sort_size" => self.dispatch(C::SortBy(SortKey::Size)),
             "view.sort_modified" => self.dispatch(C::SortBy(SortKey::Modified)),
+            "view.split" => self.dispatch(C::ToggleSplit),
+            "pane.swap" => self.dispatch(C::SwapPane),
+            "pane.copy_other" => self.dispatch(C::CopyToOther),
+            "pane.move_other" => self.dispatch(C::MoveToOther),
             "view.group_next" => {
                 let next = self.explorer.active().group.next();
                 self.dispatch(C::SetGroup(next));

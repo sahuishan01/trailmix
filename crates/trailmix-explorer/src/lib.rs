@@ -59,6 +59,13 @@ pub enum Command {
     Extract,
     /// Show details for the selection (or this folder).
     Properties,
+    /// Turn the second pane on (a copy of this tab) or off.
+    ToggleSplit,
+    /// Move focus to the other pane.
+    SwapPane,
+    /// Copy or move the selection into the other pane's folder.
+    CopyToOther,
+    MoveToOther,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +118,10 @@ impl Command {
             Command::Compress => "explorer.compress",
             Command::Extract => "explorer.extract",
             Command::Properties => "explorer.properties",
+            Command::ToggleSplit => "explorer.toggle_split",
+            Command::SwapPane => "explorer.swap_pane",
+            Command::CopyToOther => "explorer.copy_to_other",
+            Command::MoveToOther => "explorer.move_to_other",
         }
     }
 }
@@ -471,6 +482,8 @@ pub struct Explorer {
     tabs: Vec<Tab>,
     active: usize,
     next_id: u32,
+    /// The tab shown in the second pane, if split.
+    partner: Option<TabId>,
 }
 
 impl Explorer {
@@ -481,6 +494,7 @@ impl Explorer {
             tabs: vec![],
             active: 0,
             next_id: 0,
+            partner: None,
         };
         let fx = ex.open_tab(start, show_hidden);
         (ex, fx)
@@ -501,6 +515,18 @@ impl Explorer {
     }
     pub fn active_index(&self) -> usize {
         self.active
+    }
+    /// The other pane's tab, when split.
+    pub fn partner(&self) -> Option<&Tab> {
+        let id = self.partner?;
+        self.tabs
+            .iter()
+            .find(|t| t.id == id)
+            .filter(|t| t.id != self.active().id)
+    }
+    pub fn partner_index(&self) -> Option<usize> {
+        let p = self.partner()?.id;
+        self.tabs.iter().position(|t| t.id == p)
     }
     pub fn active(&self) -> &Tab {
         &self.tabs[self.active]
@@ -547,6 +573,42 @@ impl Explorer {
                     self.active = self.active.min(self.tabs.len() - 1);
                 }
                 vec![]
+            }
+            Command::ToggleSplit => {
+                if self.partner().is_some() {
+                    self.partner = None;
+                    return vec![];
+                }
+                let (path, hidden) = (
+                    self.active().path().to_path_buf(),
+                    self.active().show_hidden,
+                );
+                let keep = self.active;
+                let fx = self.open_tab(path, hidden);
+                self.partner = Some(self.tabs.last().expect("just opened").id);
+                self.active = keep;
+                fx
+            }
+            Command::SwapPane => {
+                if let Some(i) = self.partner_index() {
+                    self.partner = Some(self.active().id);
+                    self.active = i;
+                }
+                vec![]
+            }
+            Command::CopyToOther | Command::MoveToOther => {
+                let Some(dest) = self.partner().map(|t| t.path().to_path_buf()) else {
+                    return vec![];
+                };
+                let sources = self.active().selected_paths();
+                if sources.is_empty() || dest == self.active().path() {
+                    return vec![];
+                }
+                vec![Effect::Paste {
+                    sources,
+                    dest,
+                    cut: matches!(cmd, Command::MoveToOther),
+                }]
             }
             Command::NextTab => {
                 self.active = (self.active + 1) % self.tabs.len();

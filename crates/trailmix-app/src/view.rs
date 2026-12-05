@@ -36,10 +36,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(toolbar(s))
         .child(crate::overlays::search_bar(s))
         .child(crate::overlays::search_results(s))
-        .child(header(s))
+        .child(unsplit_header(s))
         .child(conflict_banner(s))
         .child(properties_panel(s))
-        .child(list(s))
+        .child(panes(s))
         .child(job_panel(s))
         .child(status_bar(s))
         .child(context_menu(s, window))
@@ -79,11 +79,10 @@ fn tab_bar(s: &App) -> El {
         .items_center();
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
-        let title = t
-            .path()
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| t.path().to_string_lossy().into_owned());
+        if ex.partner_index() == Some(i) {
+            continue; // shown as the second pane instead
+        }
+        let title = pane_title(t);
         let id = t.id;
         bar = bar.child(
             el().key(format!("tab-{}", id.0))
@@ -142,6 +141,9 @@ fn toolbar(s: &App) -> El {
             s.dispatch(Command::Refresh)
         }))
         .child(address(s))
+        .child(button(k, "split", "◫", true, |s| {
+            s.dispatch(Command::ToggleSplit)
+        }))
 }
 
 /// Clickable breadcrumb; clicking the empty space after it (or Ctrl+L) edits the path as text.
@@ -207,8 +209,90 @@ fn address(s: &App) -> El {
     )
 }
 
-fn sort_arrow(s: &App, key: SortKey) -> &'static str {
-    let sort = s.explorer.active().sort;
+/// The tab a pane shows: the focused one, or (passive) the other half of the split.
+fn tab_for(s: &App, passive: bool) -> &trailmix_explorer::Tab {
+    if passive {
+        s.explorer.partner().unwrap_or_else(|| s.explorer.active())
+    } else {
+        s.explorer.active()
+    }
+}
+
+/// Clicking in the other pane first moves focus there, so every command then acts on it.
+fn focus_pane(s: &mut App, passive: bool) {
+    if passive {
+        s.dispatch(Command::SwapPane);
+    }
+}
+
+fn pane_title(t: &trailmix_explorer::Tab) -> String {
+    t.path()
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| t.path().to_string_lossy().into_owned())
+}
+
+fn pk(passive: bool, key: &str) -> String {
+    if passive {
+        format!("p-{key}")
+    } else {
+        key.to_string()
+    }
+}
+
+/// The column header when there is a single pane (split panes carry their own).
+fn unsplit_header(s: &App) -> El {
+    if s.explorer.partner().is_none() {
+        header(s, false)
+    } else {
+        el().key("no-header")
+    }
+}
+
+/// One pane, or two side by side when split.
+fn panes(s: &App) -> El {
+    let k = &s.theme.tokens;
+    if s.explorer.partner().is_none() {
+        return list(s, false);
+    }
+    let one = |passive: bool| {
+        let focused = !passive;
+        col()
+            .key(pk(passive, "pane"))
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(24.0)
+                    .px(8.0)
+                    .items_center()
+                    .fill(if focused {
+                        c(&k.surface_hover)
+                    } else {
+                        c(&k.surface)
+                    })
+                    .child(text(pane_title(tab_for(s, passive))).color(if focused {
+                        c(&k.accent)
+                    } else {
+                        c(&k.text_muted)
+                    })),
+            )
+            .child(header(s, passive))
+            .child(list(s, passive))
+    };
+    row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(one(false))
+        .child(el().w(1.0).h_full().fill(c(&k.border)))
+        .child(one(true))
+}
+
+fn sort_arrow(s: &App, passive: bool, key: SortKey) -> &'static str {
+    let sort = tab_for(s, passive).sort;
     match (sort.key == key, sort.dir) {
         (true, trailmix_core::SortDir::Asc) => " ▲",
         (true, trailmix_core::SortDir::Desc) => " ▼",
@@ -216,11 +300,11 @@ fn sort_arrow(s: &App, key: SortKey) -> &'static str {
     }
 }
 
-fn header(s: &App) -> El {
+fn header(s: &App, passive: bool) -> El {
     let k = &s.theme.tokens;
     let cell = |key: &'static str, label: &str, sk: SortKey, w: Option<f32>| {
         let e = el()
-            .key(format!("sort-{key}"))
+            .key(pk(passive, &format!("sort-{key}")))
             .role("button")
             .label(format!("Sort by {label}"))
             .h_full()
@@ -228,8 +312,11 @@ fn header(s: &App) -> El {
             .items_center()
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .on_press(move |s: &mut App| s.dispatch(Command::SortBy(sk)))
-            .child(text(format!("{label}{}", sort_arrow(s, sk))).color(c(&k.text_muted)));
+            .on_press(move |s: &mut App| {
+                focus_pane(s, passive);
+                s.dispatch(Command::SortBy(sk))
+            })
+            .child(text(format!("{label}{}", sort_arrow(s, passive, sk))).color(c(&k.text_muted)));
         match w {
             Some(w) => e.w(w),
             None => e.grow(1.0),
@@ -250,9 +337,9 @@ fn header(s: &App) -> El {
         ))
 }
 
-fn list(s: &App) -> El {
+fn list(s: &App, passive: bool) -> El {
     let k = &s.theme.tokens;
-    let t = s.explorer.active();
+    let t = tab_for(s, passive);
     let body = if let Some(err) = &t.error {
         col()
             .w_full()
@@ -265,22 +352,24 @@ fn list(s: &App) -> El {
             .child(text("This folder is empty").color(c(&k.text_muted)))
     } else {
         col()
-            .key("rows")
+            .key(pk(passive, "rows"))
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
                 t.display_len(),
                 ROW_H,
                 // Row keys are entry ids, so rows keep their identity when the list is rebuilt.
-                |s: &App, i| match s.explorer.active().display_row(i) {
-                    Some(trailmix_explorer::Row::Entry(e)) => Cow::Owned(format!("{:x}", e.id.0)),
+                move |s: &App, i| match tab_for(s, passive).display_row(i) {
+                    Some(trailmix_explorer::Row::Entry(e)) => {
+                        Cow::Owned(pk(passive, &format!("{:x}", e.id.0)))
+                    }
                     Some(trailmix_explorer::Row::Header { label, .. }) => {
-                        Cow::Owned(format!("group-{label}"))
+                        Cow::Owned(pk(passive, &format!("group-{label}")))
                     }
                     None => Cow::Borrowed(""),
                 },
-                |s: &App, i| match s.explorer.active().display_row(i) {
-                    Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e),
+                move |s: &App, i| match tab_for(s, passive).display_row(i) {
+                    Some(trailmix_explorer::Row::Entry(e)) => file_row(s, e, passive),
                     Some(trailmix_explorer::Row::Header { label, count }) => {
                         group_row(s, label, count)
                     }
@@ -289,14 +378,15 @@ fn list(s: &App) -> El {
             )
     };
     col()
-        .key("list-scroll")
+        .key(pk(passive, "list-scroll"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .on_secondary_press(|s: &mut App, press: PointerPress, _: &mut Tx| {
+        .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
+            focus_pane(s, passive);
             s.open_menu(press.x, press.y, Target::Background)
         })
         .child(body)
@@ -318,9 +408,9 @@ fn group_row(s: &App, label: &str, count: usize) -> El {
         .child(text(format!("{count}")).color(c(&k.text_muted)))
 }
 
-fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
+fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
     let k = &s.theme.tokens;
-    let t = s.explorer.active();
+    let t = tab_for(s, passive);
     let selected = t.selection.contains(&e.id);
     let id = e.id;
     let is_dir = e.kind == EntryKind::Dir;
@@ -336,7 +426,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
     };
     let marker = crate::icons::icon(k, category);
     row()
-        .key(format!("row-{:x}", id.0))
+        .key(pk(passive, &format!("row-{:x}", id.0)))
         .role("row")
         .label(e.name.clone())
         .w_full()
@@ -349,11 +439,16 @@ fn file_row(s: &App, e: &trailmix_core::Entry) -> El {
             Color::TRANSPARENT
         })
         .focusable(true)
-        .on_press(move |s: &mut App| s.dispatch(Command::Select(Select::Only(id))))
+        .on_press(move |s: &mut App| {
+            focus_pane(s, passive);
+            s.dispatch(Command::Select(Select::Only(id)))
+        })
         .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
+            focus_pane(s, passive);
             s.open_menu(press.x, press.y, Target::Entry(id))
         })
         .on_double_press(move |s: &mut App| {
+            focus_pane(s, passive);
             s.dispatch(Command::Select(Select::Only(id)));
             s.dispatch(Command::OpenFocused);
         })
@@ -419,7 +514,9 @@ fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'stat
 
 /// Shown while a copy or move waits for the user to decide about a name clash.
 fn conflict_banner(s: &App) -> El {
-    let Some(cf) = &s.conflict else { return el() };
+    let Some(cf) = &s.conflict else {
+        return el().key("conflict-none");
+    };
     let k = &s.theme.tokens;
     let name = cf
         .existing
@@ -436,6 +533,7 @@ fn conflict_banner(s: &App) -> El {
     };
     col()
         .key("conflict")
+        .shrink_by(0.0)
         .role("alertdialog")
         .label(format!("{name} already exists"))
         .w_full()
@@ -741,7 +839,9 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
 }
 
 fn properties_panel(s: &App) -> El {
-    let Some(p) = &s.props else { return el() };
+    let Some(p) = &s.props else {
+        return el().key("props-none");
+    };
     let k = &s.theme.tokens;
     let d = &p.details;
     let line = |label: &str, value: String| {
