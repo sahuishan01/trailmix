@@ -296,6 +296,7 @@ impl App {
         if let Some(t) = Theme::find_builtin(id) {
             self.settings.theme = t.id.clone();
             self.theme = t;
+            self.apply_icon();
             self.push_theme_to_plugins();
             self.save_settings();
         }

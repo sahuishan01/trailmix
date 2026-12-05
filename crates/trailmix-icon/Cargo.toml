@@ -1,0 +1,8 @@
+[package]
+name = "trailmix-icon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+trailmix-theme.workspace = true

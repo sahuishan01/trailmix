@@ -23,6 +23,7 @@ trailmix-archive = { path = "crates/trailmix-archive" }
 trailmix-open = { path = "crates/trailmix-open" }
 trailmix-plugin = { path = "crates/trailmix-plugin" }
 trailmix-commands = { path = "crates/trailmix-commands" }
+trailmix-icon = { path = "crates/trailmix-icon" }
 
 # Rune requires its forks; every line must use the same URL and rev as the dependency above.
 [patch.crates-io]

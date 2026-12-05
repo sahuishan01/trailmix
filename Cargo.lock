@@ -4276,6 +4276,7 @@ dependencies = [
  "trailmix-commands",
  "trailmix-core",
  "trailmix-explorer",
+ "trailmix-icon",
  "trailmix-open",
  "trailmix-plugin",
  "trailmix-settings",
@@ -4309,6 +4310,13 @@ name = "trailmix-explorer"
 version = "0.0.1"
 dependencies = [
  "trailmix-core",
+]
+
+[[package]]
+name = "trailmix-icon"
+version = "0.0.1"
+dependencies = [
+ "trailmix-theme",
 ]
 
 [[package]]

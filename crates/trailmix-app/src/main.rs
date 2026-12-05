@@ -18,7 +18,10 @@ use trailmix_settings::Settings;
 
 fn init() -> App {
     let settings = Settings::load(&config_path()).settings();
-    App::new(home_dir(), settings)
+    let app = App::new(home_dir(), settings);
+    // Before the window opens, so the first frame already carries it.
+    app.apply_icon();
+    app
 }
 
 fn poll(s: &mut App, _now: f64, tx: &mut Tx) -> bool {

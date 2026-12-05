@@ -696,6 +696,11 @@ impl App {
         }
     }
 
+    /// Gives the window, taskbar and Dock an icon in the current theme's colours.
+    pub fn apply_icon(&self) {
+        apply_icon(&self.theme);
+    }
+
     pub fn toggle_theme(&mut self) {
         let next = if self.theme.dark {
             Theme::light()
@@ -704,6 +709,7 @@ impl App {
         };
         self.settings.theme = next.id.clone();
         self.theme = next;
+        self.apply_icon();
         self.push_theme_to_plugins();
         // Failing to persist must never break the UI.
         let _ = self.settings.save(&self.config_path);
@@ -812,4 +818,9 @@ pub fn demo_dir() -> PathBuf {
         let _ = std::fs::write(d.join(name), vec![b'x'; kb * 1024]);
     }
     d
+}
+
+/// Sets the app icon from `theme` (a no-op where the platform has no such thing, and headless).
+pub fn apply_icon(theme: &Theme) {
+    let _ = rune::set_app_icon(trailmix_icon::icon_png(theme, 256));
 }
