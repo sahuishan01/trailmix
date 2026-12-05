@@ -9,6 +9,34 @@ pub struct Place {
     pub path: PathBuf,
 }
 
+/// How full a drive is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Space {
+    pub total: u64,
+    pub free: u64,
+}
+
+impl Space {
+    /// Used share, 0 to 1.
+    pub fn used_fraction(&self) -> f32 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        (1.0 - self.free as f64 / self.total as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// Total and available bytes of the volume holding `path`. Can be slow on network drives, so
+/// call it off the UI thread.
+pub fn space_of(path: &Path) -> Option<Space> {
+    let total = fs4::total_space(path).ok()?;
+    let free = fs4::available_space(path).ok()?;
+    (total > 0).then_some(Space {
+        total,
+        free: free.min(total),
+    })
+}
+
 /// Home plus the usual folders under it, skipping ones that do not exist.
 pub fn standard_places(home: &Path) -> Vec<Place> {
     let mut v = vec![Place {
@@ -102,6 +130,22 @@ fn parse_mounts(src: &str) -> Vec<Place> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_of_the_temp_dir_is_sane_and_a_missing_path_has_none() {
+        let s = space_of(&std::env::temp_dir()).expect("temp dir has a volume");
+        assert!(s.total > 0 && s.free <= s.total);
+        assert!((0.0..=1.0).contains(&s.used_fraction()));
+        assert!(space_of(Path::new("/definitely/not/here")).is_none());
+        assert_eq!(
+            Space {
+                total: 100,
+                free: 25
+            }
+            .used_fraction(),
+            0.75
+        );
+    }
 
     #[test]
     fn standard_places_skip_missing_folders() {

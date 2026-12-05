@@ -149,7 +149,8 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
         .absolute(x, 70.0)
         .w(PALETTE_W.min(window.0 - 16.0))
         .radius(10.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .border(1.0, c(&k.border))
         .child(el().w_full().px(14.0).py(10.0).child(input))
         .child(el().w_full().h(1.0).fill(c(&k.border)))
@@ -178,10 +179,12 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_theme = hit("Theme appearance colors");
     let show_hidden = hit("Hidden files show hide dotfiles");
     let show_prev = hit("Preview pane show hide side panel");
+    let show_tint = hit("Color rows size date modified tint shade");
+    let show_glass = hit("Glass effect blur translucent frosted");
     let show_side = hit("Sidebar places drives pinned favourites");
     let show_anim = hit("Animation speed motion slow fast off");
     let mut appearance = col().w_full().gap(8.0);
-    if show_theme || show_hidden || show_prev || show_anim || show_side {
+    if show_theme || show_hidden || show_prev || show_anim || show_side || show_tint || show_glass {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
@@ -248,6 +251,42 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 .items_center()
                 .child(text("Animations").color(c(&k.text)).w(100.0))
                 .child(opts),
+        );
+    }
+    if show_glass {
+        appearance = appearance.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(text("Glass effect").color(c(&k.text)).w(100.0))
+                .child(chip(k, "glass-on".into(), "On", s.settings.glass, |s| {
+                    s.set_glass(true)
+                }))
+                .child(chip(k, "glass-off".into(), "Off", !s.settings.glass, |s| {
+                    s.set_glass(false)
+                })),
+        );
+    }
+    if show_tint {
+        appearance = appearance.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(text("Row colours").color(c(&k.text)).w(100.0))
+                .child(chip(
+                    k,
+                    "tint-on".into(),
+                    "On",
+                    s.settings.color_code_rows,
+                    |s| s.set_color_rows(true),
+                ))
+                .child(chip(
+                    k,
+                    "tint-off".into(),
+                    "Off",
+                    !s.settings.color_code_rows,
+                    |s| s.set_color_rows(false),
+                )),
         );
     }
     if show_side {
@@ -383,7 +422,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         .padding(16.0)
         .gap(12.0)
         .radius(10.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .border(1.0, c(&k.border))
         .child(
             row()
@@ -453,7 +493,8 @@ pub fn search_bar(s: &App) -> El {
         .px(8.0)
         .gap(8.0)
         .items_center()
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .child(text("Search").color(c(&k.text_muted)))
         .child(
             crate::view::ink(text_input(&f.query, type_::BODY), k)
@@ -541,7 +582,8 @@ pub fn search_results(s: &App) -> El {
         .key("search-results")
         .w_full()
         .h((HIT_ROW * 8.0 + 8.0).min(HIT_ROW * f.hits.len().max(1) as f32 + 8.0))
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .border(1.0, c(&k.border))
         .scroll(ScrollSpec {
             stick_bottom: false,

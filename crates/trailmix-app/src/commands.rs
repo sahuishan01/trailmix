@@ -131,6 +131,7 @@ impl App {
             }
             "view.preview" => self.set_preview(!self.settings.show_preview),
             "view.sidebar" => self.set_sidebar(!self.settings.show_sidebar),
+            "view.glass" => self.set_glass(!self.settings.glass),
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
             "view.sort_size" => self.dispatch(C::SortBy(SortKey::Size)),
             "view.sort_modified" => self.dispatch(C::SortBy(SortKey::Modified)),
@@ -304,6 +305,16 @@ impl App {
             self.push_theme_to_plugins();
             self.save_settings();
         }
+    }
+
+    pub fn set_glass(&mut self, on: bool) {
+        self.settings.glass = on;
+        self.save_settings();
+    }
+
+    pub fn set_color_rows(&mut self, on: bool) {
+        self.settings.color_code_rows = on;
+        self.save_settings();
     }
 
     pub fn set_animation_speed(&mut self, v: f32) {

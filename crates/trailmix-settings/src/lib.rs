@@ -22,6 +22,10 @@ pub struct Settings {
     pub preview_width: f32,
     /// Speed of animations: 1 is the framework's pace, higher is faster, 0 turns them off.
     pub animation_speed: f32,
+    /// Glass look: translucent blurred panels over a soft colour wash (off by default).
+    pub glass: bool,
+    /// Tint the Size and Modified cells in three steps so big and recent files stand out.
+    pub color_code_rows: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
     pub show_sidebar: bool,
     /// Folders the user pinned to the sidebar.
@@ -41,6 +45,8 @@ impl Default for Settings {
             show_preview: false,
             preview_width: 320.0,
             animation_speed: 2.0,
+            glass: false,
+            color_code_rows: true,
             show_sidebar: true,
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),

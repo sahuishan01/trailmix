@@ -5,6 +5,7 @@ use crate::view::c;
 use rune::tok::type_;
 use rune::{Cursor, El, ScrollSpec, col, el, row, text};
 use std::path::{Path, PathBuf};
+use trailmix_core::fmt::human_size;
 use trailmix_core::places::{Place, drives, standard_places};
 use trailmix_explorer::Command;
 use trailmix_theme::Tokens;
@@ -54,7 +55,20 @@ impl App {
     pub fn refresh_places(&mut self) {
         let mut v = standard_places(&home_dir());
         v.extend(drives());
+        // Free space is read on a worker: a sleeping network drive must not stall the window.
+        let paths: Vec<PathBuf> = v.iter().map(|p| p.path.clone()).collect();
         self.places = v;
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        let _ = rune::task::spawn("trailmix-drive-space", move || {
+            let found: Vec<_> = paths
+                .into_iter()
+                .filter_map(|p| trailmix_core::places::space_of(&p).map(|s| (p, s)))
+                .collect();
+            let _ = tx.send(crate::app::Msg::DriveSpace(found));
+            if let Some(w) = &waker {
+                w();
+            }
+        });
     }
 }
 
@@ -107,18 +121,39 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
     let k = &s.theme.tokens;
     let here = s.explorer.active().path() == path;
     let go = path.clone();
+    let space = (g == Glyph::Drive)
+        .then(|| s.drive_space.get(&path).copied())
+        .flatten();
+    let usage = space.map(|sp| {
+        let f = sp.used_fraction();
+        let hex = if f < 0.7 {
+            "#2fb67c"
+        } else if f < 0.9 {
+            "#e5a63d"
+        } else {
+            "#e5604d"
+        };
+        (
+            f,
+            rune::color::hex(hex).unwrap_or(rune::color::Color::TRANSPARENT),
+            sp,
+        )
+    });
     let mut r = row()
         .key(key.clone())
         .role("link")
         .label(label.to_string())
         .w_full()
-        .h(28.0)
+        .h(if usage.is_some() { 46.0 } else { 28.0 })
         .px(8.0)
         .gap(6.0)
         .radius(6.0)
         .items_center()
         .fill(if here {
             c(&k.accent).alpha(0.16)
+        } else if let Some((_, tone, _)) = usage {
+            // Rows take a faint tint of how full the drive is.
+            tone.alpha(0.10)
         } else {
             rune::color::Color::TRANSPARENT
         })
@@ -126,12 +161,32 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
         .cursor(Cursor::Pointer)
         .on_press(move |s: &mut App| s.dispatch(Command::Navigate(go.clone())))
         .child(glyph(k, g, here))
-        .child(
-            text(label.to_string())
-                .color(c(&k.text))
-                .truncate()
-                .grow(1.0),
-        );
+        .child({
+            let mut block = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(text(label.to_string()).color(c(&k.text)).truncate());
+            if let Some((f, tone, sp)) = usage {
+                block = block
+                    .child(
+                        row()
+                            .w_full()
+                            .h(4.0)
+                            .radius(2.0)
+                            .fill(c(&k.text_muted).alpha(0.2))
+                            .child(el().grow(f.max(0.02)).h_full().radius(2.0).fill(tone))
+                            .child(el().grow((1.0 - f).max(0.0001)).h_full()),
+                    )
+                    .child(
+                        text(format!("{} free", human_size(sp.free)))
+                            .font(type_::LABEL)
+                            .color(c(&k.text_muted))
+                            .truncate(),
+                    );
+            }
+            block
+        });
     if pinned {
         let gone = path;
         r = r.child(
@@ -214,7 +269,8 @@ pub fn sidebar(s: &App) -> El {
                 .w(WIDTH)
                 .h_full()
                 .min_h(0.0)
-                .fill(c(&k.surface))
+                .fill(crate::glass::fill(s, k))
+                .backdrop_blur(crate::glass::blur(s))
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

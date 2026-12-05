@@ -292,7 +292,8 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
         .w(w)
         .h(h)
         .radius(10.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .border(1.0, c(&k.border))
         .child(
             col()

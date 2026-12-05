@@ -229,7 +229,8 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                 .w(w)
                 .h_full()
                 .min_h(0.0)
-                .fill(c(&k.surface))
+                .fill(crate::glass::fill(s, k))
+                .backdrop_blur(crate::glass::blur(s))
                 .child(body),
         )
 }

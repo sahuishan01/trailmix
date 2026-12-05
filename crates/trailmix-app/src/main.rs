@@ -8,6 +8,7 @@ mod app;
 mod bulk;
 mod commands;
 mod find;
+mod glass;
 mod icons;
 mod jobs;
 mod overlays;
@@ -311,6 +312,13 @@ fn main() {
                 s.settings.show_preview = true;
                 s.settings.favorites = vec![app::demo_dir().join("src")];
                 s.refresh_places();
+                for _ in 0..100 {
+                    s.drain();
+                    if !s.drive_space.is_empty() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
                 let d = app::demo_dir();
                 s.show_sync(d.clone());
                 s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
@@ -320,6 +328,32 @@ fn main() {
                 for _ in 0..300 {
                     s.drain();
                     if s.preview.as_ref().is_some_and(|p| p.content.is_some()) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }),
+            ("glass", |s| {
+                s.theme = trailmix_theme::Theme::dark();
+                s.settings.glass = true;
+                s.settings.show_preview = true;
+                s.refresh_places();
+                let d = app::demo_dir();
+                s.show_sync(d.clone());
+                s.dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                    &d.join("notes"),
+                ))));
+                s.open_menu(
+                    560.0,
+                    300.0,
+                    trailmix_explorer::menu::Target::Entry(trailmix_core::EntryId::of(
+                        &d.join("README.md"),
+                    )),
+                );
+                s.sync_preview();
+                for _ in 0..200 {
+                    s.drain();
+                    if !s.drive_space.is_empty() {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1485,6 +1519,41 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert!(rt.find("sidebar").is_none());
+    }
+
+    #[test]
+    fn glass_row_colours_and_properties_popup_toggle_from_settings_and_persist() {
+        let (mut rt, work) = ops_runtime();
+        assert!(!rt.state.settings.glass && rt.state.settings.color_code_rows);
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "glass-on");
+        assert!(rt.state.settings.glass);
+        assert!(
+            rt.find("glass-wash-a").is_some(),
+            "the colour wash is drawn"
+        );
+        click(&mut rt, "tint-off");
+        assert!(!rt.state.settings.color_code_rows);
+        click(&mut rt, "glass-off");
+        assert!(rt.find("glass-wash-a").is_none());
+        let saved = Settings::load(&rt.state.config_path).settings();
+        assert!(!saved.glass && !saved.color_code_rows);
+        // Properties is a popup over the list now, and Esc closes it.
+        rt.state.close_settings();
+        rt.state
+            .dispatch(Command::Select(Select::Only(trailmix_core::EntryId::of(
+                &work.join("a.txt"),
+            ))));
+        rt.state.dispatch(Command::Properties);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("props-layer").is_some() && rt.find("properties").is_some());
+        rt.state.close_properties();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("props-layer").is_none());
     }
 
     // ---- preview pane

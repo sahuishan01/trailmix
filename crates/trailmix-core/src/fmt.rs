@@ -22,6 +22,27 @@ pub fn human_size(bytes: u64) -> String {
 /// The machine's time zone as the operating system reports it (TZ database on Linux and macOS,
 /// the Windows registry on Windows). Read once: daylight saving is handled by the zone's rules,
 /// so only a deliberate change of the system zone needs a restart to show.
+/// Which of three shade steps a file size falls in: 0 under 1 MiB, 1 under 100 MiB, 2 above.
+pub fn size_tier(bytes: u64) -> u8 {
+    match bytes {
+        0..=1_048_575 => 0,
+        1_048_576..=104_857_599 => 1,
+        _ => 2,
+    }
+}
+
+/// Three steps of recency: 2 within a week of `now`, 1 within 30 days, 0 older or unknown.
+pub fn age_tier(t: Option<SystemTime>, now: SystemTime) -> u8 {
+    let Some(age) = t.and_then(|t| now.duration_since(t).ok().or(Some(Default::default()))) else {
+        return 0;
+    };
+    match age.as_secs() / 86_400 {
+        0..=6 => 2,
+        7..=29 => 1,
+        _ => 0,
+    }
+}
+
 pub fn system_zone() -> &'static TimeZone {
     static ZONE: OnceLock<TimeZone> = OnceLock::new();
     ZONE.get_or_init(TimeZone::system)
@@ -115,5 +136,23 @@ mod tests {
         eprintln!("system zone renders 1700000000 as {a}");
         assert_eq!(a.len(), 16);
         assert_eq!(a, format_time(at(1_700_000_000)));
+    }
+
+    #[test]
+    fn size_and_age_fall_into_three_tiers() {
+        assert_eq!(
+            [0, 1_048_575, 1_048_576, 104_857_599, 104_857_600].map(size_tier),
+            [0, 0, 1, 1, 2]
+        );
+        let now = at(10_000_000);
+        let ago = |d: u64| at(10_000_000 - d * 86_400);
+        assert_eq!(age_tier(Some(ago(0)), now), 2);
+        assert_eq!(age_tier(Some(ago(6)), now), 2);
+        assert_eq!(age_tier(Some(ago(7)), now), 1);
+        assert_eq!(age_tier(Some(ago(29)), now), 1);
+        assert_eq!(age_tier(Some(ago(30)), now), 0);
+        assert_eq!(age_tier(None, now), 0);
+        // A date in the future counts as recent, not as a crash.
+        assert_eq!(age_tier(at(10_000_500), now), 2);
     }
 }

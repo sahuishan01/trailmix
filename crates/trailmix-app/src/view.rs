@@ -46,12 +46,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .min_h(0.0)
         .fill(c(&k.bg))
+        .children(crate::glass::wash(s, window))
         .child(tab_bar(s))
         .child(toolbar(s))
         .child(crate::overlays::search_bar(s))
         .child(crate::overlays::search_results(s))
         .child(conflict_banner(s))
-        .child(properties_panel(s))
         .child(
             row()
                 .key("main")
@@ -76,6 +76,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::overlays::palette(s, window))
         .child(crate::overlays::settings(s, window))
         .child(crate::bulk::dialog(s, window))
+        .child(properties_panel(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {
@@ -106,7 +107,8 @@ fn tab_bar(s: &App) -> El {
         .h(36.0)
         .px(8.0)
         .gap(4.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .items_center();
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
@@ -185,7 +187,8 @@ fn address(s: &App) -> El {
         .h(30.0)
         .px(6.0)
         .radius(6.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .items_center();
     if s.editing_address {
         return frame.child(
@@ -401,7 +404,8 @@ fn header(s: &App, passive: bool) -> El {
         .w_full()
         .h(28.0)
         .px(8.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .child(cell("name", "Name", SortKey::Name, None))
         .child(cell("size", "Size", SortKey::Size, Some(SIZE_W)))
         .child(cell(
@@ -656,16 +660,23 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
                     ),
                 ),
         )
-        .child(
-            el().w(SIZE_W)
-                .px(8.0)
-                .child(text(size).color(c(&k.text_muted))),
-        )
-        .child(
-            el().w(DATE_W)
-                .px(8.0)
-                .child(text(format_time(e.modified)).color(c(&k.text_muted))),
-        );
+        .child(tier_cell(
+            s,
+            SIZE_W,
+            size,
+            (!is_dir).then(|| trailmix_core::fmt::size_tier(e.size)),
+            c(&k.accent),
+        ))
+        .child(tier_cell(
+            s,
+            DATE_W,
+            format_time(e.modified),
+            Some(trailmix_core::fmt::age_tier(
+                e.modified,
+                std::time::SystemTime::now(),
+            )),
+            color::hex("#2fb67c").unwrap_or(Color::TRANSPARENT),
+        ));
     if !is_dir {
         return r;
     }
@@ -683,6 +694,24 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
             s.drop_over = None;
         }
     })
+}
+
+/// A Size or Modified cell, shaded in one of three steps of `tone` when colour coding is on.
+fn tier_cell(s: &App, w: f32, label: String, tier: Option<u8>, tone: Color) -> El {
+    let k = &s.theme.tokens;
+    let shade = match (s.settings.color_code_rows, tier) {
+        (true, Some(t)) => tone.alpha([0.07, 0.17, 0.32][usize::from(t.min(2))]),
+        _ => Color::TRANSPARENT,
+    };
+    el().w(w).h_full().px(4.0).py(3.0).child(
+        el().w_full()
+            .h_full()
+            .px(4.0)
+            .radius(4.0)
+            .fill(shade)
+            .items_center()
+            .child(text(label).color(c(&k.text_muted))),
+    )
 }
 
 /// The name, or the rename box when this entry is being renamed.
@@ -803,7 +832,8 @@ fn job_panel(s: &App) -> El {
                 .px(12.0)
                 .gap(10.0)
                 .items_center()
-                .fill(c(&k.surface))
+                .fill(crate::glass::fill(s, k))
+                .backdrop_blur(crate::glass::blur(s))
                 .child(text(j.label.clone()).color(c(&k.text)))
                 .child(
                     el().w(160.0)
@@ -849,7 +879,8 @@ fn status_bar(s: &App) -> El {
         .px(12.0)
         .gap(16.0)
         .items_center()
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .child(text(msg).color(c(&k.text_muted)));
     let bar = match &s.info {
         Some(i) => bar.child(text(i.clone()).color(c(&k.text))),
@@ -930,7 +961,7 @@ fn menu_row(
     }
 }
 
-fn menu_panel(k: &Tokens, key: &str, x: f32, y: f32, height: f32, rows: Vec<El>) -> El {
+fn menu_panel(s: &App, k: &Tokens, key: &str, x: f32, y: f32, height: f32, rows: Vec<El>) -> El {
     col()
         .key(key.to_string())
         .role("menu")
@@ -939,7 +970,8 @@ fn menu_panel(k: &Tokens, key: &str, x: f32, y: f32, height: f32, rows: Vec<El>)
         .h(height)
         .padding(MENU_PAD)
         .radius(8.0)
-        .fill(c(&k.surface))
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
         .border(1.0, c(&k.border))
         .children(rows)
 }
@@ -1011,7 +1043,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
         .h(window.1)
         .on_press(|s: &mut App| s.close_menu())
         .on_secondary_press(|s: &mut App, _: PointerPress, _: &mut Tx| s.close_menu())
-        .child(menu_panel(k, "context-menu", x, y, height, rows));
+        .child(menu_panel(s, k, "context-menu", x, y, height, rows));
     if m.sub_open {
         let mut sub = Vec::new();
         for (i, app) in m.apps.iter().take(12).enumerate() {
@@ -1059,12 +1091,12 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
             (x - MENU_W - 2.0).max(4.0)
         };
         let (sx, sy) = keep_inside(sx, open_with_y - MENU_PAD, (MENU_W, sub_h), window);
-        layer = layer.child(menu_panel(k, "open-with-menu", sx, sy, sub_h, sub));
+        layer = layer.child(menu_panel(s, k, "open-with-menu", sx, sy, sub_h, sub));
     }
     layer
 }
 
-fn properties_panel(s: &App) -> El {
+fn properties_panel(s: &App, window: (f32, f32)) -> El {
     let Some(p) = &s.props else {
         return el().key("props-none");
     };
@@ -1089,15 +1121,20 @@ fn properties_panel(s: &App) -> El {
         d.size,
         if d.done { "" } else { "  counting…" }
     );
+    let w = (window.0 - 32.0).clamp(300.0, 480.0);
     let mut body = col()
         .key("properties")
         .role("dialog")
         .label("Properties")
-        .w_full()
-        .px(12.0)
-        .py(10.0)
-        .gap(4.0)
-        .fill(c(&k.surface));
+        .absolute((window.0 - w) / 2.0, (window.1 / 2.0 - 190.0).max(24.0))
+        .w(w)
+        .px(16.0)
+        .py(14.0)
+        .gap(6.0)
+        .radius(10.0)
+        .fill(crate::glass::fill(s, k))
+        .backdrop_blur(crate::glass::blur(s))
+        .border(1.0, c(&k.border));
     body = body.child(
         row()
             .items_center()
@@ -1141,5 +1178,7 @@ fn properties_panel(s: &App) -> El {
             .color(c(&k.danger)),
         );
     }
-    body
+    crate::overlays::scrim("props-layer", window)
+        .modal(true, |s: &mut App| s.close_properties())
+        .child(body)
 }

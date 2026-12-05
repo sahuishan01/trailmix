@@ -193,6 +193,7 @@ cmds! {
     ("view.sort_modified", "Sort by date modified", []),
     ("view.preview", "Show or hide the preview pane", ["Alt+P"]),
     ("view.sidebar", "Show or hide the sidebar", ["Mod+B"]),
+    ("view.glass", "Glass effect: on or off", []),
     ("view.split", "Split view: toggle second pane", ["F3"]),
     ("pane.swap", "Switch to the other pane", ["F4"]),
     ("pane.copy_other", "Copy to the other pane", ["Mod+Alt+C"]),

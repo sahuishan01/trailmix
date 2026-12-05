@@ -52,6 +52,7 @@ pub enum Msg {
         token: u64,
         details: Details,
     },
+    DriveSpace(Vec<(PathBuf, trailmix_core::places::Space)>),
     Preview {
         token: u64,
         content: trailmix_core::preview::Preview,
@@ -131,6 +132,7 @@ pub struct App {
     /// Share of the list area the left pane takes in split view.
     pub split_ratio: f32,
     pub places: Vec<trailmix_core::places::Place>,
+    pub drive_space: std::collections::HashMap<PathBuf, trailmix_core::places::Space>,
     /// Window size as the last frame saw it (written by the view, hence a `Cell`).
     pub win_size: std::cell::Cell<[f32; 2]>,
     last_session: Option<trailmix_settings::session::Session>,
@@ -234,6 +236,7 @@ impl App {
             preview_token: 0,
             split_ratio: 0.5,
             places: Vec::new(),
+            drive_space: Default::default(),
             win_size: std::cell::Cell::new([0.0, 0.0]),
             last_session: None,
             session_saved_at: 0.0,
@@ -748,6 +751,10 @@ impl App {
                     if let Some(p) = self.props.as_mut().filter(|p| p.token == token) {
                         p.details = details;
                     }
+                }
+                Msg::DriveSpace(v) => {
+                    self.drive_space.extend(v);
+                    changed = true;
                 }
                 Msg::Preview { token, content } => {
                     if let Some(p) = self.preview.as_mut().filter(|p| p.token == token) {
