@@ -11,6 +11,8 @@ version = "0.0.1"
 rune = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c", default-features = true }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+serde_json = "1"
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "wat", "std"] }
 trailmix-theme = { path = "crates/trailmix-theme" }
 trailmix-settings = { path = "crates/trailmix-settings" }
 trailmix-core = { path = "crates/trailmix-core" }
@@ -19,6 +21,7 @@ trailmix-trash = { path = "crates/trailmix-trash" }
 trailmix-watch = { path = "crates/trailmix-watch" }
 trailmix-archive = { path = "crates/trailmix-archive" }
 trailmix-open = { path = "crates/trailmix-open" }
+trailmix-plugin = { path = "crates/trailmix-plugin" }
 trailmix-commands = { path = "crates/trailmix-commands" }
 
 # Rune requires its forks; every line must use the same URL and rev as the dependency above.

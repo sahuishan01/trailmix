@@ -1,0 +1,157 @@
+//! One running wasm instance, with its limits. Everything here can fail; the caller treats any
+//! error as "this instance is gone".
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use wasmtime::{Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder};
+
+/// Wasm instructions one call may run, roughly. Enough for real work, small enough to stop a
+/// runaway loop in well under a second.
+pub const FUEL_PER_CALL: u64 = 300_000_000;
+pub const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_WASM_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_REPLY_BYTES: usize = 1024 * 1024;
+const MAX_LOG_LINES: usize = 100;
+const MAX_LOG_BYTES: usize = 2048;
+
+/// The root cause only: a trap's own text is a backtrace, its cause says what happened.
+fn why(e: wasmtime::Error) -> String {
+    e.root_cause().to_string()
+}
+
+pub fn engine() -> Result<Engine, String> {
+    let mut cfg = Config::new();
+    cfg.consume_fuel(true);
+    Engine::new(&cfg).map_err(|e| e.to_string())
+}
+
+struct Ctx {
+    limits: StoreLimits,
+    logs: Vec<String>,
+}
+
+/// What a plugin asks the app to do. The app checks each against the manifest's permissions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Notify { text: String },
+    Copy { text: String },
+    Navigate { path: String },
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    #[serde(default)]
+    actions: Vec<Action>,
+}
+
+pub struct Running {
+    store: Store<Ctx>,
+    instance: Instance,
+    memory: Memory,
+}
+
+/// Reads and compiles the wasm file at `path` (already known to be inside the plugin folder).
+pub fn load(engine: &Engine, path: &Path) -> Result<Module, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if meta.len() > MAX_WASM_BYTES {
+        return Err(format!("{} is larger than {} MiB", path.display(), MAX_WASM_BYTES >> 20));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Module::new(engine, &bytes).map_err(|e| format!("not a valid plugin module: {e}"))
+}
+
+impl Running {
+    /// Instantiates with only the imports this app offers. A module asking for anything else
+    /// (files, network, clock, WASI) fails here, before any of its code runs.
+    pub fn start(engine: &Engine, module: &Module) -> Result<Running, String> {
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(MAX_MEMORY_BYTES)
+            .memories(1)
+            .tables(1)
+            .table_elements(10_000)
+            .instances(1)
+            .trap_on_grow_failure(false)
+            .build();
+        let mut store = Store::new(engine, Ctx { limits, logs: Vec::new() });
+        store.limiter(|c| &mut c.limits);
+        store.set_fuel(FUEL_PER_CALL).map_err(|e| e.to_string())?;
+        let mut linker: Linker<Ctx> = Linker::new(engine);
+        linker
+            .func_wrap("host", "log", |mut caller: Caller<'_, Ctx>, ptr: i32, len: i32| {
+                let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory()) else { return };
+                let (ptr, len) = (ptr as u32 as usize, (len as u32 as usize).min(MAX_LOG_BYTES));
+                let line = mem.data(&caller).get(ptr..ptr.saturating_add(len)).map(|b| String::from_utf8_lossy(b).into_owned());
+                if let Some(line) = line {
+                    let logs = &mut caller.data_mut().logs;
+                    if logs.len() < MAX_LOG_LINES {
+                        logs.push(line);
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let instance = linker.instantiate(&mut store, module).map_err(|e| format!("cannot start: {}", e.root_cause()))?;
+        let memory = instance.get_memory(&mut store, "memory").ok_or("the plugin exports no `memory`")?;
+        Ok(Running { store, instance, memory })
+    }
+
+    fn put(&mut self, bytes: &[u8]) -> Result<(i32, i32), String> {
+        let alloc = self
+            .instance
+            .get_typed_func::<i32, i32>(&mut self.store, "alloc")
+            .map_err(|_| "the plugin exports no `alloc(i32) -> i32`".to_string())?;
+        let len = i32::try_from(bytes.len()).map_err(|_| "message too large".to_string())?;
+        let ptr = alloc.call(&mut self.store, len).map_err(why)?;
+        let start = ptr as u32 as usize;
+        self.memory
+            .write(&mut self.store, start, bytes)
+            .map_err(|_| "the plugin's `alloc` returned a bad pointer".to_string())?;
+        Ok((ptr, len))
+    }
+
+    fn refuel(&mut self) -> Result<(), String> {
+        self.store.set_fuel(FUEL_PER_CALL).map_err(|e| e.to_string())
+    }
+
+    /// Runs `on_command` with a JSON request and returns the actions it asks for.
+    pub fn command(&mut self, request: &str) -> Result<(Vec<Action>, Vec<String>), String> {
+        self.refuel()?;
+        let (ptr, len) = self.put(request.as_bytes())?;
+        let f = self
+            .instance
+            .get_typed_func::<(i32, i32), i64>(&mut self.store, "on_command")
+            .map_err(|_| "the plugin exports no `on_command(i32, i32) -> i64`".to_string())?;
+        let packed = f.call(&mut self.store, (ptr, len)).map_err(why)?;
+        let reply = self.take(packed)?;
+        let reply: Reply = if reply.trim().is_empty() {
+            Reply::default()
+        } else {
+            serde_json::from_str(&reply).map_err(|e| format!("bad reply from the plugin: {e}"))?
+        };
+        Ok((reply.actions, std::mem::take(&mut self.store.data_mut().logs)))
+    }
+
+    /// Tells the plugin the theme (JSON). Plugins without `on_theme` simply ignore it.
+    pub fn theme(&mut self, json: &str) -> Result<(), String> {
+        let Ok(f) = self.instance.get_typed_func::<(i32, i32), ()>(&mut self.store, "on_theme") else {
+            return Ok(());
+        };
+        self.refuel()?;
+        let (ptr, len) = self.put(json.as_bytes())?;
+        f.call(&mut self.store, (ptr, len)).map_err(why)
+    }
+
+    fn take(&mut self, packed: i64) -> Result<String, String> {
+        let (ptr, len) = (((packed as u64) >> 32) as usize, (packed as u64 & 0xffff_ffff) as usize);
+        if len == 0 {
+            return Ok(String::new());
+        }
+        if len > MAX_REPLY_BYTES {
+            return Err(format!("reply larger than {} KiB", MAX_REPLY_BYTES >> 10));
+        }
+        let data = self.memory.data(&self.store);
+        let bytes = data.get(ptr..ptr.checked_add(len).ok_or("bad reply pointer")?).ok_or("the plugin's reply points outside its memory")?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| "the plugin's reply is not UTF-8".to_string())
+    }
+}

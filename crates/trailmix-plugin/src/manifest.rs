@@ -1,0 +1,167 @@
+//! `plugin.toml`: what a plugin is and what it asks for. Reading it never touches the wasm.
+
+use serde::Deserialize;
+use std::path::{Component, Path, PathBuf};
+use trailmix_commands::{Chord, ExtraCommand};
+
+pub const API_VERSION: u32 = 1;
+pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+const MAX_COMMANDS: usize = 20;
+
+/// Names a plugin may ask for. Anything else is an error, so a typo is never a silent "no".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Permission {
+    /// Show a message in the status bar.
+    Notify,
+    /// Put text on the clipboard.
+    Clipboard,
+    /// Ask the app to open a folder.
+    Navigate,
+    /// Receive the paths of the selected items.
+    Selection,
+    /// Receive the path of the open folder.
+    Cwd,
+}
+
+impl Permission {
+    pub const ALL: [(&'static str, Permission); 5] = [
+        ("notify", Permission::Notify),
+        ("clipboard", Permission::Clipboard),
+        ("navigate", Permission::Navigate),
+        ("selection", Permission::Selection),
+        ("cwd", Permission::Cwd),
+    ];
+
+    pub fn parse(s: &str) -> Option<Permission> {
+        Self::ALL.iter().find(|(n, _)| *n == s).map(|(_, p)| *p)
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(_, p)| *p == self).map(|(n, _)| *n).unwrap_or("?")
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    id: String,
+    name: String,
+    version: String,
+    api_version: u32,
+    entry: String,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    commands: Vec<RawCommand>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommand {
+    id: String,
+    title: String,
+    #[serde(default)]
+    keys: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Relative path of the wasm file inside the plugin's folder.
+    pub entry: PathBuf,
+    pub permissions: Vec<Permission>,
+    pub commands: Vec<ExtraCommand>,
+}
+
+impl Manifest {
+    pub fn has(&self, p: Permission) -> bool {
+        self.permissions.contains(&p)
+    }
+
+    pub fn parse(src: &str) -> Result<Manifest, String> {
+        let raw: Raw = toml::from_str(src).map_err(|e| format!("plugin.toml: {e}"))?;
+        validate_id(&raw.id)?;
+        if raw.api_version != API_VERSION {
+            return Err(format!("needs plugin API {} but this app speaks {API_VERSION}", raw.api_version));
+        }
+        if raw.name.trim().is_empty() || raw.name.chars().count() > 60 {
+            return Err("`name` must be 1-60 characters".into());
+        }
+        let entry = safe_relative(&raw.entry)?;
+        let mut permissions = Vec::new();
+        for p in &raw.permissions {
+            let perm = Permission::parse(p).ok_or_else(|| format!("unknown permission `{p}`"))?;
+            if !permissions.contains(&perm) {
+                permissions.push(perm);
+            }
+        }
+        if raw.commands.len() > MAX_COMMANDS {
+            return Err(format!("more than {MAX_COMMANDS} commands"));
+        }
+        let prefix = format!("{}.", raw.id);
+        let mut commands: Vec<ExtraCommand> = Vec::new();
+        for c in raw.commands {
+            if !c.id.starts_with(&prefix) || c.id.len() == prefix.len() {
+                return Err(format!("command `{}` must start with `{prefix}`", c.id));
+            }
+            if !c.id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '-' | '_')) {
+                return Err(format!("command id `{}` may only use a-z, 0-9, `.`, `-`, `_`", c.id));
+            }
+            if commands.iter().any(|o| o.id == c.id) {
+                return Err(format!("command `{}` is listed twice", c.id));
+            }
+            if c.title.trim().is_empty() || c.title.chars().count() > 80 {
+                return Err(format!("command `{}` needs a title of 1-80 characters", c.id));
+            }
+            if c.keys.len() > 3 {
+                return Err(format!("command `{}` has more than 3 shortcuts", c.id));
+            }
+            for k in &c.keys {
+                Chord::parse(k).map_err(|e| format!("command `{}`: {e}", c.id))?;
+            }
+            commands.push(ExtraCommand { id: c.id, title: c.title, keys: c.keys });
+        }
+        Ok(Manifest { id: raw.id, name: raw.name, version: raw.version, entry, permissions, commands })
+    }
+}
+
+/// Namespaces the app's own commands use; a plugin may not take them.
+fn reserved(id: &str) -> bool {
+    trailmix_commands::BUILTIN.iter().any(|c| c.id.split('.').next() == Some(id))
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 40
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !id.starts_with('-');
+    if !ok {
+        return Err("`id` must be 1-40 characters of a-z, 0-9 and `-`".into());
+    }
+    if reserved(id) {
+        return Err(format!("`{id}` is reserved for built-in commands"));
+    }
+    Ok(())
+}
+
+/// A path that stays inside the plugin folder by construction: relative, no `..`, no drive.
+fn safe_relative(p: &str) -> Result<PathBuf, String> {
+    let path = Path::new(p);
+    if p.is_empty() || path.is_absolute() || p.starts_with(['/', '\\']) {
+        return Err("`entry` must be a relative path".into());
+    }
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
+            _ => return Err("`entry` must not contain `..` or a drive".into()),
+        }
+    }
+    if out.as_os_str().is_empty() || p.contains('\\') && !cfg!(windows) {
+        return Err("`entry` is not a usable path".into());
+    }
+    Ok(out)
+}
