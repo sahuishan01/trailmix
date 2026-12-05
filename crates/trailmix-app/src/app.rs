@@ -791,6 +791,7 @@ impl App {
         self.conflict = Some(PendingConflict {
             job: 0,
             existing,
+            dirs: false,
             reply,
         });
         self.jobs.push(JobState {

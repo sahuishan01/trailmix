@@ -512,6 +512,45 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_clash_offers_merge_and_merging_keeps_both_sides_contents() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::create_dir_all(work.join("photos")).unwrap();
+        std::fs::write(work.join("photos/new.jpg"), "N").unwrap();
+        std::fs::create_dir_all(work.join("dst/photos")).unwrap();
+        std::fs::write(work.join("dst/photos/old.jpg"), "O").unwrap();
+        rt.state.dispatch(Command::Refresh);
+        idle(&mut rt);
+        pick(&mut rt, &["photos"]);
+        rt.state.dispatch(Command::Copy);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        assert!(
+            rt.find("cf-merge").is_some(),
+            "merge is offered for folders"
+        );
+        click(&mut rt, "cf-merge");
+        idle(&mut rt);
+        assert!(
+            work.join("dst/photos/new.jpg").exists() && work.join("dst/photos/old.jpg").exists()
+        );
+    }
+
+    #[test]
+    fn a_file_clash_never_offers_merge() {
+        let (mut rt, work) = ops_runtime();
+        std::fs::write(work.join("dst/a.txt"), "OLD").unwrap();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.dispatch(Command::Copy);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        assert!(rt.find("cf-replace").is_some() && rt.find("cf-merge").is_none());
+    }
+
+    #[test]
     fn cancel_on_the_banner_stops_the_paste() {
         let (mut rt, work) = ops_runtime();
         std::fs::write(work.join("dst/a.txt"), "OLD").unwrap();

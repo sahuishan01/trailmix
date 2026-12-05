@@ -26,12 +26,25 @@ pub enum Resolution {
     Skip,
     /// Keep both by giving the new item a free name (`name (2).ext`).
     KeepBoth,
+    /// Folder onto folder only: put the contents of the new one into the existing one, asking
+    /// again for each name that clashes inside.
+    Merge,
     Cancel,
 }
 
 pub struct Conflict<'a> {
     pub src: &'a Path,
     pub existing: &'a Path,
+    /// Both are folders, so `Resolution::Merge` is possible.
+    pub dirs: bool,
+}
+
+/// Where one item lands.
+enum Dest {
+    Skip,
+    Path(PathBuf),
+    /// Into this existing folder, item by item.
+    Merge(PathBuf),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -220,6 +233,10 @@ pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
                     to.display()
                 )));
             }
+            // A merge-move may have removed the (then empty) source folder: bring it back.
+            if let Some(parent) = to.parent() {
+                io_err(parent, fs::create_dir_all(parent))?;
+            }
             move_path(from, to, &AtomicBool::new(false), &mut |_| {})
         }
         Undo::RemoveCreated(p) => io_err(p, backend.trash(p)),
@@ -315,39 +332,84 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Decides where `src` lands in `dest_dir`: `Ok(None)` means skip.
-    fn destination(
-        &mut self,
-        src: &Path,
-        dest_dir: &Path,
-        moving: bool,
-    ) -> Result<Option<PathBuf>, OpError> {
+    /// Decides where `src` lands in `dest_dir`.
+    fn destination(&mut self, src: &Path, dest_dir: &Path, moving: bool) -> Result<Dest, OpError> {
         let name = name_of(src)?.to_string_lossy().into_owned();
         let target = dest_dir.join(&name);
         if !exists(&target) {
-            return Ok(Some(target));
+            return Ok(Dest::Path(target));
         }
         // Pasting a copy next to the original is not a conflict: it makes "name (2)".
         if target == src {
             return Ok(if moving {
-                None
+                Dest::Skip
             } else {
-                Some(unique_path(dest_dir, &name))
+                Dest::Path(unique_path(dest_dir, &name))
             });
         }
+        let is_dir = |p: &Path| fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false);
+        let dirs = is_dir(src) && is_dir(&target);
         match (self.ctl.resolve)(&Conflict {
             src,
             existing: &target,
+            dirs,
         }) {
             Resolution::Cancel => Err(OpError::Cancelled),
-            Resolution::Skip => Ok(None),
-            Resolution::KeepBoth => Ok(Some(unique_path(dest_dir, &name))),
+            Resolution::Skip => Ok(Dest::Skip),
+            Resolution::KeepBoth => Ok(Dest::Path(unique_path(dest_dir, &name))),
+            Resolution::Merge if dirs => Ok(Dest::Merge(target)),
+            // Merge makes no sense for files: treat a stray answer as the safe choice.
+            Resolution::Merge => Ok(Dest::Skip),
             Resolution::Replace => {
                 io_err(&target, self.ctl.trash.trash(&target))?;
                 self.undos.push(Undo::RestoreTrashed(target.clone()));
-                Ok(Some(target))
+                Ok(Dest::Path(target))
             }
         }
+    }
+
+    /// Copies or moves `src` into `dest_dir`, resolving a name clash as asked.
+    fn put(&mut self, src: &Path, dest_dir: &Path, moving: bool) -> Result<(), OpError> {
+        self.check_cancel()?;
+        match self.destination(src, dest_dir, moving)? {
+            Dest::Skip => {}
+            Dest::Merge(target) => {
+                let mut names: Vec<_> = io_err(src, fs::read_dir(src))?
+                    .flatten()
+                    .map(|e| e.file_name())
+                    .collect();
+                names.sort();
+                for n in names {
+                    self.put(&src.join(&n), &target, moving)?;
+                }
+                if moving {
+                    // The emptied source folder goes away; leftovers (skipped items) keep it.
+                    let _ = fs::remove_dir(src);
+                }
+            }
+            Dest::Path(dest) => {
+                if moving {
+                    let before = self.prog.bytes_done;
+                    let cancel = self.ctl.cancel;
+                    let mut bytes = 0;
+                    move_path(src, &dest, cancel, &mut |n| bytes += n)?;
+                    self.prog.bytes_done = before + bytes;
+                    self.prog.current = src.to_path_buf();
+                    (self.ctl.progress)(&self.prog);
+                    self.undos.push(Undo::MoveBack {
+                        from: dest,
+                        to: src.to_path_buf(),
+                    });
+                } else {
+                    self.copy_tree(src, &dest).inspect_err(|_| {
+                        // A cancelled or failed copy removes what it started, never the source.
+                        let _ = remove_tree(&dest);
+                    })?;
+                    self.undos.push(Undo::RemoveCreated(dest));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn copy_tree(&mut self, src: &Path, dest: &Path) -> Result<(), OpError> {
@@ -469,28 +531,7 @@ fn transfer(
         for src in srcs {
             run.check_cancel()?;
             check_not_into_self(src, dest_dir)?;
-            let Some(dest) = run.destination(src, dest_dir, moving)? else {
-                continue;
-            };
-            if moving {
-                let before = run.prog.bytes_done;
-                let cancel = run.ctl.cancel;
-                let mut bytes = 0;
-                move_path(src, &dest, cancel, &mut |n| bytes += n)?;
-                run.prog.bytes_done = before + bytes;
-                run.prog.current = src.clone();
-                (run.ctl.progress)(&run.prog);
-                run.undos.push(Undo::MoveBack {
-                    from: dest,
-                    to: src.clone(),
-                });
-            } else {
-                run.copy_tree(src, &dest).inspect_err(|_| {
-                    // A cancelled or failed copy removes what it started, never the source.
-                    let _ = remove_tree(&dest);
-                })?;
-                run.undos.push(Undo::RemoveCreated(dest));
-            }
+            run.put(src, dest_dir, moving)?;
         }
         Ok(())
     })();

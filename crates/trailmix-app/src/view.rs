@@ -682,7 +682,20 @@ fn conflict_banner(s: &App) -> El {
                 .gap(6.0)
                 .child(ask("cf-replace", "Replace", Resolution::Replace, false))
                 .child(ask("cf-skip", "Skip", Resolution::Skip, false))
-                .child(ask("cf-both", "Keep both", Resolution::KeepBoth, false))
+                .child(ask(
+                    "cf-both",
+                    "Keep both (rename)",
+                    Resolution::KeepBoth,
+                    false,
+                ))
+                .children(
+                    cf.dirs
+                        .then(|| ask("cf-merge", "Merge", Resolution::Merge, false)),
+                )
+                .children(
+                    cf.dirs
+                        .then(|| ask("cf-merge-all", "Merge all", Resolution::Merge, true)),
+                )
                 .child(ask(
                     "cf-replace-all",
                     "Replace all",

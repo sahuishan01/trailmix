@@ -103,6 +103,8 @@ pub struct JobState {
 pub struct PendingConflict {
     pub job: JobId,
     pub existing: PathBuf,
+    /// Both sides are folders, so Merge is offered.
+    pub dirs: bool,
     pub reply: Sender<(Resolution, bool)>,
 }
 
@@ -147,12 +149,16 @@ pub fn run(
             };
             let mut resolve = |c: &Conflict| {
                 if let Some(r) = *sticky.lock().unwrap() {
-                    return r;
+                    // "Merge all" only answers folder clashes; clashing files inside still ask.
+                    if r != Resolution::Merge || c.dirs {
+                        return r;
+                    }
                 }
                 let (reply, answer) = channel();
                 send(Msg::JobConflict(PendingConflict {
                     job: id,
                     existing: c.existing.to_path_buf(),
+                    dirs: c.dirs,
                     reply,
                 }));
                 // A dropped window or a cancelled job answers Cancel.

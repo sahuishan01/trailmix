@@ -438,3 +438,85 @@ fn undoing_a_replacing_move_puts_both_files_back() {
         ("old".into(), "new".into())
     );
 }
+
+#[test]
+fn merging_a_folder_asks_again_for_each_clash_inside_and_keeps_everything_else() {
+    let d = scratch("merge");
+    write(&d.join("in/photos/a.jpg"), "new-a");
+    write(&d.join("in/photos/b.jpg"), "new-b");
+    write(&d.join("in/photos/sub/c.jpg"), "new-c");
+    write(&d.join("out/photos/a.jpg"), "old-a");
+    write(&d.join("out/photos/keep.jpg"), "keep");
+    // Folder clash -> Merge; then a.jpg clashes -> Keep both.
+    let h = Harness::new(&d, &[Resolution::Merge, Resolution::KeepBoth]);
+    let undos = h
+        .run(|ctl| copy_into(&[d.join("in/photos")], &d.join("out"), ctl))
+        .unwrap();
+    assert_eq!(*h.asked.borrow(), 2);
+    assert_eq!(read(&d.join("out/photos/a.jpg")), "old-a");
+    assert_eq!(read(&d.join("out/photos/a (2).jpg")), "new-a");
+    assert_eq!(read(&d.join("out/photos/b.jpg")), "new-b");
+    assert_eq!(read(&d.join("out/photos/sub/c.jpg")), "new-c");
+    assert_eq!(read(&d.join("out/photos/keep.jpg")), "keep");
+    assert!(
+        d.join("in/photos/a.jpg").exists(),
+        "a copy leaves the source"
+    );
+    // Undo removes only what the merge added.
+    for u in undos.iter().rev() {
+        undo(u, &h.trash).unwrap();
+    }
+    assert_eq!(read(&d.join("out/photos/a.jpg")), "old-a");
+    assert!(!d.join("out/photos/b.jpg").exists() && !d.join("out/photos/a (2).jpg").exists());
+    assert_eq!(read(&d.join("out/photos/keep.jpg")), "keep");
+}
+
+#[test]
+fn moving_into_a_merge_empties_the_source_folder_and_undo_brings_it_back() {
+    let d = scratch("mergemove");
+    write(&d.join("in/p/a.txt"), "A");
+    write(&d.join("in/p/b.txt"), "B");
+    write(&d.join("out/p/a.txt"), "old");
+    // Merge, then replace the clashing a.txt.
+    let h = Harness::new(&d, &[Resolution::Merge, Resolution::Replace]);
+    let undos = h
+        .run(|ctl| move_into(&[d.join("in/p")], &d.join("out"), ctl))
+        .unwrap();
+    assert_eq!(read(&d.join("out/p/a.txt")), "A");
+    assert_eq!(read(&d.join("out/p/b.txt")), "B");
+    assert!(
+        !d.join("in/p").exists(),
+        "the emptied source folder is gone"
+    );
+    for u in undos.iter().rev() {
+        undo(u, &h.trash).unwrap();
+    }
+    assert_eq!(read(&d.join("in/p/a.txt")), "A");
+    assert_eq!(read(&d.join("in/p/b.txt")), "B");
+    assert_eq!(read(&d.join("out/p/a.txt")), "old");
+}
+
+#[test]
+fn skipping_inside_a_merge_move_leaves_that_item_and_its_folder_behind() {
+    let d = scratch("mergeskip");
+    write(&d.join("in/p/a.txt"), "A");
+    write(&d.join("in/p/b.txt"), "B");
+    write(&d.join("out/p/a.txt"), "old");
+    let h = Harness::new(&d, &[Resolution::Merge, Resolution::Skip]);
+    h.run(|ctl| move_into(&[d.join("in/p")], &d.join("out"), ctl))
+        .unwrap();
+    assert_eq!(read(&d.join("out/p/a.txt")), "old");
+    assert_eq!(read(&d.join("out/p/b.txt")), "B");
+    assert_eq!(read(&d.join("in/p/a.txt")), "A", "skipped item stays put");
+}
+
+#[test]
+fn merge_is_only_a_folder_answer() {
+    let d = scratch("mergefile");
+    write(&d.join("in/f.txt"), "new");
+    write(&d.join("out/f.txt"), "old");
+    let h = Harness::new(&d, &[Resolution::Merge]);
+    h.run(|ctl| copy_into(&[d.join("in/f.txt")], &d.join("out"), ctl))
+        .unwrap();
+    assert_eq!(read(&d.join("out/f.txt")), "old", "nothing is overwritten");
+}
