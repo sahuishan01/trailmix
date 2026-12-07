@@ -133,6 +133,8 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
     let mid = |e: El| row().h(TAB_H).items_center().child(e);
     // The tabs scroll sideways (wheel, shift+wheel, trackpad) inside their own strip, so many
     // tabs never push the group and settings buttons off the bar.
+    let seen = s.tab_scroll.clone();
+    let pos = s.tab_scroll.clone();
     let mut strip = row()
         .key("tab-strip")
         .grow(1.0)
@@ -140,7 +142,17 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         .h(TAB_H)
         .gap(4.0)
         .items_end()
-        .scroll_x();
+        .scroll_x()
+        .on_scroll_offset(move |at| seen.set([at.offset[0], at.max[0]]))
+        // A plain wheel turn scrolls the strip sideways; Shift is not needed.
+        .on_wheel(move |_: &mut App, e: rune::WheelEvent, tx: &mut Tx| {
+            if e.dx.abs() >= e.dy.abs() {
+                return false;
+            }
+            let [at, max] = pos.get();
+            tx.scroll_to_x("tab-strip", (at - e.dy).clamp(0.0, max));
+            true
+        });
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
         if ex.partner_index() == Some(i) {
@@ -755,9 +767,18 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
 /// Press, right-click, drag-out and double-click behaviour shared by list rows and grid tiles.
 pub(crate) fn entry_events(r: El, passive: bool, id: trailmix_core::EntryId) -> El {
     r.focusable(true)
-        .on_press(move |s: &mut App| {
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             focus_pane(s, passive);
-            s.dispatch(Command::Select(Select::Only(id)))
+            // Ctrl/Cmd-click toggles a row, Shift-click extends from the anchor, and in
+            // select mode every plain click toggles, so a selection needs no keyboard.
+            let m = tx.mods();
+            s.dispatch(Command::Select(if m.shift {
+                Select::RangeTo(id)
+            } else if m.ctrl || m.cmd || s.select_mode {
+                Select::Toggle(id)
+            } else {
+                Select::Only(id)
+            }))
         })
         .on_secondary_press(move |s: &mut App, press: PointerPress, _: &mut Tx| {
             focus_pane(s, passive);

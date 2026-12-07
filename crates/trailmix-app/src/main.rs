@@ -1947,6 +1947,21 @@ mod tests {
     }
 
     #[test]
+    fn select_mode_makes_every_click_toggle_a_row() {
+        let (mut rt, _w) = ops_runtime();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "select-mode");
+        assert!(rt.state.select_mode);
+        let d = rt.state.explorer.active().path().to_path_buf();
+        let a = trailmix_core::EntryId::of(&d.join("a.txt"));
+        let b = trailmix_core::EntryId::of(&d.join("b.txt"));
+        click(&mut rt, &format!("row-{:x}", a.0));
+        click(&mut rt, &format!("row-{:x}", b.0));
+        let sel = &rt.state.explorer.active().selection;
+        assert!(sel.contains(&a) && sel.contains(&b), "{sel:?}");
+    }
+
+    #[test]
     fn many_tabs_do_not_push_the_bar_buttons_away() {
         let (mut rt, _w) = ops_runtime();
         rt.frame(1.0 / 60.0);
