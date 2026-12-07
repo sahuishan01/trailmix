@@ -1947,6 +1947,20 @@ mod tests {
     }
 
     #[test]
+    fn many_tabs_do_not_push_the_bar_buttons_away() {
+        let (mut rt, _w) = ops_runtime();
+        rt.frame(1.0 / 60.0);
+        let before = rt.presented("settings-open").expect("settings button").0;
+        for _ in 0..40 {
+            rt.state.dispatch(trailmix_explorer::Command::NewTab);
+        }
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let after = rt.presented("settings-open").expect("settings button").0;
+        assert_eq!(before, after, "the settings button moved");
+    }
+
+    #[test]
     fn the_update_check_is_scheduled_after_the_interval_plus_a_random_delay() {
         let (mut rt, _w) = ops_runtime();
         rt.state.settings.update_interval_secs = 0;

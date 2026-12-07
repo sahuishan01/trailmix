@@ -1,6 +1,7 @@
 ## Build 17 — Clearer dialogs, custom update interval
-- **Dialogs are fully solid** over acrylic and blur, so Properties and other pop-ups are easy to read.
 - **Update interval is now a box** (Settings → Updates): type whole seconds (60 or more; 0 checks only at start) and press Apply.
+- **Many tabs scroll** inside the tab bar (mouse wheel, Shift+wheel or trackpad) instead of pushing the Group, theme and settings buttons off the window.
+- **Updates install without any window** and Trailmix restarts by itself when done.
 - **The random delay is automatic.** Every check schedules the next one with a fresh random extra wait in milliseconds, so installs do not all contact GitHub together. There is no setting for it any more.
 
 ## Build 16 — Real glass, ten new themes, update schedule

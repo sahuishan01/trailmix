@@ -119,7 +119,7 @@ pub const TAB_H: f32 = 40.0;
 fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
     let k = &s.theme.tokens;
     let ex = &s.explorer;
-    let mut bar = row()
+    let bar = row()
         .w_full()
         .h(TAB_H)
         .pl(8.0 + insets.leading)
@@ -131,6 +131,16 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         .backdrop_blur(crate::glass::blur(s))
         .items_end();
     let mid = |e: El| row().h(TAB_H).items_center().child(e);
+    // The tabs scroll sideways (wheel, shift+wheel, trackpad) inside their own strip, so many
+    // tabs never push the group and settings buttons off the bar.
+    let mut strip = row()
+        .key("tab-strip")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(TAB_H)
+        .gap(4.0)
+        .items_end()
+        .scroll_x();
     for (i, t) in ex.tabs().iter().enumerate() {
         let active = i == ex.active_index();
         if ex.partner_index() == Some(i) {
@@ -143,7 +153,7 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
             pane_title(t)
         };
         let id = t.id;
-        bar = bar.child(
+        strip = strip.child(
             el().key(format!("tab-{}", id.0))
                 .role("tab")
                 .label(title.clone())
@@ -174,23 +184,23 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
                 })),
         );
     }
-    bar.child(mid(button(k, "new-tab", "+", true, |s| {
+    strip = strip.child(mid(button(k, "new-tab", "+", true, |s| {
         s.dispatch(Command::NewTab)
-    })))
-    .child(spacer())
-    .child(mid(crate::overlays::chip(
-        k,
-        "group".into(),
-        &format!("Group: {}", ex.active().group.label()),
-        ex.active().group != trailmix_core::group::GroupBy::None,
-        |s| {
-            s.run_command("view.group_next");
-        },
-    )))
-    .child(mid(button(k, "theme", "◐", true, |s| s.toggle_theme())))
-    .child(mid(button(k, "settings-open", "⚙", true, |s| {
-        s.open_settings()
-    })))
+    })));
+    bar.child(strip)
+        .child(mid(crate::overlays::chip(
+            k,
+            "group".into(),
+            &format!("Group: {}", ex.active().group.label()),
+            ex.active().group != trailmix_core::group::GroupBy::None,
+            |s| {
+                s.run_command("view.group_next");
+            },
+        )))
+        .child(mid(button(k, "theme", "◐", true, |s| s.toggle_theme())))
+        .child(mid(button(k, "settings-open", "⚙", true, |s| {
+            s.open_settings()
+        })))
 }
 
 fn toolbar(s: &App) -> El {

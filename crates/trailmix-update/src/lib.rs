@@ -222,14 +222,14 @@ pub fn download(rel: &Release, dir: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Starts the verified installer silently; it closes and restarts Trailmix itself.
+/// Starts the verified installer with no window at all; it closes and restarts Trailmix itself.
 pub fn launch(installer: &Path) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("self-update installs on Windows only; download the release instead".into());
     }
     std::process::Command::new(installer)
         .args([
-            "/SILENT",
+            "/VERYSILENT",
             "/SUPPRESSMSGBOXES",
             "/CLOSEAPPLICATIONS",
             "/RESTARTAPPLICATIONS",
