@@ -74,7 +74,36 @@ impl App {
             return false;
         };
         let t = self.explorer.active();
+        let (via, chord) = self.plugin_trigger.clone();
+        if let Some(when) = self
+            .extra_commands
+            .iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.when.clone())
+        {
+            let sel = t.selected_paths();
+            let ok = !sel.is_empty()
+                && match when.as_str() {
+                    "file" => sel.iter().all(|p| !p.is_dir()),
+                    "folder" => sel.iter().all(|p| p.is_dir()),
+                    _ => true,
+                };
+            if !ok {
+                // A shortcut that cannot apply is left for the app; anything else says why.
+                if via != trailmix_plugin::Via::Shortcut {
+                    self.notice = Some(match when.as_str() {
+                        "file" => "Select a file first".into(),
+                        "folder" => "Select a folder first".into(),
+                        _ => "Select something first".into(),
+                    });
+                    return true;
+                }
+                return false;
+            }
+        }
         let ctx = Context {
+            via,
+            chord,
             cwd: t.path().display().to_string(),
             selection: t
                 .selected_paths()
@@ -106,6 +135,12 @@ impl App {
                     )));
                 }
             }
+            Event::Columns {
+                column,
+                paths,
+                values,
+                ..
+            } => self.store_cells(column, paths, values),
             Event::Failed { plugin, error } => {
                 self.notice = Some(tidy(&format!("{plugin} failed: {error}")))
             }
@@ -226,6 +261,95 @@ impl App {
         let _ = std::fs::create_dir_all(&dir);
         if let Err(e) = trailmix_open::open_default(&dir) {
             self.notice = Some(format!("Could not open {}: {e}", dir.display()));
+        }
+    }
+}
+
+const MAX_CELLS: usize = 20_000;
+
+impl App {
+    /// The columns the user turned on, from the plugins that are on.
+    pub fn shown_plugin_columns(&self) -> Vec<trailmix_plugin::ColumnInfo> {
+        let Some(h) = &self.plugins else {
+            return Vec::new();
+        };
+        if self.settings.shown_columns.is_empty() {
+            return Vec::new();
+        }
+        h.columns()
+            .into_iter()
+            .filter(|c| self.settings.shown_columns.contains(&c.id))
+            .collect()
+    }
+
+    pub fn toggle_column(&mut self, id: &str) {
+        if let Some(i) = self.settings.shown_columns.iter().position(|c| c == id) {
+            self.settings.shown_columns.remove(i);
+        } else {
+            self.settings.shown_columns.push(id.to_string());
+        }
+        self.save_settings();
+    }
+
+    /// The text of a plugin column for `e`, if it is known and still current.
+    pub fn cell(&self, column: &str, e: &trailmix_core::Entry) -> Option<&str> {
+        self.column_cells
+            .get(&(column.to_string(), e.path.clone()))
+            .filter(|(m, _)| *m == e.modified)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Asks the plugins for the cells of the rows on screen (and a few around them) that are
+    /// not known yet. Cheap when nothing is missing; never waits for a plugin.
+    pub fn sync_columns(&mut self) {
+        let shown = self.shown_plugin_columns();
+        let Some(host) = self.plugins.clone().filter(|_| !shown.is_empty()) else {
+            return;
+        };
+        if self.column_cells.len() > MAX_CELLS {
+            self.column_cells.clear();
+            self.column_asked.clear();
+        }
+        let tab = self.explorer.active();
+        let first = (self.scroll_pos[0].get()[0] / crate::view::ROW_H).max(0.0) as usize;
+        let rows = (self.win_size.get()[1] / crate::view::ROW_H) as usize + 24;
+        let from = first.saturating_sub(12);
+        let to = (first + rows).min(tab.display_len());
+        for col in &shown {
+            let mut paths: Vec<String> = Vec::new();
+            let mut ask: Vec<((String, PathBuf), Option<std::time::SystemTime>)> = Vec::new();
+            for i in from..to {
+                let Some(trailmix_explorer::Row::Entry(e)) = tab.display_row(i) else {
+                    continue;
+                };
+                let key = (col.id.clone(), e.path.clone());
+                let fresh = self
+                    .column_cells
+                    .get(&key)
+                    .is_some_and(|(m, _)| *m == e.modified);
+                if fresh || self.column_asked.get(&key) == Some(&e.modified) {
+                    continue;
+                }
+                paths.push(e.path.display().to_string());
+                ask.push((key, e.modified));
+                if paths.len() >= trailmix_plugin::MAX_COLUMN_PATHS {
+                    break;
+                }
+            }
+            if paths.is_empty() {
+                continue;
+            }
+            if host.request_columns(&col.id, paths).is_ok() {
+                self.column_asked.extend(ask);
+            }
+        }
+    }
+
+    fn store_cells(&mut self, column: String, paths: Vec<String>, values: Vec<String>) {
+        for (p, v) in paths.into_iter().zip(values) {
+            let key = (column.clone(), PathBuf::from(p));
+            let modified = self.column_asked.get(&key).copied().flatten();
+            self.column_cells.insert(key, (modified, v));
         }
     }
 }

@@ -17,7 +17,7 @@ use trailmix_explorer::menu::{MenuAction, MenuItem, Target};
 use trailmix_explorer::{Command, Select};
 use trailmix_theme::{Hex, Tokens};
 
-const ROW_H: f32 = 32.0;
+pub(crate) const ROW_H: f32 = 32.0;
 const SIZE_W: f32 = 96.0;
 const DATE_W: f32 = 168.0;
 /// Gap between the right-aligned Size text and the Modified column.
@@ -502,6 +502,20 @@ fn header(s: &App, passive: bool) -> El {
         .fill(crate::glass::fill(s, &k.bg_primary, Surface::Content))
         .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
         .child(cell("name", "Name", SortKey::Name, None, false))
+        .children(s.shown_plugin_columns().into_iter().map(|col| {
+            let e = el()
+                .key(pk(s, passive, &format!("col-{}", col.id)))
+                .w(col.width)
+                .h_full()
+                .px(8.0)
+                .items_center()
+                .child(
+                    text(col.title.clone())
+                        .font(type_::LABEL)
+                        .color(c(&k.text_secondary)),
+                );
+            if col.right { e.justify_end() } else { e }
+        }))
         .child(cell("size", "Size", SortKey::Size, Some(SIZE_W), true))
         .child(cell(
             "modified",
@@ -751,6 +765,19 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                     ),
                 ),
         )
+        .children(s.shown_plugin_columns().into_iter().map(|col| {
+            let cell = el()
+                .w(col.width)
+                .h_full()
+                .px(8.0)
+                .items_center()
+                .child(crate::ui::mono(
+                    s.cell(&col.id, e).unwrap_or("").to_string(),
+                    c(&k.text_secondary),
+                    12.0,
+                ));
+            if col.right { cell.justify_end() } else { cell }
+        }))
         .child(
             el().w(SIZE_W)
                 .h_full()

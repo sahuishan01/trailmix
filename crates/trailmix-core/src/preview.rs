@@ -30,6 +30,14 @@ pub enum Preview {
         path: PathBuf,
         size: u64,
     },
+    /// A page of a PDF, already drawn to a PNG by the app.
+    Pdf {
+        png: PathBuf,
+        /// Zero-based page shown, and how many there are.
+        page: usize,
+        pages: usize,
+        size: u64,
+    },
     /// No safe preview (binary, too large, unreadable...): the reason is shown.
     Nothing {
         why: String,

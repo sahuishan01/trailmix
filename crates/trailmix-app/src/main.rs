@@ -18,6 +18,7 @@ mod grid;
 mod icons;
 mod jobs;
 mod overlays;
+mod pdf;
 mod plugins;
 mod preview;
 mod sidebar;
@@ -108,6 +109,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     changed |=
         s.sync_theme_editor() | s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
+    s.sync_columns();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
         if tx.focused() == Some(key.as_str()) || tries >= 5 {
@@ -215,7 +217,16 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
         return false;
     };
     match s.keymap.lookup(&chord).map(str::to_string) {
-        Some(id) => s.run_command(&id),
+        Some(id) => {
+            // A plugin command learns which shortcut started it, and may decline the key.
+            s.plugin_trigger = (
+                trailmix_plugin::Via::Shortcut,
+                Some(chord.display(commands::is_mac())),
+            );
+            let handled = s.run_command(&id);
+            s.plugin_trigger = Default::default();
+            handled
+        }
         None => false,
     }
 }
@@ -2833,6 +2844,55 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_plugin_fills_a_column_and_a_shortcut_it_cannot_use_is_left_for_the_app() {
+        let (mut rt, work) = ops_runtime();
+        let root = app::demo_dir().parent().unwrap().join("colplug");
+        let d = root.join("colr");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("plugin.toml"),
+            "id = \"colr\"\nname = \"Colr\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\npermissions = [\"columns\"]\n[[commands]]\nid = \"colr.go\"\ntitle = \"Colr: go\"\nwhen = \"selection\"\nkeys = [\"Mod+Alt+J\"]\n[[columns]]\nid = \"colr.tag\"\ntitle = \"Tag\"\n",
+        )
+        .unwrap();
+        // Every cell it computes is "X" (a one-entry reply is padded with blanks, so only the
+        // first path is asserted on).
+        let reply = r#"{"values":["X"]}"#;
+        std::fs::write(
+            d.join("p.wasm"),
+            format!(
+                r#"(module (memory (export "memory") 1) (data (i32.const 0) "{}")
+                   (func (export "alloc") (param i32) (result i32) (i32.const 4096))
+                   (func (export "on_command") (param i32 i32) (result i64) (i64.const 0))
+                   (func (export "on_columns") (param i32 i32) (result i64) (i64.const {})))"#,
+                reply.replace('"', "\\\""),
+                reply.len()
+            ),
+        )
+        .unwrap();
+        rt.state.start_plugins(&root);
+        // Off until the user turns it on.
+        assert!(rt.state.shown_plugin_columns().is_empty());
+        rt.state.toggle_column("colr.tag");
+        assert_eq!(rt.state.shown_plugin_columns().len(), 1);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("col-colr.tag").is_some());
+        rt.state.sync_columns();
+        wait_for(&mut rt, "a cell", |s| {
+            s.column_cells.values().any(|(_, v)| v == "X")
+        });
+        // Nothing selected: its shortcut does not apply, so the key is not taken.
+        assert!(rt.state.explorer.active().selected_paths().is_empty());
+        rt.state.plugin_trigger = (trailmix_plugin::Via::Shortcut, Some("Ctrl+Alt+J".into()));
+        assert!(!rt.state.run_command("colr.go"));
+        // From the palette it explains itself instead.
+        rt.state.plugin_trigger = Default::default();
+        assert!(rt.state.run_command("colr.go"));
+        assert_eq!(rt.state.notice.as_deref(), Some("Select something first"));
+        let _ = work;
     }
 
     #[test]

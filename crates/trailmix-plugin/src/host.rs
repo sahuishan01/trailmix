@@ -33,6 +33,13 @@ pub enum Event {
         denied: Vec<String>,
         logs: Vec<String>,
     },
+    /// Cells for a column: `values[i]` belongs to `paths[i]`.
+    Columns {
+        plugin: String,
+        column: String,
+        paths: Vec<String>,
+        values: Vec<String>,
+    },
     Failed {
         plugin: String,
         error: String,
@@ -49,6 +56,40 @@ pub enum Event {
 pub struct Context {
     pub cwd: String,
     pub selection: Vec<String>,
+    pub via: Via,
+    /// The shortcut that fired the command, when `via` is `Shortcut`.
+    pub chord: Option<String>,
+}
+
+/// How a command was started, so a plugin can tell its own shortcut from a menu click.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Via {
+    #[default]
+    Palette,
+    Shortcut,
+    Menu,
+}
+
+impl Via {
+    fn name(self) -> &'static str {
+        match self {
+            Via::Palette => "palette",
+            Via::Shortcut => "shortcut",
+            Via::Menu => "menu",
+        }
+    }
+}
+
+/// Most paths sent in one column request.
+pub const MAX_COLUMN_PATHS: usize = 200;
+
+/// A column a plugin offers, for the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColumnInfo {
+    pub id: String,
+    pub title: String,
+    pub width: f32,
+    pub right: bool,
 }
 
 #[derive(Debug)]
@@ -64,12 +105,23 @@ pub struct PluginInfo {
     pub version: String,
     pub permissions: Vec<&'static str>,
     pub commands: usize,
+    pub columns: Vec<ColumnInfo>,
     pub enabled: bool,
     pub status: Status,
 }
 
 /// A command's actions and the log lines it wrote.
 type Answer = (Vec<Action>, Vec<String>);
+
+/// What a finished request produced.
+enum Done {
+    Actions(Answer),
+    Cells {
+        column: String,
+        paths: Vec<String>,
+        values: Vec<String>,
+    },
+}
 
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -87,6 +139,7 @@ impl Shared {
 
 enum Req {
     Command(String),
+    Columns { column: String, paths: Vec<String> },
     Theme(String),
 }
 
@@ -171,6 +224,7 @@ impl Host {
                 version: p.manifest.version.clone(),
                 permissions: p.manifest.permissions.iter().map(|x| x.name()).collect(),
                 commands: p.manifest.commands.len(),
+                columns: p.manifest.columns.iter().map(column_info).collect(),
                 enabled: p.enabled.load(Ordering::Relaxed),
                 status: lock(&p.status).clone(),
             })
@@ -186,6 +240,45 @@ impl Host {
             })
             .flat_map(|p| p.manifest.commands.iter().cloned())
             .collect()
+    }
+
+    /// Columns of plugins that are switched on, not tripped, and allowed to see the files.
+    pub fn columns(&self) -> Vec<ColumnInfo> {
+        self.plugins
+            .iter()
+            .filter(|p| {
+                p.enabled.load(Ordering::Relaxed)
+                    && p.manifest.has(Permission::Columns)
+                    && !matches!(*lock(&p.status), Status::Tripped(_))
+            })
+            .flat_map(|p| p.manifest.columns.iter().map(column_info))
+            .collect()
+    }
+
+    /// Asks for the cells of `column` for `paths` (at most `MAX_COLUMN_PATHS`). Returns at once;
+    /// the answer comes as `Event::Columns`. A newer request for the same column replaces one
+    /// that has not started, so scrolling quickly never queues stale work.
+    pub fn request_columns(&self, column: &str, paths: Vec<String>) -> Result<(), String> {
+        let p = self
+            .plugins
+            .iter()
+            .find(|p| p.manifest.columns.iter().any(|c| c.id == column))
+            .ok_or_else(|| format!("no plugin provides the column `{column}`"))?;
+        if !p.enabled.load(Ordering::Relaxed) || !p.manifest.has(Permission::Columns) {
+            return Err("that column is switched off".into());
+        }
+        if matches!(*lock(&p.status), Status::Tripped(_)) {
+            return Err("that plugin is off for this session".into());
+        }
+        let mut paths = paths;
+        paths.truncate(MAX_COLUMN_PATHS);
+        self.send(
+            p,
+            Req::Columns {
+                column: column.to_string(),
+                paths,
+            },
+        )
     }
 
     pub fn set_enabled(&self, id: &str, on: bool) {
@@ -222,8 +315,14 @@ impl Host {
                 p.manifest.name
             ));
         }
-        let mut req =
-            serde_json::json!({ "api": crate::manifest::API_VERSION, "command": command });
+        let mut req = serde_json::json!({
+            "api": crate::manifest::API_VERSION,
+            "command": command,
+            "via": ctx.via.name(),
+        });
+        if let Some(ch) = &ctx.chord {
+            req["chord"] = ch.clone().into();
+        }
         if p.manifest.has(Permission::Cwd) {
             req["cwd"] = ctx.cwd.clone().into();
         }
@@ -276,6 +375,15 @@ impl Host {
             .map_err(|_| "the plugin's thread stopped at once".to_string())?;
         *slot = Some(tx);
         Ok(())
+    }
+}
+
+fn column_info(c: &crate::manifest::Column) -> ColumnInfo {
+    ColumnInfo {
+        id: c.id.clone(),
+        title: c.title.clone(),
+        width: c.width,
+        right: c.right,
     }
 }
 
@@ -341,16 +449,53 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
             false
         }
     };
-    while let Ok(req) = rx.recv() {
-        let result = catch_unwind(AssertUnwindSafe(|| -> Result<Option<Answer>, String> {
+    let mut pending: std::collections::VecDeque<Req> = Default::default();
+    loop {
+        if pending.is_empty() {
+            match rx.recv() {
+                Ok(r) => pending.push_back(r),
+                Err(_) => return,
+            }
+        }
+        while let Ok(r) = rx.try_recv() {
+            pending.push_back(r);
+        }
+        let Some(req) = pending.pop_front() else {
+            continue;
+        };
+        // A column request that a newer one for the same column has overtaken is not worth
+        // running: the app asks again for whatever it still needs.
+        if let Req::Columns { column, .. } = &req
+            && pending
+                .iter()
+                .any(|r| matches!(r, Req::Columns { column: c, .. } if c == column))
+        {
+            continue;
+        }
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<Option<Done>, String> {
             if instance.is_none() {
                 instance = Some(load_instance(&p, &shared)?);
                 *lock(&p.status) = Status::Running;
             }
             let inst = instance.as_mut().expect("just loaded");
             match &req {
-                Req::Command(json) => inst.command(json).map(Some),
+                Req::Command(json) => inst.command(json).map(|a| Some(Done::Actions(a))),
                 Req::Theme(json) => inst.theme(json).map(|_| None),
+                Req::Columns { column, paths } => {
+                    let json = serde_json::json!({
+                        "api": crate::manifest::API_VERSION,
+                        "column": column,
+                        "paths": paths,
+                    })
+                    .to_string();
+                    inst.columns(&json, paths.len()).map(|values| {
+                        Some(Done::Cells {
+                            column: column.clone(),
+                            paths: paths.clone(),
+                            values,
+                        })
+                    })
+                }
             }
         }));
         let outcome = match result {
@@ -358,7 +503,17 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
             Err(_) => Err("the plugin host panicked".to_string()),
         };
         match outcome {
-            Ok(Some((actions, logs))) => {
+            Ok(Some(Done::Cells {
+                column,
+                paths,
+                values,
+            })) => (shared.sink)(Event::Columns {
+                plugin: id.clone(),
+                column,
+                paths,
+                values,
+            }),
+            Ok(Some(Done::Actions((actions, logs)))) => {
                 let (allowed, denied) = filter(&p.manifest, actions);
                 (shared.sink)(Event::Actions {
                     plugin: id.clone(),

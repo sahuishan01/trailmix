@@ -342,6 +342,8 @@ fn context_is_only_sent_when_the_manifest_asks_for_it() {
     let ctx = Context {
         cwd: "/home/me".into(),
         selection: vec!["/home/me/a.txt".into()],
+        via: trailmix_plugin::Via::Shortcut,
+        chord: Some("Ctrl+Alt+H".into()),
     };
     for id in ["plain", "nosy"] {
         h.run_command(&format!("{id}.go"), &ctx).unwrap();
@@ -350,6 +352,9 @@ fn context_is_only_sent_when_the_manifest_asks_for_it() {
         };
         let req: serde_json::Value = serde_json::from_str(&logs[0]).unwrap();
         assert_eq!(req["command"], format!("{plugin}.go"));
+        // The plugin learns how it was started, whatever its permissions.
+        assert_eq!(req["via"], "shortcut");
+        assert_eq!(req["chord"], "Ctrl+Alt+H");
         if plugin == "plain" {
             assert!(
                 req.get("cwd").is_none() && req.get("selection").is_none(),
@@ -497,4 +502,87 @@ fn an_entry_that_is_a_link_out_of_the_plugin_folder_is_refused() {
         Event::Failed { error, .. } => assert!(error.contains("outside"), "{error}"),
         e => panic!("{e:?}"),
     }
+}
+
+fn install_columns(root: &Path, id: &str, perms: &str, reply: &str) -> PathBuf {
+    let d = root.join(id);
+    std::fs::create_dir_all(&d).unwrap();
+    let toml = format!(
+        "{}\n[[columns]]\nid = \"{id}.size\"\ntitle = \"Cells\"\nwidth = 90\nright = true\n",
+        manifest(id, perms)
+    );
+    std::fs::write(d.join("plugin.toml"), toml).unwrap();
+    let extra = format!(
+        "(func (export \"on_columns\") (param i32 i32) (result i64) (i64.const {}))",
+        reply.len()
+    );
+    std::fs::write(
+        d.join("plugin.wasm"),
+        wat("", "1", reply, "(i64.const 0)", &extra),
+    )
+    .unwrap();
+    d
+}
+
+#[test]
+fn column_cells_come_back_in_order_cut_to_fit_and_padded() {
+    let r = root("cols");
+    install_columns(
+        &r,
+        "cols",
+        "\"columns\"",
+        r#"{"values":["12 KB","x\u0001y"]}"#,
+    );
+    let (h, rx, problems) = host(&r, &[]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let cols = h.columns();
+    assert_eq!(cols.len(), 1);
+    assert_eq!(
+        (cols[0].id.as_str(), cols[0].width, cols[0].right),
+        ("cols.size", 90.0, true)
+    );
+    h.request_columns("cols.size", vec!["/a".into(), "/b".into(), "/c".into()])
+        .unwrap();
+    match next(&rx) {
+        Event::Columns {
+            column,
+            paths,
+            values,
+            ..
+        } => {
+            assert_eq!(column, "cols.size");
+            assert_eq!(paths, ["/a", "/b", "/c"]);
+            // Control characters are dropped; a short reply is padded with empty cells.
+            assert_eq!(values, ["12 KB", "xy", ""]);
+        }
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn columns_need_their_permission_and_are_hidden_when_the_plugin_is_off() {
+    let r = root("colperm");
+    install_columns(&r, "nocol", "\"notify\"", "{}");
+    let (h, _rx, problems) = host(&r, &[]);
+    assert_eq!(
+        problems.len(),
+        1,
+        "a [[columns]] table without the permission is refused"
+    );
+    assert!(h.columns().is_empty());
+    let r = root("coloff");
+    install_columns(&r, "off", "\"columns\"", "{}");
+    let (h, _rx, _) = host(&r, &["off"]);
+    assert!(h.columns().is_empty());
+    assert!(h.request_columns("off.size", vec!["/a".into()]).is_err());
+}
+
+#[test]
+fn a_bad_when_is_refused() {
+    let r = root("when");
+    let d = install(&r, "when", "", replying("{}").as_bytes());
+    let toml = std::fs::read_to_string(d.join("plugin.toml")).unwrap() + "when = \"sometimes\"\n";
+    std::fs::write(d.join("plugin.toml"), toml).unwrap();
+    let (_h, _rx, problems) = host(&r, &[]);
+    assert_eq!(problems.len(), 1);
 }

@@ -14,6 +14,8 @@ pub const FUEL_PER_CALL: u64 = 300_000_000;
 pub const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_WASM_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_REPLY_BYTES: usize = 1024 * 1024;
+/// Longest text a column cell keeps.
+pub const MAX_CELL_CHARS: usize = 80;
 const MAX_LOG_LINES: usize = 100;
 const MAX_LOG_BYTES: usize = 2048;
 
@@ -170,6 +172,44 @@ impl Running {
             reply.actions,
             std::mem::take(&mut self.store.data_mut().logs),
         ))
+    }
+
+    /// Runs `on_columns` with a JSON request `{"column","paths":[…]}` and returns one text per
+    /// path, in order. Each is cut to `MAX_CELL_CHARS`; a short or long reply is made to fit.
+    pub fn columns(&mut self, request: &str, count: usize) -> Result<Vec<String>, String> {
+        self.refuel()?;
+        let (ptr, len) = self.put(request.as_bytes())?;
+        let f = self
+            .instance
+            .get_typed_func::<(i32, i32), i64>(&mut self.store, "on_columns")
+            .map_err(|_| "the plugin exports no `on_columns(i32, i32) -> i64`".to_string())?;
+        let packed = f.call(&mut self.store, (ptr, len)).map_err(why)?;
+        let reply = self.take(packed)?;
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Cells {
+            #[serde(default)]
+            values: Vec<String>,
+        }
+        let cells: Cells = if reply.trim().is_empty() {
+            Cells { values: Vec::new() }
+        } else {
+            serde_json::from_str(&reply).map_err(|e| format!("bad reply from the plugin: {e}"))?
+        };
+        self.store.data_mut().logs.clear();
+        let mut values: Vec<String> = cells
+            .values
+            .into_iter()
+            .take(count)
+            .map(|v| {
+                v.chars()
+                    .filter(|c| !c.is_control())
+                    .take(MAX_CELL_CHARS)
+                    .collect()
+            })
+            .collect();
+        values.resize(count, String::new());
+        Ok(values)
     }
 
     /// Tells the plugin the theme (JSON). Plugins without `on_theme` simply ignore it.

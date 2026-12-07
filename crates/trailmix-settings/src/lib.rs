@@ -69,6 +69,8 @@ pub struct Settings {
     pub favorites: Vec<PathBuf>,
     /// Plugin ids the user has switched off.
     pub disabled_plugins: Vec<String>,
+    /// Plugin columns (ids like `size-tools.ratio`) the user turned on in the file list.
+    pub shown_columns: Vec<String>,
     /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
     pub keybindings: BTreeMap<String, Vec<String>>,
 }
@@ -102,6 +104,7 @@ impl Default for Settings {
             show_sidebar: true,
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),
+            shown_columns: Vec::new(),
             keybindings: BTreeMap::new(),
         }
     }

@@ -1094,6 +1094,16 @@ fn plugins_section(s: &App, q: &str) -> El {
                                 .color(c(&k.text_muted)),
                         ),
                 )
+                .children(p.columns.iter().map(|col| {
+                    let (id, shown) = (col.id.clone(), s.settings.shown_columns.contains(&col.id));
+                    chip(
+                        k,
+                        format!("plugin-column-{}", col.id),
+                        &format!("Column: {}", col.title),
+                        shown,
+                        move |s| s.toggle_column(&id),
+                    )
+                }))
                 .child(chip(
                     k,
                     format!("plugin-toggle-{}", p.id),

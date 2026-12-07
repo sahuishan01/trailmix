@@ -7,6 +7,9 @@ mod host;
 mod manifest;
 mod runtime;
 
-pub use host::{Context, Event, FAILURE_LIMIT, Host, PluginInfo, Problem, Status};
-pub use manifest::{API_VERSION, Manifest, Permission};
+pub use host::{
+    ColumnInfo, Context, Event, FAILURE_LIMIT, Host, MAX_COLUMN_PATHS, PluginInfo, Problem, Status,
+    Via,
+};
+pub use manifest::{API_VERSION, Column, Manifest, Permission};
 pub use runtime::{Action, FUEL_PER_CALL, MAX_MEMORY_BYTES};

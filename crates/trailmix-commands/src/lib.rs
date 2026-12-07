@@ -252,6 +252,9 @@ pub struct ExtraCommand {
     /// Where the command also appears in the right-click menu: `file`, `folder`, `any` (a file
     /// or folder) or `background` (empty space). `None`: palette and shortcuts only.
     pub menu: Option<String>,
+    /// When a shortcut may run it: `selection` (something selected), `file`, `folder`. Otherwise
+    /// the key is left for the app, so the plugin is only woken when it can do something.
+    pub when: Option<String>,
 }
 
 /// Shortcuts: defaults with the user's changes on top.

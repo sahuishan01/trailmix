@@ -18,6 +18,8 @@ permissions = ["notify", "clipboard", "cwd"]
 id = "hello.greet"        # must start with "<id>."
 title = "Hello: greet"
 keys = ["Mod+Alt+H"]      # optional; users can rebind it in Settings
+when = "selection"        # optional: only run from a shortcut when something is selected
+                          # ("selection", "file" or "folder"); otherwise the key is left to the app
 menu = "file"             # optional: also in the right-click menu for a "file", "folder",
                           # "any" (file or folder) or empty space ("background")
 ```
@@ -29,6 +31,32 @@ menu = "file"             # optional: also in the right-click menu for a "file",
 | `navigate`  | ask the app to open a folder                       |
 | `cwd`       | be told the open folder's path                     |
 | `selection` | be told the paths of the selected items            |
+| `columns`   | fill list columns (it is told the paths shown)     |
+
+## Columns
+
+```toml
+permissions = ["columns"]
+
+[[columns]]
+id = "hello.length"       # must start with "<id>."
+title = "Length"          # up to 24 characters
+width = 90                # optional, 48-400 points
+right = true              # optional: right-align
+```
+
+Columns are off until the user switches them on in Settings → Plugins. The app only asks about
+rows on screen (and a few around them), at most 200 paths per call, never twice for an unchanged
+file, and never waits for the answer. If the user scrolls on, a request that has not started is
+replaced by the newer one.
+
+## Shortcuts
+
+A command's `keys` are looked up by the app. The request tells the plugin how it was started:
+`"via": "shortcut" | "palette" | "menu"` and, for shortcuts, `"chord": "Ctrl+Alt+H"`. With `when`
+set, a shortcut that cannot apply (nothing selected, wrong kind) is not given to the plugin at
+all: the key passes on to the app, so a plugin can share a chord with ordinary typing without
+stealing it. The palette and menu explain what to select instead.
 
 ## The module
 
@@ -40,6 +68,9 @@ Core WebAssembly (`wasm32-unknown-unknown`, no WASI). Exports:
   and returns `(reply_ptr << 32) | reply_len`, a JSON reply such as
   `{"actions":[{"type":"notify","text":"Hi"},{"type":"copy","text":"…"},{"type":"navigate","path":"/tmp"}]}`
   (0 = no reply)
+* `on_columns(ptr: i32, len: i32) -> i64` — only for plugins with columns; gets
+  `{"api":1,"column":"hello.length","paths":["…","…"]}` and returns
+  `{"values":["12","7"]}`, one text per path in the same order (cut to 80 characters)
 * `on_theme(ptr: i32, len: i32)` — optional; gets the theme (`{"id","name","dark","tokens":{…}}`)
   when the plugin starts and whenever the theme changes
 

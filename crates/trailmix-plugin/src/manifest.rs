@@ -21,15 +21,18 @@ pub enum Permission {
     Selection,
     /// Receive the path of the open folder.
     Cwd,
+    /// Fill list columns: receive the paths of the files shown, in batches.
+    Columns,
 }
 
 impl Permission {
-    pub const ALL: [(&'static str, Permission); 5] = [
+    pub const ALL: [(&'static str, Permission); 6] = [
         ("notify", Permission::Notify),
         ("clipboard", Permission::Clipboard),
         ("navigate", Permission::Navigate),
         ("selection", Permission::Selection),
         ("cwd", Permission::Cwd),
+        ("columns", Permission::Columns),
     ];
 
     pub fn parse(s: &str) -> Option<Permission> {
@@ -57,6 +60,19 @@ struct Raw {
     permissions: Vec<String>,
     #[serde(default)]
     commands: Vec<RawCommand>,
+    #[serde(default)]
+    columns: Vec<RawColumn>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawColumn {
+    id: String,
+    title: String,
+    #[serde(default)]
+    width: Option<f32>,
+    #[serde(default)]
+    right: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +85,18 @@ struct RawCommand {
     /// `file`, `folder`, `any` or `background`: also list the command in the right-click menu.
     #[serde(default)]
     menu: Option<String>,
+    #[serde(default)]
+    when: Option<String>,
+}
+
+/// A list column a plugin fills in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Column {
+    /// `<plugin id>.<name>`.
+    pub id: String,
+    pub title: String,
+    pub width: f32,
+    pub right: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +108,7 @@ pub struct Manifest {
     pub entry: PathBuf,
     pub permissions: Vec<Permission>,
     pub commands: Vec<ExtraCommand>,
+    pub columns: Vec<Column>,
 }
 
 impl Manifest {
@@ -147,13 +176,23 @@ impl Manifest {
                     c.id
                 ));
             }
+            if let Some(w) = &c.when
+                && !matches!(w.as_str(), "selection" | "file" | "folder")
+            {
+                return Err(format!(
+                    "command `{}`: `when` must be selection, file or folder",
+                    c.id
+                ));
+            }
             commands.push(ExtraCommand {
                 id: c.id,
                 title: c.title,
                 keys: c.keys,
                 menu: c.menu,
+                when: c.when,
             });
         }
+        let columns = parse_columns(&raw.id, raw.columns, &permissions)?;
         Ok(Manifest {
             id: raw.id,
             name: raw.name,
@@ -161,6 +200,7 @@ impl Manifest {
             entry,
             permissions,
             commands,
+            columns,
         })
     }
 }
@@ -204,6 +244,55 @@ fn safe_relative(p: &str) -> Result<PathBuf, String> {
     }
     if out.as_os_str().is_empty() || p.contains('\\') && !cfg!(windows) {
         return Err("`entry` is not a usable path".into());
+    }
+    Ok(out)
+}
+
+const MAX_COLUMNS: usize = 4;
+
+fn parse_columns(
+    plugin: &str,
+    raw: Vec<RawColumn>,
+    permissions: &[Permission],
+) -> Result<Vec<Column>, String> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !permissions.contains(&Permission::Columns) {
+        return Err("`[[columns]]` needs the `columns` permission".into());
+    }
+    if raw.len() > MAX_COLUMNS {
+        return Err(format!("more than {MAX_COLUMNS} columns"));
+    }
+    let prefix = format!("{plugin}.");
+    let mut out: Vec<Column> = Vec::new();
+    for c in raw {
+        if !c.id.starts_with(&prefix)
+            || c.id.len() == prefix.len()
+            || !c.id.chars().all(|ch| {
+                ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '-' | '_')
+            })
+        {
+            return Err(format!(
+                "column `{}` must start with `{prefix}` and use a-z, 0-9, `.`, `-`, `_`",
+                c.id
+            ));
+        }
+        if out.iter().any(|o| o.id == c.id) {
+            return Err(format!("column `{}` is listed twice", c.id));
+        }
+        if c.title.trim().is_empty() || c.title.chars().count() > 24 {
+            return Err(format!(
+                "column `{}` needs a title of 1-24 characters",
+                c.id
+            ));
+        }
+        out.push(Column {
+            id: c.id,
+            title: c.title,
+            width: c.width.unwrap_or(110.0).clamp(48.0, 400.0),
+            right: c.right,
+        });
     }
     Ok(out)
 }

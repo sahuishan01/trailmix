@@ -1,3 +1,8 @@
+## Build 24 — PDF preview, plugin columns
+- **PDF preview.** Select a PDF with the preview pane on and its first page appears; use ‹ › in the pane to turn pages. Drawn by a built-in renderer (no extra software); files over 64 MiB and encrypted PDFs say so instead.
+- **Plugin columns.** Plugins with the `columns` permission can add columns to the file list (switch them on in Settings → Plugins). Only rows you can see are computed, in the background, so lists stay fast.
+- **Shortcuts reach plugins smartly.** A plugin is told whether it was started by a shortcut, the palette or the menu (and which keys). A plugin shortcut that cannot apply right now, for example nothing is selected, leaves the key to the app instead of swallowing it.
+
 ## Build 23 — Tab drag preview
 - **Dragging a tab shows a preview** that follows the pointer. A tab is never pulled out while the pointer is over the app: it only reorders. Drag it outside the window and the preview says "release to open in a new window"; the new window opens when you let go.
 

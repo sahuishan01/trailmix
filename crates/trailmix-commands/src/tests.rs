@@ -86,6 +86,7 @@ fn plugin_commands_join_the_keymap_but_cannot_steal_defaults() {
         title: "Hello".into(),
         keys: vec!["Mod+C".into(), "Mod+Alt+H".into()],
         menu: None,
+        when: None,
     }];
     let km = Keymap::build(&none(), &extra);
     assert_eq!(

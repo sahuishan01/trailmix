@@ -144,6 +144,9 @@ pub struct App {
     pub type_buf: (String, Option<std::time::Instant>),
     /// Zoom of the previewed image: 1 fits the pane.
     pub preview_zoom: f32,
+    /// Page of a PDF the preview shows (zero-based).
+    pub pdf_page: usize,
+    pub(crate) keep_pdf_page: bool,
     /// Zip files being browsed: the unpacked copy's folder -> the zip it came from.
     pub archives: std::collections::HashMap<PathBuf, PathBuf>,
     /// Command ids behind the plugin items of the open menu (`MenuAction::Plugin(i)`).
@@ -162,6 +165,13 @@ pub struct App {
     pub menu: Option<MenuState>,
     pub plugins: Option<Arc<trailmix_plugin::Host>>,
     pub plugin_problems: Vec<String>,
+    /// How the plugin command being run was started (shortcut, palette or menu).
+    pub plugin_trigger: (trailmix_plugin::Via, Option<String>),
+    /// Cells plugins filled in: (column, path) -> (modified time it was computed for, text).
+    pub column_cells:
+        std::collections::HashMap<(String, PathBuf), (Option<std::time::SystemTime>, String)>,
+    /// Cells already asked for, with the modified time, so nothing is asked twice.
+    pub column_asked: std::collections::HashMap<(String, PathBuf), Option<std::time::SystemTime>>,
     pub search: Option<crate::find::SearchUi>,
     /// A control `poll` should focus as soon as it exists in the tree.
     pub want_focus: Option<(String, u8)>,
@@ -314,6 +324,8 @@ impl App {
             label_filter: None,
             type_buf: Default::default(),
             preview_zoom: 1.0,
+            pdf_page: 0,
+            keep_pdf_page: false,
             archives: Default::default(),
             plugin_menu: Vec::new(),
             custom_themes: Vec::new(),
@@ -325,6 +337,9 @@ impl App {
             info: None,
             menu: None,
             plugins: None,
+            plugin_trigger: Default::default(),
+            column_cells: Default::default(),
+            column_asked: Default::default(),
             plugin_problems: Vec::new(),
             search: None,
             want_focus: None,
@@ -711,7 +726,9 @@ impl App {
         if let MenuAction::Plugin(i) = action {
             self.menu = None;
             if let Some(id) = self.plugin_menu.get(usize::from(i)).cloned() {
+                self.plugin_trigger = (trailmix_plugin::Via::Menu, None);
                 self.run_plugin_command(&id);
+                self.plugin_trigger = Default::default();
             }
             return;
         }

@@ -42,6 +42,11 @@ impl App {
             return true;
         };
         self.preview_zoom = 1.0;
+        if self.preview.as_ref().map(|p| &p.path) != Some(&path) && !self.keep_pdf_page {
+            self.pdf_page = 0;
+        }
+        self.keep_pdf_page = false;
+        let (pdf_page, pdf_cache) = (self.pdf_page, self.pdf_cache_dir());
         self.preview_token += 1;
         let token = self.preview_token;
         self.preview = Some(PreviewState {
@@ -51,7 +56,11 @@ impl App {
         });
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let spawned = rune::task::spawn("trailmix-preview", move || {
-            let content = trailmix_core::preview::preview(&path);
+            let content = if crate::pdf::is_pdf(&path) {
+                crate::pdf::preview(&path, pdf_page, &pdf_cache)
+            } else {
+                trailmix_core::preview::preview(&path)
+            };
             let _ = tx.send(Msg::Preview { token, content });
             if let Some(w) = &waker {
                 w();
@@ -61,6 +70,20 @@ impl App {
             self.preview = None;
         }
         true
+    }
+
+    fn pdf_cache_dir(&self) -> PathBuf {
+        self.config_path
+            .parent()
+            .map(|p| p.join("cache").join("pdf"))
+            .unwrap_or_else(|| std::env::temp_dir().join("trailmix-pdf"))
+    }
+
+    /// Shows another page of the PDF in the pane.
+    pub fn set_pdf_page(&mut self, page: usize) {
+        self.pdf_page = page;
+        self.keep_pdf_page = true;
+        self.preview = None;
     }
 
     /// Width the preview pane (and its divider) takes from the window, 0 when off.
@@ -191,6 +214,60 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                         } else {
                             shown.w_full().grow(1.0).min_h(0.0)
                         });
+                    }
+                }
+                Some(Preview::Pdf {
+                    png,
+                    page,
+                    pages,
+                    size,
+                }) => {
+                    let (page, pages) = (*page, *pages);
+                    body = body.child(
+                        row()
+                            .gap(6.0)
+                            .items_center()
+                            .child(muted(format!(
+                                "{} · page {} of {pages}",
+                                human_size(*size),
+                                page + 1
+                            )))
+                            .child(rune::spacer())
+                            .child(crate::overlays::small_chip(
+                                k,
+                                "pdf-prev".into(),
+                                "‹",
+                                false,
+                                move |s| s.set_pdf_page(page.saturating_sub(1)),
+                            ))
+                            .child(crate::overlays::small_chip(
+                                k,
+                                "pdf-next".into(),
+                                "›",
+                                false,
+                                move |s| s.set_pdf_page((page + 1).min(pages - 1)),
+                            )),
+                    );
+                    if let Some(cache) = &s.images {
+                        let scale = cx.env().scale.max(1.0);
+                        let img = cache.file_scaled(png, w, scale);
+                        body = body.child(
+                            col()
+                                .key("preview-pdf")
+                                .w_full()
+                                .grow(1.0)
+                                .min_h(0.0)
+                                .scroll(rune::ScrollSpec {
+                                    stick_bottom: false,
+                                })
+                                .child(
+                                    el().role("image")
+                                        .label("PDF page")
+                                        .pixels_fit(img.pixels(), SurfaceFit::Fit)
+                                        .w_full()
+                                        .h(w * 1.4),
+                                ),
+                        );
                     }
                 }
                 Some(Preview::Text {
