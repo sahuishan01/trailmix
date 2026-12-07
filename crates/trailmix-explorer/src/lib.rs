@@ -34,6 +34,8 @@ pub enum Command {
     ToggleGroup(String),
     ToggleHidden,
     SetFilter(String),
+    /// Shows only these paths (a colour label filter); `None` shows everything.
+    SetOnly(Option<HashSet<PathBuf>>),
     /// Remember the selection for a later `Paste`.
     Copy,
     Cut,
@@ -49,6 +51,7 @@ pub enum Command {
     CommitRename(String),
     CancelRename,
     Undo,
+    Redo,
     /// Once `path` appears in this tab's listing, select it and start renaming it.
     RevealAndRename(PathBuf),
     /// Once `path` appears in this tab's listing, select it.
@@ -107,6 +110,7 @@ impl Command {
             Command::ToggleGroup(_) => "explorer.toggle_group",
             Command::ToggleHidden => "explorer.toggle_hidden",
             Command::SetFilter(_) => "explorer.filter",
+            Command::SetOnly(_) => "explorer.only",
             Command::Copy => "explorer.copy",
             Command::Cut => "explorer.cut",
             Command::Paste => "explorer.paste",
@@ -117,6 +121,7 @@ impl Command {
             Command::CommitRename(_) => "explorer.commit_rename",
             Command::CancelRename => "explorer.cancel_rename",
             Command::Undo => "explorer.undo",
+            Command::Redo => "explorer.redo",
             Command::RevealAndRename(_) => "explorer.reveal_and_rename",
             Command::RevealAndSelect(_) => "explorer.reveal_and_select",
             Command::OpenInNewTab => "explorer.open_in_new_tab",
@@ -164,6 +169,7 @@ pub enum Effect {
         new_name: String,
     },
     Undo,
+    Redo,
     CopyText(String),
     Compress {
         sources: Vec<PathBuf>,
@@ -199,6 +205,8 @@ pub struct Tab {
     /// Headings of the groups folded shut (their entries are left out of the view).
     collapsed: HashSet<String>,
     pub filter: String,
+    /// When set, only these paths are listed.
+    pub only: Option<HashSet<PathBuf>>,
     pub show_hidden: bool,
     /// Incremented per listing request; chunks from older requests are dropped.
     generation: u64,
@@ -248,6 +256,7 @@ impl Tab {
             groups: Vec::new(),
             collapsed: HashSet::new(),
             filter: String::new(),
+            only: None,
             show_hidden,
             generation: 0,
             loading: false,
@@ -277,6 +286,11 @@ impl Tab {
     pub fn group_headings(&self) -> usize {
         self.groups.len()
     }
+    /// Every entry of the folder, whatever the filters hide.
+    pub fn all_paths(&self) -> Vec<PathBuf> {
+        self.entries.iter().map(|e| e.path.clone()).collect()
+    }
+
     pub fn visible_len(&self) -> usize {
         self.view.len()
     }
@@ -318,11 +332,13 @@ impl Tab {
         // Same rules as the subfolder search: a word matches anywhere, `*` and `?` make a pattern.
         let matcher = trailmix_core::search::Matcher::new(&self.filter);
         let entries = &self.entries;
+        let only = &self.only;
         let mut view: Vec<usize> = (0..entries.len())
             .filter(|&i| {
                 matcher
                     .as_ref()
                     .is_none_or(|m| m.is_match(&entries[i].name))
+                    && only.as_ref().is_none_or(|o| o.contains(&entries[i].path))
             })
             .collect();
         let spec = self.sort;
@@ -498,6 +514,7 @@ impl Tab {
         self.anchor = None;
         self.focus = None;
         self.filter.clear();
+        self.only = None;
     }
 }
 
@@ -815,6 +832,12 @@ impl Explorer {
                 // Hidden entries are filtered at listing time, so this needs a fresh listing.
                 vec![t.request_listing()]
             }
+            Command::SetOnly(only) => {
+                let t = self.active_mut();
+                t.only = only;
+                t.rebuild_view();
+                vec![]
+            }
             Command::SetFilter(f) => {
                 let t = self.active_mut();
                 t.filter = f;
@@ -888,6 +911,7 @@ impl Explorer {
                 vec![]
             }
             Command::Undo => vec![Effect::Undo],
+            Command::Redo => vec![Effect::Redo],
             Command::OpenInNewTab => {
                 let t = self.active();
                 let Some(e) = t

@@ -126,7 +126,12 @@ pub struct App {
     pub jobs: Vec<JobState>,
     pub conflict: Option<PendingConflict>,
     /// One entry per user action, newest last.
+    /// The colour the folder list is narrowed to, if any.
+    pub label_filter: Option<String>,
+    /// What has been typed to jump to a file, and when the last letter came.
+    pub type_buf: (String, Option<std::time::Instant>),
     undo_stack: Vec<Undos>,
+    redo_stack: Vec<Undos>,
     /// A short message about the last operation (usually an error), shown in the status bar.
     pub notice: Option<String>,
     /// A calm message ("Copied path"), shown in the status bar.
@@ -278,7 +283,10 @@ impl App {
             rename_for: None,
             jobs: Vec::new(),
             conflict: None,
+            label_filter: None,
+            type_buf: Default::default(),
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             notice: None,
             info: None,
             menu: None,
@@ -377,7 +385,7 @@ impl App {
     }
 
     pub fn dispatch(&mut self, cmd: Command) {
-        if !matches!(cmd, Command::Undo) {
+        if !matches!(cmd, Command::Undo | Command::Redo) {
             self.notice = None;
             self.info = None;
         }
@@ -659,6 +667,14 @@ impl App {
             self.menu = None;
             return self.rename_selection();
         }
+        if action == MenuAction::Label {
+            // The label choices are palette commands: show just those.
+            self.open_palette();
+            if let Some(p) = self.overlays.palette.as_mut() {
+                p.query = TextEdit::new("Label: ");
+            }
+            return self.palette_refresh();
+        }
         self.menu = None;
         self.notice = None;
         self.info = None;
@@ -701,7 +717,10 @@ impl App {
             label: kind.label(),
             progress: Progress::default(),
             cancel: cancel.clone(),
-            is_undo: matches!(kind, JobKind::Undo(_)),
+            undo_kind: match kind {
+                JobKind::Undo(_, redo) => Some(redo),
+                _ => None,
+            },
         });
         let (trash, tx) = (self.trash.clone(), self.tx.clone());
         let name = format!("trailmix-job-{id}");
@@ -802,8 +821,12 @@ impl App {
             Effect::NewFolder { parent } => self.start_job(JobKind::NewFolder { parent }),
             Effect::Rename { path, new_name } => self.start_job(JobKind::Rename { path, new_name }),
             Effect::Undo => match self.undo_stack.pop() {
-                Some(steps) => self.start_job(JobKind::Undo(steps)),
+                Some(steps) => self.start_job(JobKind::Undo(steps, false)),
                 None => self.notice = Some("Nothing to undo".into()),
+            },
+            Effect::Redo => match self.redo_stack.pop() {
+                Some(steps) => self.start_job(JobKind::Undo(steps, true)),
+                None => self.notice = Some("Nothing to redo".into()),
             },
         }
     }
@@ -913,17 +936,26 @@ impl App {
     }
 
     fn finish_job(&mut self, job: JobId, out: Outcome) {
-        let was_undo = self
+        let kind = self
             .jobs
             .iter()
             .find(|j| j.id == job)
-            .is_some_and(|j| j.is_undo);
+            .and_then(|j| j.undo_kind);
         self.jobs.retain(|j| j.id != job);
-        if !was_undo {
+        if kind.is_none() {
             self.follow_moves(&out.undos);
         }
-        if !out.undos.is_empty() && !was_undo {
-            self.undo_stack.push(out.undos);
+        if !out.undos.is_empty() {
+            match kind {
+                // An undo can be redone, and a redo undone again.
+                Some(false) => self.redo_stack.push(out.undos),
+                Some(true) => self.undo_stack.push(out.undos),
+                // A new action ends the redo history.
+                None => {
+                    self.redo_stack.clear();
+                    self.undo_stack.push(out.undos);
+                }
+            }
             let extra = self.undo_stack.len().saturating_sub(50);
             self.undo_stack.drain(..extra);
         }
@@ -1079,7 +1111,7 @@ impl App {
                 ..Default::default()
             },
             cancel: Arc::new(AtomicBool::new(false)),
-            is_undo: false,
+            undo_kind: None,
         });
         self.notice = Some("Could not delete todo.txt: permission denied".into());
     }

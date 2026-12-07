@@ -48,6 +48,9 @@ impl App {
             self.tags.set(p, colour);
         }
         let _ = self.tags.save(&self.tags_file());
+        if let Some(c) = self.label_filter.clone() {
+            self.run_filter_command(&format!("filter.{c}"));
+        }
     }
 
     /// `tag.red` … `tag.gray`, `tag.clear`.
@@ -57,6 +60,28 @@ impl App {
             Some(c) if COLOURS.contains(&c) => self.set_label(Some(c)),
             _ => return false,
         }
+        true
+    }
+
+    /// `filter.<colour>` lists only the labelled items of that colour; `filter.clear` lists all.
+    pub fn run_filter_command(&mut self, id: &str) -> bool {
+        let only = match id.strip_prefix("filter.") {
+            Some("clear") => None,
+            Some(c) if COLOURS.contains(&c) => Some(
+                self.explorer
+                    .active()
+                    .all_paths()
+                    .into_iter()
+                    .filter(|p| self.tags.get(p) == Some(c))
+                    .collect(),
+            ),
+            _ => return false,
+        };
+        self.label_filter = id
+            .strip_prefix("filter.")
+            .filter(|c| *c != "clear")
+            .map(String::from);
+        self.dispatch(trailmix_explorer::Command::SetOnly(only));
         true
     }
 

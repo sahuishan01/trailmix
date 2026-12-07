@@ -20,6 +20,7 @@ mod plugins;
 mod preview;
 mod sidebar;
 mod tags;
+mod typeahead;
 mod ui;
 mod update;
 mod view;
@@ -186,6 +187,20 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
             }));
             return true;
         }
+    }
+    // Typing a name jumps to the first file that starts with it.
+    if let Key::Text(t) = &ev.key
+        && !m.alt
+        && !m.ctrl
+        && !m.cmd
+        && s.search.is_none()
+        && s.overlays.bulk.is_none()
+        && s.dupes.is_none()
+        && s.whats_new.is_none()
+        && s.address_focus_free()
+        && s.type_ahead(t)
+    {
+        return true;
     }
     let Some(chord) = commands::chord_of(ev) else {
         return false;
@@ -716,6 +731,57 @@ mod tests {
         rt.state.dispatch(Command::Undo);
         idle(&mut rt);
         assert!(work.join("b.txt").exists() && !work.join("dst/b.txt").exists());
+    }
+
+    #[test]
+    fn redo_replays_what_undo_took_back() {
+        let (mut rt, work) = ops_runtime();
+        pick(&mut rt, &["b.txt"]);
+        rt.state.dispatch(Command::Cut);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.dispatch(Command::Paste);
+        idle(&mut rt);
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(work.join("b.txt").exists() && !work.join("dst/b.txt").exists());
+        rt.state.dispatch(Command::Redo);
+        idle(&mut rt);
+        assert!(!work.join("b.txt").exists() && work.join("dst/b.txt").exists());
+        // And it can be undone once more.
+        rt.state.dispatch(Command::Undo);
+        idle(&mut rt);
+        assert!(work.join("b.txt").exists() && !work.join("dst/b.txt").exists());
+    }
+
+    #[test]
+    fn a_colour_filter_lists_only_that_label_and_clears() {
+        let (mut rt, _work) = ops_runtime();
+        pick(&mut rt, &["a.txt"]);
+        rt.state.set_label(Some("red"));
+        pick(&mut rt, &["b.txt"]);
+        rt.state.set_label(Some("blue"));
+        assert!(rt.state.run_command("filter.red"));
+        assert_eq!(names(&rt), vec!["a.txt".to_string()]);
+        // Relabelling while filtered keeps the filter current.
+        pick(&mut rt, &["a.txt"]);
+        rt.state.set_label(Some("blue"));
+        assert!(names(&rt).is_empty());
+        assert!(rt.state.run_command("filter.clear"));
+        assert!(names(&rt).len() >= 3);
+    }
+
+    #[test]
+    fn typing_a_name_jumps_to_the_first_match() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.type_ahead("b");
+        let t = rt.state.explorer.active();
+        let sel: Vec<String> = t
+            .visible()
+            .filter(|e| t.selection.contains(&e.id))
+            .map(|e| e.name.clone())
+            .collect();
+        assert_eq!(sel, vec!["b.txt".to_string()]);
     }
 
     #[test]

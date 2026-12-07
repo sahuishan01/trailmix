@@ -126,6 +126,7 @@ impl App {
             "file.extract" => self.menu_pick(MenuAction::Extract),
             "file.properties" => self.menu_pick(MenuAction::Properties),
             "edit.undo" => self.dispatch(C::Undo),
+            "edit.redo" => self.dispatch(C::Redo),
             "edit.select_all" => self.dispatch(C::Select(Select::All)),
             "view.hidden" => {
                 self.dispatch(C::ToggleHidden);
@@ -165,6 +166,7 @@ impl App {
             "palette.open" => self.open_palette(),
             "settings.open" => self.open_settings(),
             other if other.starts_with("tag.") => return self.run_tag_command(other),
+            other if other.starts_with("filter.") => return self.run_filter_command(other),
             other => return self.run_extra_command(other),
         }
         true

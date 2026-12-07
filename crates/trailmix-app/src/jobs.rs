@@ -32,7 +32,8 @@ pub enum JobKind {
         path: PathBuf,
         new_name: String,
     },
-    Undo(Undos),
+    /// Steps to apply; `true` when this is a redo (so the inverse goes on the undo stack).
+    Undo(Undos, bool),
     Compress {
         sources: Vec<PathBuf>,
         dest_dir: PathBuf,
@@ -67,7 +68,8 @@ impl JobKind {
             JobKind::NewFile { .. } => "Creating file".into(),
             JobKind::BulkRename { renames } => format!("Renaming {} items", renames.len()),
             JobKind::Rename { .. } => "Renaming".into(),
-            JobKind::Undo(_) => "Undoing".into(),
+            JobKind::Undo(_, false) => "Undoing".into(),
+            JobKind::Undo(_, true) => "Redoing".into(),
             JobKind::Compress { sources, .. } => format!("Compressing {}", n(sources)),
             JobKind::Extract { zip } => format!(
                 "Extracting {}",
@@ -100,7 +102,8 @@ pub struct JobState {
     pub label: String,
     pub progress: Progress,
     pub cancel: Arc<AtomicBool>,
-    pub is_undo: bool,
+    /// `Some(redo)` for an undo or redo job.
+    pub undo_kind: Option<bool>,
 }
 
 /// A name clash waiting for the user. The worker is blocked on `reply` until it is answered.
@@ -375,7 +378,7 @@ pub fn run(
                 },
             }
         }
-        JobKind::Undo(steps) => {
+        JobKind::Undo(steps, _) => {
             let mut dirs = vec![];
             for step in &steps {
                 match step {
@@ -396,7 +399,12 @@ pub fn run(
                 .err()
                 .and_then(fail);
             Outcome {
-                undos: vec![],
+                // What puts it back again: the other of Undo and Redo replays it.
+                undos: if error.is_none() {
+                    invert(&steps)
+                } else {
+                    vec![]
+                },
                 dirs,
                 reveal: None,
                 error,
@@ -406,4 +414,24 @@ pub fn run(
         }
     };
     send(Msg::JobDone { job: id, out });
+}
+
+/// The steps that redo what `steps` undoes (or undo what a redo did), in an order
+/// `ops::undo_steps` applies them in: it walks backwards, so the list is reversed.
+pub fn invert(steps: &[Undo]) -> Undos {
+    steps
+        .iter()
+        .rev()
+        .map(|u| match u {
+            Undo::MoveBack { from, to } => Undo::MoveBack {
+                from: to.clone(),
+                to: from.clone(),
+            },
+            Undo::RemoveCreated(p) => Undo::RestoreTrashed(p.clone()),
+            Undo::RestoreTrashed(p) => Undo::RemoveCreated(p.clone()),
+            Undo::RenameBack(pairs) => {
+                Undo::RenameBack(pairs.iter().map(|(a, b)| (b.clone(), a.clone())).collect())
+            }
+        })
+        .collect()
 }

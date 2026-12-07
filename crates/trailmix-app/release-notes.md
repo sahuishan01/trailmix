@@ -1,3 +1,8 @@
+## Build 19 — Redo, label filter, type to find
+- **Redo.** Ctrl+Shift+Z or Ctrl+Y puts back what Undo took away (moves, renames, copies, deletes), and it can be undone again.
+- **Colour labels:** right-click → "Colour label…" lists the colours; Ctrl+Shift+P → "Show only red labels" (and the other colours) narrows the folder to that label, and "Show all" clears it.
+- **Type to find.** Just start typing a name in the file list and the first file that starts with it is selected (the text resets after a second). Ctrl+F still filters and searches subfolders.
+
 ## Build 18 — Mouse multi-select, scrolling tabs, restart after update
 - **What's new now always opens after an update.** It used to compare against the CI build number and could stay shut; every new section is shown once.
 - **Select several files with the mouse:** Ctrl- or Cmd-click toggles a file, Shift-click selects a range, and the new **Select** button (top bar) makes every plain click toggle, so no keys are needed.

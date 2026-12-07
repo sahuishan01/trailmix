@@ -24,6 +24,8 @@ pub enum MenuAction {
     Refresh,
     /// Adds the folder to the sidebar; the app owns the list, so it handles this itself.
     Pin,
+    /// Opens the label choices; the app owns the palette.
+    Label,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +121,7 @@ impl Explorer {
                     MenuItem::act(Compress, "Compress to ZIP", "", true),
                     MenuItem::act(Extract, "Extract here", "", one_zip),
                     MenuItem::Separator,
+                    MenuItem::act(Label, "Colour label…", "", !picked.is_empty()),
                     MenuItem::act(Pin, "Pin to sidebar", "", one_dir),
                     MenuItem::act(Properties, "Properties", "", true),
                 ]
@@ -131,7 +134,7 @@ impl Explorer {
         let cmd = match action {
             MenuAction::Open => Command::OpenFocused,
             MenuAction::OpenInNewTab => Command::OpenInNewTab,
-            MenuAction::OpenWith | MenuAction::Pin => return vec![],
+            MenuAction::OpenWith | MenuAction::Pin | MenuAction::Label => return vec![],
             MenuAction::Cut => Command::Cut,
             MenuAction::Copy => Command::Copy,
             MenuAction::CopyPath => Command::CopyPath,
