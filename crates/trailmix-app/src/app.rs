@@ -140,6 +140,9 @@ pub struct App {
     pub preview_zoom: f32,
     /// Zip files being browsed: the unpacked copy's folder -> the zip it came from.
     pub archives: std::collections::HashMap<PathBuf, PathBuf>,
+    pub workspaces: trailmix_settings::workspaces::Workspaces,
+    /// How a new window is opened for a torn-off tab (`None`: start another process).
+    pub new_window: Option<NewWindow>,
     undo_stack: Vec<Undos>,
     redo_stack: Vec<Undos>,
     /// A short message about the last operation (usually an error), shown in the status bar.
@@ -272,6 +275,12 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Opens a window for a folder (replaced in tests).
+pub type NewWindow = Box<dyn Fn(&std::path::Path)>;
+
+/// How far below its place a tab must be dropped to leave the window.
+const TEAR_OFF: f32 = 70.0;
+
 impl App {
     pub fn new(start: PathBuf, settings: Settings) -> App {
         App::with_trash(start, settings, Arc::new(trailmix_trash::SystemTrash))
@@ -297,6 +306,8 @@ impl App {
             type_buf: Default::default(),
             preview_zoom: 1.0,
             archives: Default::default(),
+            workspaces: Default::default(),
+            new_window: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             notice: None,
@@ -411,7 +422,10 @@ impl App {
                 self.closed_tabs.drain(..extra);
             }
         }
-        let view_cmd = matches!(cmd, Command::SortBy(_) | Command::SetGroup(_));
+        let view_cmd = matches!(
+            cmd,
+            Command::SortBy(_) | Command::SetGroup(_) | Command::ToggleGroup(_)
+        );
         let cmd_copy = view_cmd.then(|| cmd.clone());
         for fx in self.explorer.update(cmd) {
             self.run(fx);
@@ -435,7 +449,7 @@ impl App {
     }
 
     /// Watches exactly the folders open in tabs.
-    fn sync_watches(&mut self) {
+    pub(crate) fn sync_watches(&mut self) {
         let Some(w) = self.watcher.as_mut() else {
             return;
         };
@@ -1050,10 +1064,12 @@ impl App {
 
     /// Drag of a tab: crossing half a tab width in either direction swaps it with its
     /// neighbour (the tab stays under the pointer).
-    pub fn drag_tab(&mut self, id: TabId, phase: rune::Phase, dx: f32) {
+    pub fn drag_tab(&mut self, id: TabId, phase: rune::Phase, dx: f32, dy: f32) {
         const STEP: f32 = 120.0;
         match phase {
             rune::Phase::Down => self.tab_drag = 0.0,
+            // Dropped well below the bar: the tab leaves for a window of its own.
+            rune::Phase::Up if dy > TEAR_OFF => self.tear_off(id),
             _ => {
                 let Some(i) = self.explorer.tabs().iter().position(|t| t.id == id) else {
                     return;
@@ -1068,6 +1084,38 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Moves a tab into a new window: another Trailmix process opens its folder and the tab
+    /// closes here (the last tab, and pinned ones, stay).
+    pub fn tear_off(&mut self, id: TabId) {
+        if self.explorer.tabs().len() < 2 || self.explorer.is_pinned(id) {
+            return;
+        }
+        let Some(i) = self.explorer.tabs().iter().position(|t| t.id == id) else {
+            return;
+        };
+        let path = self.explorer.tabs()[i].path().to_path_buf();
+        let started = match &self.new_window {
+            Some(f) => {
+                f(&path);
+                true
+            }
+            None => std::env::current_exe()
+                .and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .arg("--new-window")
+                        .arg(&path)
+                        .spawn()
+                })
+                .is_ok(),
+        };
+        if !started {
+            self.notice = Some("Could not open a new window".into());
+            return;
+        }
+        self.explorer.set_active(i);
+        self.dispatch(Command::CloseTab);
     }
 
     pub fn activate_tab(&mut self, id: TabId) {

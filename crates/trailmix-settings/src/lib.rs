@@ -4,6 +4,7 @@
 pub mod session;
 pub mod tags;
 pub mod views;
+pub mod workspaces;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

@@ -187,7 +187,7 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.activate_tab(id))
                 .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| {
-                    s.drag_tab(id, d.phase, d.dx)
+                    s.drag_tab(id, d.phase, d.dx, d.dy)
                 })
                 .child(text(title).color(if active {
                     c(&k.text_primary)

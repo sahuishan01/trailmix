@@ -26,6 +26,7 @@ mod ui;
 mod update;
 mod view;
 mod whatsnew;
+mod workspaces;
 
 use app::{App, config_path, home_dir};
 use rune::{AppSpec, Key, KeyEvent, Tx};
@@ -74,6 +75,7 @@ fn init() -> App {
         &app.config_path.with_file_name("folder_views.toml"),
     );
     app.load_tags();
+    app.load_workspaces();
     app.maybe_show_whats_new();
     std::thread::spawn(archive::sweep);
     app.sync_views();
@@ -215,7 +217,8 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
 
 fn main() {
     // Already running? Hand the path over and let that window show it.
-    if let Some(path) = cli_path() {
+    let new_window = std::env::args_os().any(|a| a == "--new-window");
+    if let Some(path) = cli_path().filter(|_| !new_window) {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let cfg = config_path();
         if let Some(dir) = cfg.parent()
@@ -811,6 +814,87 @@ mod tests {
         assert!(rt.state.archives.values().any(|z| *z == zip));
         // The zip is untouched.
         assert!(zip.exists());
+    }
+
+    #[test]
+    fn folded_groups_come_back_when_the_folder_is_shown_again() {
+        let (mut rt, work) = ops_runtime();
+        assert!(rt.state.run_command("view.group_kind"));
+        let label = rt
+            .state
+            .explorer
+            .active()
+            .group_headings_labels()
+            .into_iter()
+            .next()
+            .expect("a heading");
+        rt.state.dispatch(Command::ToggleGroup(label.clone()));
+        assert!(
+            rt.state
+                .folder_views
+                .get(&work)
+                .is_some_and(|v| v.collapsed.contains(&label))
+        );
+        // Leave and return: the same group is still folded.
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        rt.state.sync_views();
+        rt.state.dispatch(Command::Navigate(work.clone()));
+        idle(&mut rt);
+        rt.state.sync_views();
+        assert!(
+            rt.state
+                .explorer
+                .active()
+                .collapsed_groups()
+                .contains(&label)
+        );
+    }
+
+    #[test]
+    fn a_workspace_saves_the_tabs_and_opens_them_again() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.dispatch(Command::NewTab);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        idle(&mut rt);
+        assert!(rt.state.run_command("workspace.save"));
+        assert_eq!(rt.state.workspaces.items.len(), 1);
+        // Change the tabs, then bring the workspace back.
+        rt.state.dispatch(Command::CloseTab);
+        assert_eq!(rt.state.explorer.tabs().len(), 1);
+        assert!(rt.state.run_command("workspace.open.0"));
+        idle(&mut rt);
+        let paths: Vec<_> = rt
+            .state
+            .explorer
+            .tabs()
+            .iter()
+            .map(|t| t.path().to_path_buf())
+            .collect();
+        assert_eq!(paths, vec![work.clone(), work.join("dst")]);
+        assert!(rt.state.run_command("workspace.delete.0"));
+        assert!(rt.state.workspaces.items.is_empty());
+    }
+
+    #[test]
+    fn a_tab_dropped_below_the_bar_moves_to_a_new_window() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.dispatch(Command::NewTab);
+        rt.state.dispatch(Command::Navigate(work.join("dst")));
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = opened.clone();
+        rt.state.new_window = Some(Box::new(move |p| log.borrow_mut().push(p.to_path_buf())));
+        let id = rt.state.explorer.active().id;
+        // A short drop only reorders; a long one tears the tab off.
+        rt.state.drag_tab(id, rune::Phase::Up, 0.0, 20.0);
+        assert!(opened.borrow().is_empty());
+        rt.state.drag_tab(id, rune::Phase::Up, 0.0, 150.0);
+        assert_eq!(*opened.borrow(), vec![work.join("dst")]);
+        assert_eq!(rt.state.explorer.tabs().len(), 1);
+        // The only tab never leaves.
+        let last = rt.state.explorer.active().id;
+        rt.state.drag_tab(last, rune::Phase::Up, 0.0, 150.0);
+        assert_eq!(opened.borrow().len(), 1);
     }
 
     #[test]
@@ -2001,8 +2085,8 @@ mod tests {
         let ids: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), 2);
         // Dragging the first tab past half a tab width swaps it with its neighbour.
-        rt.state.drag_tab(ids[0], rune::Phase::Down, 0.0);
-        rt.state.drag_tab(ids[0], rune::Phase::Move, 70.0);
+        rt.state.drag_tab(ids[0], rune::Phase::Down, 0.0, 0.0);
+        rt.state.drag_tab(ids[0], rune::Phase::Move, 70.0, 0.0);
         let after: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
         assert_eq!(after, vec![ids[1], ids[0]]);
         assert_eq!(

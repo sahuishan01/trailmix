@@ -1,3 +1,8 @@
+## Build 21 — Workspaces, remembered folds, tabs in their own window
+- **Workspaces.** Ctrl+Shift+P → "Save workspace" stores your open tabs (and split view and pins) under a name made from their folders. Later, type "Workspace" in the palette to open one, or "Delete workspace" to remove it.
+- **Folded groups are remembered** for each folder, also after you close the app: fold "Images" once and it stays folded there.
+- **Drag a tab out into its own window.** Drag a tab down, well below the tab bar, and let go: it opens in a new window and closes here. The last tab and pinned tabs stay put.
+
 ## Build 20 — Browse zip files, richer previews
 - **Open a zip like a folder.** Press Enter (or double-click) on a .zip: it unpacks safely into a temporary copy and opens in a new tab. The zip itself is never changed; use Extract to keep files. Temporary copies are cleaned up after three days.
 - **Code preview is coloured.** Rust, C-family, JavaScript/TypeScript, Python, shell, config, JSON, SQL and HTML/XML files show comments, strings, numbers and keywords in the theme's colours.

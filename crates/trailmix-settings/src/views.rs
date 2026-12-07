@@ -19,6 +19,8 @@ pub struct FolderView {
     pub group: Option<String>,
     /// `"list"` or `"grid"` when the user chose one in this folder.
     pub mode: Option<String>,
+    /// Headings of the groups folded shut in this folder.
+    pub collapsed: Vec<String>,
     /// Order of the last change, for dropping the oldest.
     pub stamp: u64,
 }
@@ -73,7 +75,7 @@ impl FolderViews {
         let v = self.folders.entry(key(folder)).or_default();
         f(v);
         v.stamp = stamp;
-        if v.sort.is_none() && v.group.is_none() && v.mode.is_none() {
+        if v.sort.is_none() && v.group.is_none() && v.mode.is_none() && v.collapsed.is_empty() {
             self.folders.remove(&key(folder));
         }
         while self.folders.len() > MAX_FOLDERS {
@@ -95,6 +97,11 @@ impl FolderViews {
 
     pub fn set_group(&mut self, folder: &Path, group: Option<String>) {
         self.edit(folder, |v| v.group = group);
+    }
+
+    pub fn set_collapsed(&mut self, folder: &Path, mut collapsed: Vec<String>) {
+        collapsed.sort();
+        self.edit(folder, |v| v.collapsed = collapsed);
     }
 
     pub fn set_mode(&mut self, folder: &Path, mode: Option<String>) {
@@ -123,6 +130,16 @@ mod tests {
         assert_eq!(v.get(d).unwrap().sort, Some(("size".into(), true)));
         v.clear(d);
         assert!(v.is_empty());
+    }
+
+    #[test]
+    fn folded_groups_are_remembered_per_folder() {
+        let mut v = FolderViews::default();
+        let d = Path::new("/a/b");
+        v.set_collapsed(d, vec!["Images".into(), "Archives".into()]);
+        assert_eq!(v.get(d).unwrap().collapsed, vec!["Archives", "Images"]);
+        v.set_collapsed(d, vec![]);
+        assert!(v.is_empty(), "nothing left to remember");
     }
 
     #[test]

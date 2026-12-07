@@ -205,6 +205,7 @@ cmds! {
     ("tag.blue", "Label: Blue", ["Alt+5"]),
     ("tag.purple", "Label: Purple", ["Alt+6"]),
     ("tag.gray", "Label: Gray", ["Alt+7"]),
+    ("workspace.save", "Save workspace (the open tabs)", []),
     ("tag.clear", "Label: Remove", ["Alt+0"]),
     ("filter.red", "Show only red labels", []),
     ("filter.orange", "Show only orange labels", []),

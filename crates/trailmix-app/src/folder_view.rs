@@ -61,6 +61,12 @@ impl App {
             }
             let (sort, group) = self.view_for(&path);
             self.explorer.set_view(id, sort, group);
+            let folded = self
+                .folder_views
+                .get(&path)
+                .map(|v| v.collapsed.iter().cloned().collect())
+                .unwrap_or_default();
+            self.explorer.set_collapsed(id, folded);
             self.view_applied.insert(id, path);
         }
         let live: Vec<_> = self.explorer.tabs().iter().map(|t| t.id).collect();
@@ -83,6 +89,12 @@ impl App {
                 let now = t.group;
                 let own = (now != global_group).then(|| now.id().to_string());
                 self.folder_views.set_group(&folder, own);
+                // Folded headings belong to the old grouping.
+                self.folder_views.set_collapsed(&folder, vec![]);
+            }
+            Command::ToggleGroup(_) => {
+                let folded = t.collapsed_groups();
+                self.folder_views.set_collapsed(&folder, folded);
             }
             _ => return,
         }

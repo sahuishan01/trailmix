@@ -291,6 +291,16 @@ impl Tab {
         self.entries.iter().map(|e| e.path.clone()).collect()
     }
 
+    /// Every group heading in the current view, in order.
+    pub fn group_headings_labels(&self) -> Vec<String> {
+        self.groups.iter().map(|g| g.label.clone()).collect()
+    }
+
+    /// Headings of the groups folded shut.
+    pub fn collapsed_groups(&self) -> Vec<String> {
+        self.collapsed.iter().cloned().collect()
+    }
+
     pub fn visible_len(&self) -> usize {
         self.view.len()
     }
@@ -573,6 +583,16 @@ impl Explorer {
             }
             t.sort = sort;
             t.group = group;
+            t.rebuild_view();
+        }
+    }
+
+    /// Folds the groups named in `collapsed` shut in tab `id`.
+    pub fn set_collapsed(&mut self, id: TabId, collapsed: HashSet<String>) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id)
+            && t.collapsed != collapsed
+        {
+            t.collapsed = collapsed;
             t.rebuild_view();
         }
     }

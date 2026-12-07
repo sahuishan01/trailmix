@@ -165,6 +165,7 @@ impl App {
             "search.focus" => self.begin_search(),
             "palette.open" => self.open_palette(),
             "settings.open" => self.open_settings(),
+            other if other.starts_with("workspace.") => return self.run_workspace_command(other),
             other if other.starts_with("tag.") => return self.run_tag_command(other),
             other if other.starts_with("filter.") => return self.run_filter_command(other),
             other => return self.run_extra_command(other),
@@ -220,6 +221,25 @@ impl App {
             .map(|e| (e.id.clone(), e.title.clone()))
             .collect();
         all.extend(extra.iter().map(|(i, t)| (i.as_str(), t.clone())));
+        let ws: Vec<(String, String)> = self
+            .workspaces
+            .items
+            .iter()
+            .enumerate()
+            .flat_map(|(i, w)| {
+                [
+                    (
+                        format!("workspace.open.{i}"),
+                        format!("Workspace: {}", w.name),
+                    ),
+                    (
+                        format!("workspace.delete.{i}"),
+                        format!("Delete workspace: {}", w.name),
+                    ),
+                ]
+            })
+            .collect();
+        all.extend(ws.iter().map(|(i, t)| (i.as_str(), t.clone())));
         let mut scored: Vec<(i32, usize, PaletteItem)> = all
             .into_iter()
             .enumerate()
