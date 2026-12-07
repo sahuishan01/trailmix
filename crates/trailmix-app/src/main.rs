@@ -1991,6 +1991,22 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.sidebar_width(), sidebar::MIN_W);
+        // The content sits in the middle of the row: equal space above and below.
+        let row_rect = rt.presented("drive-0").expect("drive row").0;
+        let top_name = rt.presented("drive-0-name").expect("drive name").0;
+        let bar = rt.presented("drive-0-bar").expect("usage bar").0;
+        let above = top_name[1] - row_rect[1];
+        let below = (row_rect[1] + row_rect[3]) - (bar[1] + bar[3]);
+        assert!(
+            (above - below).abs() < 3.0,
+            "padding above {above} but below {below}"
+        );
+        let place = rt.presented("place-0").expect("place row").0;
+        let pname = rt.presented("place-0-name").expect("place name").0;
+        assert!(
+            ((pname[1] + pname[3] / 2.0) - (place[1] + place[3] / 2.0)).abs() < 1.5,
+            "place name {pname:?} is not centred in its row {place:?}"
+        );
         let name = rt.presented("drive-0-name").expect("drive name");
         let free = rt.presented("drive-0-free").expect("free space");
         assert!(

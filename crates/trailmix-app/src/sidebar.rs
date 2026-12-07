@@ -158,7 +158,8 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
         .role("link")
         .label(label.to_string())
         .w_full()
-        .h(if usage.is_some() { 56.0 } else { 28.0 })
+        .min_h(28.0)
+        .py(if usage.is_some() { 8.0 } else { 0.0 })
         .px(8.0)
         .gap(8.0)
         .radius(8.0)
@@ -192,8 +193,7 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
                 .truncate()
                 // The name gives way to the free-space figure, never the other way round.
                 .shrink_by(20.0)
-                .min_w(0.0)
-                .grow(1.0);
+                .min_w(0.0);
             if let Some((f, tone, sp)) = usage {
                 // Name on its own line so nothing can paint over it, then the free space,
                 // then the bar.
@@ -211,6 +211,7 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
                     )
                     .child(
                         row()
+                            .key(format!("{key}-bar"))
                             .w_full()
                             .h(4.0)
                             .radius(2.0)
@@ -224,7 +225,7 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
                     .min_w(0.0)
                     .h_full()
                     .items_center()
-                    .child(name)
+                    .child(name.grow(1.0))
             }
         });
     if pinned {
