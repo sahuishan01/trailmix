@@ -566,6 +566,13 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                         "Check now",
                         false,
                         |s| s.check_for_updates(true),
+                    ))
+                    .child(small_chip(
+                        k,
+                        "whats-new".into(),
+                        "What's new",
+                        false,
+                        |s| s.open_whats_new(),
                     )),
             ))
             .child(form_row(

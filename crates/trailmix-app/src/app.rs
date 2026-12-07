@@ -67,6 +67,7 @@ pub enum Msg {
     },
     UpdateChecked {
         release: Option<trailmix_update::Release>,
+        newest: Option<trailmix_update::Version>,
         manual: bool,
     },
     UpdateDownloaded {
@@ -185,6 +186,7 @@ pub struct App {
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
     pub tags: trailmix_settings::tags::Tags,
+    pub whats_new: Option<crate::whatsnew::WhatsNew>,
     /// Folders of recently closed tabs, newest last, for Reopen closed tab.
     pub closed_tabs: Vec<PathBuf>,
     /// Where a tab drag has carried its tab so far (see the tab bar).
@@ -306,6 +308,7 @@ impl App {
             dupes: None,
             sizes: Default::default(),
             tags: Default::default(),
+            whats_new: None,
             closed_tabs: Vec::new(),
             tab_drag: 0.0,
             clipboard_out: None,
@@ -851,8 +854,12 @@ impl App {
                     self.on_dupes_done(token, found);
                     changed = true;
                 }
-                Msg::UpdateChecked { release, manual } => {
-                    self.on_update_checked(release, manual);
+                Msg::UpdateChecked {
+                    release,
+                    newest,
+                    manual,
+                } => {
+                    self.on_update_checked(release, newest, manual);
                     changed = true;
                 }
                 Msg::UpdateDownloaded {

@@ -66,6 +66,14 @@ jobs:
             dist/Trailmix-Setup-*.exe
             dist/Trailmix-Setup-*.exe.sha256
             dist/Trailmix-*-portable-windows-x64.zip
+      - name: Release notes
+        shell: pwsh
+        run: |
+          # The newest notes section of the in-app "What's new", under the install line.
+          $notes = Get-Content crates/trailmix-app/release-notes.md -Raw
+          $first = ($notes -split '(?m)^## ')[1]
+          $body = "**Install:** download ``Trailmix-Setup-${{ steps.ver.outputs.full }}.exe`` below and double-click it. No administrator rights needed. Installed already? Trailmix offers this update itself.`n`nThe ``portable`` zip is the same app without an installer.`n`n## $first"
+          Set-Content -Path dist/release-body.md -Value $body -Encoding utf8
       - name: Publish the release
         if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -75,9 +83,7 @@ jobs:
           prerelease: ${{ steps.ver.outputs.pre == 'true' }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          body: |
-            **Install:** download `Trailmix-Setup-${{ steps.ver.outputs.full }}.exe` below and double-click it. No administrator rights needed.
-            The `portable` zip is the same app without an installer.
+          body_path: dist/release-body.md
           files: |
             dist/Trailmix-Setup-*.exe
             dist/Trailmix-Setup-*.exe.sha256

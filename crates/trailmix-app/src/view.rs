@@ -89,6 +89,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::bulk::dialog(s, window))
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
+        .child(crate::whatsnew::dialog(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {

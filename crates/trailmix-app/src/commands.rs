@@ -148,6 +148,7 @@ impl App {
             }
             "app.check_updates" => self.check_for_updates(true),
             "app.install_update" => self.install_update(),
+            "app.whats_new" => self.open_whats_new(),
             "tab.reopen" => self.reopen_closed_tab(),
             "tab.pin" => self.toggle_pin_active_tab(),
             "tools.duplicates" => self.open_dupes(),

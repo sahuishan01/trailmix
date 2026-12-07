@@ -23,6 +23,7 @@ mod tags;
 mod ui;
 mod update;
 mod view;
+mod whatsnew;
 
 use app::{App, config_path, home_dir};
 use rune::{AppSpec, Key, KeyEvent, Tx};
@@ -71,6 +72,7 @@ fn init() -> App {
         &app.config_path.with_file_name("folder_views.toml"),
     );
     app.load_tags();
+    app.maybe_show_whats_new();
     app.sync_views();
     if app.settings.check_updates {
         app.check_for_updates(false);
@@ -128,6 +130,10 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
     }
     if s.search.is_some() && ev.key == Key::Escape {
         s.close_search();
+        return true;
+    }
+    if s.whats_new.is_some() && ev.key == Key::Escape {
+        s.close_whats_new();
         return true;
     }
     if s.dupes.is_some() && ev.key == Key::Escape {
@@ -1920,6 +1926,26 @@ mod tests {
     }
 
     #[test]
+    fn the_release_notes_open_on_request_and_close_with_got_it() {
+        let (mut rt, _w) = ops_runtime();
+        assert!(rt.state.run_command("app.whats_new"));
+        rt.invalidate();
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("news").is_some(), "the dialog is open");
+        assert!(rt.find("news-handle").is_some(), "and can be moved");
+        let (x, y) = rt.find("news-close").expect("Got it");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.whats_new.is_none());
+    }
+
+    #[test]
     fn an_available_update_is_offered_in_the_status_bar() {
         let (mut rt, _w) = ops_runtime();
         rt.frame(1.0 / 60.0);
@@ -1936,6 +1962,7 @@ mod tests {
             .tx
             .send(app::Msg::UpdateChecked {
                 release: Some(r),
+                newest: None,
                 manual: false,
             })
             .unwrap();

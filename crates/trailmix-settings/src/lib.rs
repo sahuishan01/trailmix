@@ -53,6 +53,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Also offer the automatic builds of `main` (pre-releases), not only tagged releases.
     pub update_prereleases: bool,
+    /// The newest build whose release notes the user has seen (0 = none yet).
+    pub last_seen_build: u32,
     /// Download and verify a found update in the background, so Install is instant.
     pub auto_download_updates: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
@@ -75,6 +77,7 @@ impl Default for Settings {
             show_folder_sizes: false,
             check_updates: true,
             update_prereleases: true,
+            last_seen_build: 0,
             auto_download_updates: false,
             preview_width: 320.0,
             sidebar_width: 176.0,

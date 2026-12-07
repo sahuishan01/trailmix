@@ -128,8 +128,26 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-/// Asks GitHub for the newest newer release. `Ok(None)` means you are up to date.
-pub fn check(current: Version, prereleases: bool) -> Result<Option<Release>, String> {
+/// What a check found: the release to offer (if any) and the newest version GitHub lists at
+/// all, so "up to date" can show what it was compared with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checked {
+    pub release: Option<Release>,
+    pub newest: Option<Version>,
+}
+
+/// The highest version among the (non-draft) releases listed.
+pub fn newest(releases: &serde_json::Value) -> Option<Version> {
+    releases
+        .as_array()?
+        .iter()
+        .filter(|r| r["draft"].as_bool() != Some(true))
+        .filter_map(|r| parse(r["tag_name"].as_str()?))
+        .max()
+}
+
+/// Asks GitHub for the newest newer release. `release: None` means you are up to date.
+pub fn check(current: Version, prereleases: bool) -> Result<Checked, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=20");
     let resp = agent()
         .get(&url)
@@ -143,7 +161,10 @@ pub fn check(current: Version, prereleases: bool) -> Result<Option<Release>, Str
         .map_err(|e| format!("update check failed: {e}"))?;
     let json: serde_json::Value =
         serde_json::from_slice(&body).map_err(|e| format!("update check failed: {e}"))?;
-    Ok(pick(&json, current, prereleases))
+    Ok(Checked {
+        release: pick(&json, current, prereleases),
+        newest: newest(&json),
+    })
 }
 
 /// First 64-hex token of a `.sha256` file (also accepts `hash  filename` lines).

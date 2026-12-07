@@ -24,7 +24,11 @@ impl App {
         }
         let _ = rune::task::spawn("trailmix-update-check", move || {
             let msg = match trailmix_update::check(Version::current(), pre) {
-                Ok(r) => Msg::UpdateChecked { release: r, manual },
+                Ok(c) => Msg::UpdateChecked {
+                    release: c.release,
+                    newest: c.newest,
+                    manual,
+                },
                 Err(e) if manual => Msg::Notice(e),
                 Err(_) => return,
             };
@@ -94,7 +98,12 @@ impl App {
         }
     }
 
-    pub fn on_update_checked(&mut self, release: Option<Release>, manual: bool) {
+    pub fn on_update_checked(
+        &mut self,
+        release: Option<Release>,
+        newest: Option<Version>,
+        manual: bool,
+    ) {
         match release {
             Some(r) => {
                 if manual {
@@ -110,7 +119,11 @@ impl App {
             }
             None => {
                 if manual {
-                    self.info = Some("Trailmix is up to date".into());
+                    self.info = Some(format!(
+                        "Trailmix {} is up to date (newest on GitHub: {})",
+                        Version::current(),
+                        newest.map_or_else(|| "unknown".to_string(), |v| v.to_string())
+                    ));
                 }
             }
         }
