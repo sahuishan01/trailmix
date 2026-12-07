@@ -41,6 +41,7 @@ impl App {
             self.preview = None;
             return true;
         };
+        self.preview_zoom = 1.0;
         self.preview_token += 1;
         let token = self.preview_token;
         self.preview = Some(PreviewState {
@@ -141,19 +142,55 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
             match &p.content {
                 None => body = body.child(muted("Loading…".into())),
                 Some(Preview::Image { path, size }) => {
-                    body = body.child(muted(human_size(*size)));
+                    let zoom = s.preview_zoom;
+                    body = body.child(
+                        row()
+                            .gap(6.0)
+                            .items_center()
+                            .child(muted(human_size(*size)))
+                            .child(rune::spacer())
+                            .child(crate::overlays::small_chip(
+                                k,
+                                "zoom-out".into(),
+                                "−",
+                                false,
+                                |s| s.preview_zoom = (s.preview_zoom / 1.5).max(1.0),
+                            ))
+                            .child(crate::overlays::small_chip(
+                                k,
+                                "zoom-fit".into(),
+                                if zoom > 1.0 { "Fit" } else { "Fit ✓" },
+                                zoom <= 1.0,
+                                |s| s.preview_zoom = 1.0,
+                            ))
+                            .child(crate::overlays::small_chip(
+                                k,
+                                "zoom-in".into(),
+                                "+",
+                                false,
+                                |s| s.preview_zoom = (s.preview_zoom * 1.5).min(8.0),
+                            )),
+                    );
                     if let Some(cache) = &s.images {
                         let scale = cx.env().scale.max(1.0);
-                        let img = cache.file_scaled(path, w, scale);
-                        body = body.child(
-                            el().key("preview-image")
-                                .role("image")
-                                .label("Image preview")
+                        let img = cache.file_scaled(path, w * zoom, scale);
+                        let shown = el()
+                            .key("preview-image")
+                            .role("image")
+                            .label("Image preview")
+                            .pixels_fit(img.pixels(), SurfaceFit::Fit);
+                        body = body.child(if zoom > 1.0 {
+                            // Zoomed in: the picture is bigger than the pane and scrolls.
+                            col()
+                                .key("preview-zoomed")
                                 .w_full()
                                 .grow(1.0)
                                 .min_h(0.0)
-                                .pixels_fit(img.pixels(), SurfaceFit::Fit),
-                        );
+                                .scroll_xy()
+                                .child(shown.size(w * zoom, w * zoom))
+                        } else {
+                            shown.w_full().grow(1.0).min_h(0.0)
+                        });
                     }
                 }
                 Some(Preview::Text {
@@ -183,13 +220,10 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                                     .fill(c(&k.bg_recessed))
                                     .border(1.0, c(&k.border_subtle))
                                     .child(
-                                        rune::rich(
-                                            t.clone(),
-                                            vec![rune::Span::new(0, t.len()).mono().size(12.5)],
-                                        )
-                                        .color(c(&k.text_primary))
-                                        .wrap_anywhere()
-                                        .selectable(true),
+                                        rune::rich(t.clone(), code_spans(s, &p.path, t))
+                                            .color(c(&k.text_primary))
+                                            .wrap_anywhere()
+                                            .selectable(true),
                                     ),
                             ),
                     );
@@ -253,4 +287,56 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                 .backdrop_blur(crate::glass::blur(s))
                 .child(body),
         )
+}
+
+/// The preview text as spans: monospaced, with syntax colours when the language is known.
+fn code_spans(s: &App, path: &std::path::Path, text: &str) -> Vec<rune::Span> {
+    use trailmix_core::highlight::{Kind, highlight};
+    let k = &s.theme.tokens;
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for t in highlight(path, text) {
+        if t.start > at {
+            spans.push(rune::Span::new(at, t.start).mono().size(12.5));
+        }
+        let colour = match t.kind {
+            Kind::Comment => c(&k.text_muted),
+            Kind::Str => c(&k.drive_normal),
+            Kind::Number => c(&k.drive_warn),
+            Kind::Keyword => c(&k.accent),
+        };
+        spans.push(
+            rune::Span::new(t.start, t.end)
+                .mono()
+                .size(12.5)
+                .color(colour),
+        );
+        at = t.end;
+    }
+    if at < text.len() || spans.is_empty() {
+        spans.push(rune::Span::new(at, text.len()).mono().size(12.5));
+    }
+    spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_spans_cover_the_whole_text_without_gaps_or_overlap() {
+        let app = App::new(std::env::temp_dir(), trailmix_settings::Settings::default());
+        let src = "fn main() { let n = 1; // x\n    println!(\"hi é\"); }";
+        let spans = code_spans(&app, std::path::Path::new("m.rs"), src);
+        let mut at = 0;
+        for sp in &spans {
+            assert_eq!(sp.start as usize, at, "gap or overlap before {at}");
+            at = sp.end as usize;
+        }
+        assert_eq!(at, src.len());
+        assert!(
+            spans.iter().any(|s| s.color.is_some()),
+            "something is coloured"
+        );
+    }
 }

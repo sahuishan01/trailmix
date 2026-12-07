@@ -1,3 +1,8 @@
+## Build 20 — Browse zip files, richer previews
+- **Open a zip like a folder.** Press Enter (or double-click) on a .zip: it unpacks safely into a temporary copy and opens in a new tab. The zip itself is never changed; use Extract to keep files. Temporary copies are cleaned up after three days.
+- **Code preview is coloured.** Rust, C-family, JavaScript/TypeScript, Python, shell, config, JSON, SQL and HTML/XML files show comments, strings, numbers and keywords in the theme's colours.
+- **Image preview zoom.** −, Fit and + above a previewed image; zoomed images scroll. (PDF preview needs a PDF renderer and is not included yet.)
+
 ## Build 19 — Redo, label filter, type to find
 - **Redo.** Ctrl+Shift+Z or Ctrl+Y puts back what Undo took away (moves, renames, copies, deletes), and it can be undone again.
 - **Colour labels:** right-click → "Colour label…" lists the colours; Ctrl+Shift+P → "Show only red labels" (and the other colours) narrows the folder to that label, and "Show all" clears it.

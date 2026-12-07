@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod archive;
 mod bulk;
 mod commands;
 mod dupes;
@@ -74,6 +75,7 @@ fn init() -> App {
     );
     app.load_tags();
     app.maybe_show_whats_new();
+    std::thread::spawn(archive::sweep);
     app.sync_views();
     if app.settings.check_updates {
         app.check_for_updates(false);
@@ -782,6 +784,33 @@ mod tests {
             .map(|e| e.name.clone())
             .collect();
         assert_eq!(sel, vec!["b.txt".to_string()]);
+    }
+
+    #[test]
+    fn opening_a_zip_browses_a_copy_in_a_new_tab() {
+        let (mut rt, work) = ops_runtime();
+        let zip = work.join("pack.zip");
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        trailmix_archive::compress(&[work.join("a.txt")], &zip, &cancel, &mut |_| {}).unwrap();
+        let tabs = rt.state.explorer.tabs().len();
+        rt.state.open_archive(zip.clone());
+        for _ in 0..400 {
+            rt.state.drain();
+            if rt.state.explorer.tabs().len() > tabs {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(rt.state.explorer.tabs().len(), tabs + 1, "a tab opened");
+        idle(&mut rt);
+        assert!(
+            names(&rt).contains(&"a.txt".to_string()),
+            "{:?}",
+            names(&rt)
+        );
+        assert!(rt.state.archives.values().any(|z| *z == zip));
+        // The zip is untouched.
+        assert!(zip.exists());
     }
 
     #[test]

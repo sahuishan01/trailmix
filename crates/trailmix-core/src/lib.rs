@@ -10,6 +10,7 @@ pub mod bulk;
 pub mod dupes;
 pub mod fmt;
 pub mod group;
+pub mod highlight;
 pub mod kind;
 pub mod ops;
 pub mod places;

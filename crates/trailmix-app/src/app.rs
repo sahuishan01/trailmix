@@ -80,6 +80,12 @@ pub enum Msg {
         content: trailmix_core::preview::Preview,
     },
     Plugin(trailmix_plugin::Event),
+    /// A zip finished unpacking into the browsing cache (or failed).
+    Archive {
+        zip: PathBuf,
+        dir: PathBuf,
+        error: Option<String>,
+    },
     SearchBatch {
         token: u64,
         hits: Vec<trailmix_core::search::Hit>,
@@ -130,6 +136,10 @@ pub struct App {
     pub label_filter: Option<String>,
     /// What has been typed to jump to a file, and when the last letter came.
     pub type_buf: (String, Option<std::time::Instant>),
+    /// Zoom of the previewed image: 1 fits the pane.
+    pub preview_zoom: f32,
+    /// Zip files being browsed: the unpacked copy's folder -> the zip it came from.
+    pub archives: std::collections::HashMap<PathBuf, PathBuf>,
     undo_stack: Vec<Undos>,
     redo_stack: Vec<Undos>,
     /// A short message about the last operation (usually an error), shown in the status bar.
@@ -285,6 +295,8 @@ impl App {
             conflict: None,
             label_filter: None,
             type_buf: Default::default(),
+            preview_zoom: 1.0,
+            archives: Default::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             notice: None,
@@ -794,6 +806,7 @@ impl App {
                     self.explorer.apply_error(tab, generation, e.to_string());
                 }
             }
+            Effect::Open(path) if trailmix_archive::is_zip(&path) => self.open_archive(path),
             Effect::Open(path) => self.background("trailmix-open", move || {
                 trailmix_open::open_default(&path)
                     .map_err(|e| format!("Could not open {}: {e}", path.display()))
@@ -920,6 +933,10 @@ impl App {
                     }
                 }
                 Msg::Plugin(e) => self.plugin_event(e),
+                Msg::Archive { zip, dir, error } => {
+                    self.archive_ready(zip, dir, error);
+                    changed = true;
+                }
                 Msg::SearchBatch { token, hits } => self.search_batch(token, hits),
                 Msg::SearchDone { token, end } => self.search_done(token, end),
                 Msg::DirChanged(dir) => {
