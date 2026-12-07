@@ -890,16 +890,24 @@ mod tests {
         let log = opened.clone();
         rt.state.new_window = Some(Box::new(move |p| log.borrow_mut().push(p.to_path_buf())));
         let id = rt.state.explorer.active().id;
-        // A short drop only reorders; a long one tears the tab off.
-        rt.state.drag_tab(id, rune::Phase::Move, 0.0, 20.0);
+        rt.state.win_size.set([900.0, 600.0]);
+        // Dragged below the bar but still over the window: a preview, never a new window.
+        rt.state
+            .drag_tab(id, rune::Phase::Move, 0.0, [100.0, 300.0]);
+        rt.state.drag_tab(id, rune::Phase::Up, 0.0, [100.0, 300.0]);
         assert!(opened.borrow().is_empty());
-        // Pulled out while the button is still held: no waiting for the release.
-        rt.state.drag_tab(id, rune::Phase::Move, 0.0, 150.0);
+        // Moving outside only previews it; the release opens the window.
+        rt.state
+            .drag_tab(id, rune::Phase::Move, 0.0, [100.0, 900.0]);
+        assert!(opened.borrow().is_empty());
+        assert!(rt.state.tab_ghost.as_ref().is_some_and(|g| g.3));
+        rt.state.drag_tab(id, rune::Phase::Up, 0.0, [100.0, 900.0]);
         assert_eq!(*opened.borrow(), vec![work.join("dst")]);
         assert_eq!(rt.state.explorer.tabs().len(), 1);
         // The only tab never leaves.
         let last = rt.state.explorer.active().id;
-        rt.state.drag_tab(last, rune::Phase::Up, 0.0, 150.0);
+        rt.state
+            .drag_tab(last, rune::Phase::Up, 0.0, [100.0, 900.0]);
         assert_eq!(opened.borrow().len(), 1);
     }
 
@@ -2091,8 +2099,8 @@ mod tests {
         let ids: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), 2);
         // Dragging the first tab past half a tab width swaps it with its neighbour.
-        rt.state.drag_tab(ids[0], rune::Phase::Down, 0.0, 0.0);
-        rt.state.drag_tab(ids[0], rune::Phase::Move, 70.0, 0.0);
+        rt.state.drag_tab(ids[0], rune::Phase::Down, 0.0, [0.0, 0.0]);
+        rt.state.drag_tab(ids[0], rune::Phase::Move, 70.0, [70.0, 0.0]);
         let after: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
         assert_eq!(after, vec![ids[1], ids[0]]);
         assert_eq!(

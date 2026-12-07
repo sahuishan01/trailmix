@@ -88,6 +88,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::overlays::settings(s, window))
         .child(crate::bulk::dialog(s, window))
         .child(crate::themeedit::dialog(s, window))
+        .child(tab_ghost(s))
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
@@ -188,7 +189,7 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| s.activate_tab(id))
                 .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| {
-                    s.drag_tab(id, d.phase, d.dx, d.dy)
+                    s.drag_tab(id, d.phase, d.dx, d.window_point())
                 })
                 .child(text(title).color(if active {
                     c(&k.text_primary)
@@ -1366,4 +1367,24 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
     crate::overlays::scrim(s, "props-layer", window)
         .modal(true, |s: &mut App| s.close_properties())
         .child(body)
+}
+
+/// The preview that follows the pointer while a tab is dragged; it says so when letting go
+/// would open the tab in a window of its own.
+fn tab_ghost(s: &App) -> El {
+    let Some((title, x, y, outside)) = s.tab_ghost.clone() else {
+        return el();
+    };
+    let k = &s.theme.tokens;
+    let label = if outside {
+        format!("{title} — release to open in a new window")
+    } else {
+        title
+    };
+    el().absolute(x + 8.0, y + 8.0)
+        .px(12.0)
+        .py(6.0)
+        .corners([6.0; 4])
+        .fill(c(&k.bg_secondary))
+        .child(text(label).color(c(&k.text_primary)))
 }

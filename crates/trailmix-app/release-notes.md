@@ -1,3 +1,6 @@
+## Build 23 — Tab drag preview
+- **Dragging a tab shows a preview** that follows the pointer. A tab is never pulled out while the pointer is over the app: it only reorders. Drag it outside the window and the preview says "release to open in a new window"; the new window opens when you let go.
+
 ## Build 22 — Theme editor, servers, plugin menus, fixes
 - **Theme editor.** Settings → Theme → "Edit colours…" (or Ctrl+Shift+P → "Edit theme colours"): change any colour and the app follows as you type, name it and Save. Your themes appear next to the built-in ones and live in the Themes folder as plain `.toml` files; drop such a file on the editor to import one, share the file to export one.
 - **Connect to a server.** Ctrl+Shift+P → "Connect to server" (or type into the address bar): `smb://server/share` or `\\server\share` on Windows opens the share directly; on Linux it is mounted through GVfs (`gio mount`), which also handles `sftp://`. The place is pinned in the sidebar. SFTP is not built in on Windows and says so.

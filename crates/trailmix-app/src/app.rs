@@ -229,6 +229,8 @@ pub struct App {
     pub closed_tabs: Vec<PathBuf>,
     /// Where a tab drag has carried its tab so far (see the tab bar).
     pub tab_drag: f32,
+    /// Preview of a tab being dragged: label, pointer position, and whether it would leave the window.
+    pub tab_ghost: Option<(String, f32, f32, bool)>,
     /// Text waiting to be put on the system clipboard by the next `poll`.
     pub(crate) clipboard_out: Option<String>,
     trash: Trash,
@@ -287,9 +289,6 @@ pub fn home_dir() -> PathBuf {
 
 /// Opens a window for a folder (replaced in tests).
 pub type NewWindow = Box<dyn Fn(&std::path::Path)>;
-
-/// How far below its place a tab must be dropped to leave the window.
-const TEAR_OFF: f32 = 70.0;
 
 impl App {
     pub fn new(start: PathBuf, settings: Settings) -> App {
@@ -370,6 +369,7 @@ impl App {
             whats_new: None,
             closed_tabs: Vec::new(),
             tab_drag: 0.0,
+            tab_ghost: None,
             clipboard_out: None,
             trash,
             watcher: None,
@@ -1091,18 +1091,37 @@ impl App {
 
     /// Drag of a tab: crossing half a tab width in either direction swaps it with its
     /// neighbour (the tab stays under the pointer).
-    pub fn drag_tab(&mut self, id: TabId, phase: rune::Phase, dx: f32, dy: f32) {
+    pub fn drag_tab(&mut self, id: TabId, phase: rune::Phase, dx: f32, pointer: [f32; 2]) {
         const STEP: f32 = 120.0;
+        let [w, h] = self.win_size.get();
+        let outside =
+            w > 0.0 && (pointer[0] < 0.0 || pointer[1] < 0.0 || pointer[0] > w || pointer[1] > h);
         match phase {
             rune::Phase::Down => self.tab_drag = 0.0,
-            // Pulled well below the bar: the tab leaves for a window of its own at once, without
-            // waiting for the button to be released (a release outside the window is late or
-            // never seen).
-            rune::Phase::Move | rune::Phase::Up if dy > TEAR_OFF => self.tear_off(id),
+            // Released outside the window: the tab leaves for a window of its own. Over the
+            // window it is never pulled out, only reordered.
+            rune::Phase::Up => {
+                self.tab_ghost = None;
+                if outside {
+                    self.tear_off(id);
+                }
+            }
             _ => {
                 let Some(i) = self.explorer.tabs().iter().position(|t| t.id == id) else {
                     return;
                 };
+                let title = self
+                    .explorer
+                    .tabs()
+                    .get(i)
+                    .map(|t| {
+                        t.path().file_name().map_or_else(
+                            || t.path().display().to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        )
+                    })
+                    .unwrap_or_default();
+                self.tab_ghost = Some((title, pointer[0], pointer[1], outside));
                 let moved = dx - self.tab_drag;
                 if moved > STEP / 2.0 && i + 1 < self.explorer.tabs().len() {
                     self.explorer.move_tab(i, i + 1);
