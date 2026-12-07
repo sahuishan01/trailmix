@@ -136,7 +136,19 @@ impl App {
 
     pub fn on_update_installed(&mut self, res: Result<(), String>) {
         match res {
-            Ok(()) => self.info = Some("Installing the update; Trailmix will restart".into()),
+            Ok(()) => {
+                self.info = Some("Installing the update; Trailmix will restart".into());
+                // Leave so the installer can replace the files at once; it starts the new
+                // version when it is done.
+                #[cfg(all(windows, not(test)))]
+                {
+                    self.save_settings();
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        std::process::exit(0);
+                    });
+                }
+            }
             Err(e) => {
                 self.notice = Some(e);
                 // Back to the offer so the user can retry.

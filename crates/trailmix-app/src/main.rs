@@ -86,6 +86,13 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.sync_folder_sizes();
     s.tick_update_check(now);
     let mut changed = false;
+    // Windows may ignore the material asked for while the window is still opening (it then
+    // only appears after a drag), so ask again a few times in the first moments.
+    s.startup_polls = s.startup_polls.saturating_add(1);
+    if matches!(s.startup_polls, 3 | 12 | 40 | 120) && s.accent_on {
+        trailmix_material::reapply();
+        changed = true;
+    }
     if let Some(b) = s.pending_backdrop.take() {
         tx.set_window_backdrop(b);
         changed = true;

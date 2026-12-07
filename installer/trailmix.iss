@@ -54,6 +54,8 @@ Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Trailmix\comman
 
 [Run]
 Filename: "{app}\trailmix.exe"; Description: "Start Trailmix"; Flags: nowait postinstall skipifsilent
+; A silent install is an update from inside Trailmix: start it again once the files are in place.
+Filename: "{app}\trailmix.exe"; Flags: nowait; Check: WizardSilent
 
 [Code]
 const

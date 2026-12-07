@@ -1,8 +1,12 @@
-## Build 17 — Clearer dialogs, custom update interval
-- **Update interval is now a box** (Settings → Updates): type whole seconds (60 or more; 0 checks only at start) and press Apply.
+## Build 18 — Mouse multi-select, scrolling tabs, restart after update
+- **What's new now always opens after an update.** It used to compare against the CI build number and could stay shut; every new section is shown once.
 - **Select several files with the mouse:** Ctrl- or Cmd-click toggles a file, Shift-click selects a range, and the new **Select** button (top bar) makes every plain click toggle, so no keys are needed.
 - **Many tabs scroll** inside the tab bar (plain mouse wheel or trackpad) instead of pushing the Group, theme and settings buttons off the window.
-- **Updates install without any window** and Trailmix restarts by itself when done.
+- **Updates install without any window** and Trailmix restarts by itself when done: it now closes itself, and the installer starts the new version once the files are in place.
+- **Window: None really is none.** Turning Glass on no longer switches a system blur or acrylic on behind your back (it used to return after moving the window). Glass with Window set to None frosts a backdrop inside the window; pick Acrylic, Blur or Mica under Window for the system's glass.
+
+## Build 17 — Custom update interval
+- **Update interval is now a box** (Settings → Updates): type whole seconds (60 or more; 0 checks only at start) and press Apply.
 - **The random delay is automatic.** Every check schedules the next one with a fresh random extra wait in milliseconds, so installs do not all contact GitHub together. There is no setting for it any more.
 
 ## Build 16 — Real glass, ten new themes, update schedule

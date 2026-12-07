@@ -29,8 +29,13 @@ pub fn set_accent(_wanted: Wanted) -> bool {
     false
 }
 
+/// Draws the requested material again. The window often ignores the first request, made while
+/// it is still being created, so the app repeats it a few times after start.
+#[cfg(not(windows))]
+pub fn reapply() {}
+
 #[cfg(windows)]
-pub use imp::{attach, build_number, set_accent, status};
+pub use imp::{attach, build_number, reapply, set_accent, status};
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -254,6 +259,13 @@ mod imp {
         let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc as usize as isize) };
         PREV_PROC.store(prev, Ordering::Release);
         draw(&mut st);
+    }
+
+    pub fn reapply() {
+        let mut st = lock();
+        if st.wanted.is_some() {
+            draw(&mut st);
+        }
     }
 
     pub fn set_accent(wanted: Wanted) -> bool {

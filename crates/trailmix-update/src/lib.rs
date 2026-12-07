@@ -228,12 +228,7 @@ pub fn launch(installer: &Path) -> Result<(), String> {
         return Err("self-update installs on Windows only; download the release instead".into());
     }
     std::process::Command::new(installer)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/CLOSEAPPLICATIONS",
-            "/RESTARTAPPLICATIONS",
-        ])
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"])
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("could not start the installer: {e}"))

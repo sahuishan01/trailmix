@@ -58,6 +58,8 @@ pub struct Settings {
     pub update_interval_secs: u32,
     /// The newest build whose release notes the user has seen (0 = none yet).
     pub last_seen_build: u32,
+    /// The newest release-notes section the user has seen (sections have their own numbers).
+    pub last_seen_notes: u32,
     /// Download and verify a found update in the background, so Install is instant.
     pub auto_download_updates: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
@@ -82,6 +84,7 @@ impl Default for Settings {
             update_prereleases: true,
             update_interval_secs: 6 * 3600,
             last_seen_build: 0,
+            last_seen_notes: 0,
             auto_download_updates: false,
             preview_width: 320.0,
             sidebar_width: 176.0,

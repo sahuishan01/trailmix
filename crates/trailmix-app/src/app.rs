@@ -159,6 +159,8 @@ pub struct App {
     pub os: trailmix_material::Os,
     /// A material the OS draws behind our transparent window (Windows accent blur/acrylic) is on.
     pub accent_on: bool,
+    /// Polls since start; the system material is asked for again at a few of them.
+    pub startup_polls: u32,
     /// The backdrop Rune reported on the last frame (for the Settings diagnostics).
     pub seen_backdrop: std::cell::Cell<rune::WindowBackdrop>,
     /// A window backdrop for Rune to apply on the next poll (a live change from Settings).
@@ -298,6 +300,7 @@ impl App {
             focused: true,
             os: trailmix_material::Os::detect(),
             accent_on: false,
+            startup_polls: 0,
             seen_backdrop: std::cell::Cell::new(rune::WindowBackdrop::None),
             pending_backdrop: None,
             places: Vec::new(),

@@ -61,11 +61,14 @@ pub struct WhatsNew {
 impl App {
     /// Called once at start: shows the notes when this build is newer than the one last seen.
     pub fn maybe_show_whats_new(&mut self) {
-        let current = trailmix_update::Version::current().3;
-        if current == 0 || self.settings.last_seen_build >= current {
+        // Sections are numbered by their own counter, not the CI run number (the two drift
+        // apart), so a new section shows once whatever build number the release got.
+        let all = parse(NOTES);
+        let latest = all.iter().map(|s| s.build).max().unwrap_or(0);
+        if trailmix_update::Version::current().3 == 0 || self.settings.last_seen_notes >= latest {
             return;
         }
-        let sections = select(&parse(NOTES), self.settings.last_seen_build, current);
+        let sections = select(&all, self.settings.last_seen_notes, u32::MAX);
         self.whats_new = Some(WhatsNew { sections });
     }
 
@@ -76,9 +79,9 @@ impl App {
 
     pub fn close_whats_new(&mut self) {
         self.whats_new = None;
-        let current = trailmix_update::Version::current().3;
-        if current > self.settings.last_seen_build {
-            self.settings.last_seen_build = current;
+        let latest = parse(NOTES).iter().map(|s| s.build).max().unwrap_or(0);
+        if latest > self.settings.last_seen_notes {
+            self.settings.last_seen_notes = latest;
             self.save_settings();
         }
     }
