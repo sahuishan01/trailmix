@@ -26,6 +26,8 @@ pub enum MenuAction {
     Pin,
     /// Opens the label choices; the app owns the palette.
     Label,
+    /// A plugin's menu item: an index into the app's list for this menu.
+    Plugin(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +136,9 @@ impl Explorer {
         let cmd = match action {
             MenuAction::Open => Command::OpenFocused,
             MenuAction::OpenInNewTab => Command::OpenInNewTab,
-            MenuAction::OpenWith | MenuAction::Pin | MenuAction::Label => return vec![],
+            MenuAction::OpenWith | MenuAction::Pin | MenuAction::Label | MenuAction::Plugin(_) => {
+                return vec![];
+            }
             MenuAction::Cut => Command::Cut,
             MenuAction::Copy => Command::Copy,
             MenuAction::CopyPath => Command::CopyPath,

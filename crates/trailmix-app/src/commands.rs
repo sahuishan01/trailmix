@@ -40,6 +40,7 @@ pub struct Overlays {
     pub palette: Option<Palette>,
     pub settings: Option<SettingsUi>,
     pub bulk: Option<crate::bulk::BulkUi>,
+    pub theme_editor: Option<crate::themeedit::ThemeEditor>,
 }
 
 pub fn is_mac() -> bool {
@@ -107,6 +108,11 @@ impl App {
                 self.dispatch(C::Refresh)
             }
             "nav.address" => self.begin_address_edit(),
+            "theme.edit" => self.open_theme_editor(),
+            "nav.connect" => {
+                self.begin_address_edit();
+                self.address = TextEdit::new("smb://");
+            }
             "tab.new" => self.dispatch(C::NewTab),
             "tab.close" => self.dispatch(C::CloseTab),
             "tab.next" => self.dispatch(C::NextTab),
@@ -332,7 +338,9 @@ impl App {
     }
 
     pub fn set_theme_by_id(&mut self, id: &str) {
-        if let Some(t) = Theme::find_builtin(id) {
+        let found = Theme::find_builtin(id)
+            .or_else(|| self.custom_themes.iter().find(|t| t.id == id).cloned());
+        if let Some(t) = found {
             self.settings.theme = t.id.clone();
             self.theme = t;
             self.apply_icon();

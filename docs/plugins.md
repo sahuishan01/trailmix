@@ -18,6 +18,8 @@ permissions = ["notify", "clipboard", "cwd"]
 id = "hello.greet"        # must start with "<id>."
 title = "Hello: greet"
 keys = ["Mod+Alt+H"]      # optional; users can rebind it in Settings
+menu = "file"             # optional: also in the right-click menu for a "file", "folder",
+                          # "any" (file or folder) or empty space ("background")
 ```
 
 | permission  | lets the plugin…                                   |

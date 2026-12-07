@@ -131,9 +131,43 @@ fn parse_mounts(src: &str) -> Vec<Place> {
         .collect()
 }
 
+/// A path without Windows' extended-length prefix: `canonicalize` returns `\\?\E:\x` and
+/// `\\?\UNC\server\share`, which people should never see. Other paths pass through.
+pub fn plain(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\")
+        && rest.len() >= 2
+        && rest.as_bytes()[1] == b':'
+    {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_extended_length_prefix_is_hidden() {
+        assert_eq!(plain(Path::new(r"\\?\E:\")), PathBuf::from(r"E:\"));
+        assert_eq!(
+            plain(Path::new(r"\\?\C:\Users\me")),
+            PathBuf::from(r"C:\Users\me")
+        );
+        assert_eq!(
+            plain(Path::new(r"\\?\UNC\srv\share\x")),
+            PathBuf::from(r"\\srv\share\x")
+        );
+        assert_eq!(plain(Path::new("/home/me")), PathBuf::from("/home/me"));
+        assert_eq!(
+            plain(Path::new(r"\\?\Volume{1}\")),
+            PathBuf::from(r"\\?\Volume{1}\")
+        );
+    }
 
     #[test]
     fn space_of_the_temp_dir_is_sane_and_a_missing_path_has_none() {

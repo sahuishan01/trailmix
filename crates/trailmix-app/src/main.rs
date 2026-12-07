@@ -8,6 +8,7 @@ mod app;
 mod archive;
 mod bulk;
 mod commands;
+mod connect;
 mod dupes;
 mod find;
 mod folder_view;
@@ -21,6 +22,7 @@ mod plugins;
 mod preview;
 mod sidebar;
 mod tags;
+mod themeedit;
 mod typeahead;
 mod ui;
 mod update;
@@ -50,6 +52,7 @@ fn init() -> App {
     let start = cli
         .filter(|_| !restored)
         .and_then(|p| std::fs::canonicalize(p).ok())
+        .map(|p| trailmix_core::places::plain(&p))
         .map(|p| {
             if p.is_dir() {
                 p
@@ -76,6 +79,7 @@ fn init() -> App {
     );
     app.load_tags();
     app.load_workspaces();
+    app.load_custom_themes();
     app.maybe_show_whats_new();
     std::thread::spawn(archive::sweep);
     app.sync_views();
@@ -102,7 +106,8 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         tx.set_window_backdrop(b);
         changed = true;
     }
-    changed |= s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
+    changed |=
+        s.sync_theme_editor() | s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
         if tx.focused() == Some(key.as_str()) || tries >= 5 {
@@ -219,7 +224,7 @@ fn main() {
     // Already running? Hand the path over and let that window show it.
     let new_window = std::env::args_os().any(|a| a == "--new-window");
     if let Some(path) = cli_path().filter(|_| !new_window) {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = trailmix_core::places::plain(&std::fs::canonicalize(&path).unwrap_or(path));
         let cfg = config_path();
         if let Some(dir) = cfg.parent()
             && trailmix_instance::send(dir, &path).is_ok()
@@ -886,9 +891,10 @@ mod tests {
         rt.state.new_window = Some(Box::new(move |p| log.borrow_mut().push(p.to_path_buf())));
         let id = rt.state.explorer.active().id;
         // A short drop only reorders; a long one tears the tab off.
-        rt.state.drag_tab(id, rune::Phase::Up, 0.0, 20.0);
+        rt.state.drag_tab(id, rune::Phase::Move, 0.0, 20.0);
         assert!(opened.borrow().is_empty());
-        rt.state.drag_tab(id, rune::Phase::Up, 0.0, 150.0);
+        // Pulled out while the button is still held: no waiting for the release.
+        rt.state.drag_tab(id, rune::Phase::Move, 0.0, 150.0);
         assert_eq!(*opened.borrow(), vec![work.join("dst")]);
         assert_eq!(rt.state.explorer.tabs().len(), 1);
         // The only tab never leaves.
@@ -2772,6 +2778,179 @@ mod tests {
         );
         rt.state.set_plugin_enabled("hello", true);
         assert_eq!(rt.state.extra_commands.len(), 2);
+    }
+
+    #[test]
+    fn a_plugin_command_can_join_the_right_click_menu_for_files_only() {
+        use trailmix_explorer::menu::{MenuAction, MenuItem, Target};
+        let (mut rt, work) = ops_runtime();
+        let root = app::demo_dir().parent().unwrap().join("menuplug");
+        let d = root.join("menuer");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("plugin.toml"),
+            "id = \"menuer\"\nname = \"Menuer\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\n[[commands]]\nid = \"menuer.go\"\ntitle = \"Menuer: go\"\nmenu = \"file\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("p.wasm"),
+            r#"(module (memory (export "memory") 1) (func (export "alloc") (param i32) (result i32) (i32.const 0))
+               (func (export "on_command") (param i32 i32) (result i64) (i64.const 0)))"#,
+        )
+        .unwrap();
+        rt.state.start_plugins(&root);
+        let has_item = |rt: &Runtime<App>| {
+            rt.state.menu.as_ref().is_some_and(|m| {
+                m.items.iter().any(|i| {
+                    matches!(i, MenuItem::Action { action: MenuAction::Plugin(_), label, .. } if *label == "Menuer: go")
+                })
+            })
+        };
+        let file = trailmix_core::EntryId::of(&work.join("a.txt"));
+        rt.state.open_menu(10.0, 10.0, Target::Entry(file));
+        assert!(has_item(&rt), "a file's menu lists it");
+        assert_eq!(rt.state.plugin_menu, vec!["menuer.go".to_string()]);
+        let dir = trailmix_core::EntryId::of(&work.join("dst"));
+        rt.state.open_menu(10.0, 10.0, Target::Entry(dir));
+        assert!(!has_item(&rt), "a folder's menu does not");
+        rt.state.open_menu(10.0, 10.0, Target::Background);
+        assert!(!has_item(&rt));
+        // A bad placement is refused when the manifest is read.
+        assert!(
+            trailmix_plugin::Manifest::parse(
+                "id = \"x\"\nname = \"X\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\n[[commands]]\nid = \"x.a\"\ntitle = \"A\"\nmenu = \"sideways\"\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_address_bar_opens_folders_and_explains_what_it_cannot_reach() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.address = rune::TextEdit::new(work.join("dst").to_string_lossy().into_owned());
+        rt.state.commit_address_edit();
+        assert_eq!(
+            rt.state.explorer.active().path(),
+            work.join("dst").as_path()
+        );
+        rt.state.address = rune::TextEdit::new("/definitely/not/here");
+        rt.state.commit_address_edit();
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not a folder"))
+        );
+        // A server address that this system cannot handle says why instead of failing quietly.
+        rt.state.connect_plan(
+            trailmix_core::network::plan(
+                "sftp://box/x",
+                trailmix_core::network::Platform::Windows,
+                None,
+            ),
+            "sftp://box/x",
+        );
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("SFTP"))
+        );
+        // A finished connection opens the place and pins it.
+        rt.state.connected(work.clone(), true, None);
+        assert!(rt.state.settings.favorites.contains(&work));
+        rt.state
+            .connected(work.clone(), true, Some("timed out".into()));
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("timed out"))
+        );
+    }
+
+    #[test]
+    fn the_theme_editor_applies_colours_live_saves_a_theme_and_imports_files() {
+        let (mut rt, _work) = ops_runtime();
+        let before = rt.state.theme.clone();
+        rt.state.run_command("theme.edit");
+        let accent = {
+            let ed = rt
+                .state
+                .overlays
+                .theme_editor
+                .as_mut()
+                .expect("editor opens");
+            let i = ed
+                .working
+                .tokens
+                .all()
+                .iter()
+                .position(|(n, _)| *n == "accent")
+                .unwrap();
+            ed.fields[i] = rune::TextEdit::new("#123456");
+            ed.name = rune::TextEdit::new("My Test Theme");
+            i
+        };
+        let _ = accent;
+        assert!(rt.state.sync_theme_editor());
+        assert_eq!(rt.state.theme.tokens.accent.0, "#123456", "live");
+        // A half-typed colour changes nothing.
+        rt.state.overlays.theme_editor.as_mut().unwrap().fields[0] = rune::TextEdit::new("#12");
+        rt.state.sync_theme_editor();
+        assert_eq!(rt.state.theme.tokens.bg_window, before.tokens.bg_window);
+        // Cancel puts the old theme back.
+        rt.state.cancel_theme_editor();
+        assert_eq!(rt.state.theme, before);
+        // Save keeps it as a chosen, reloadable theme.
+        rt.state.run_command("theme.edit");
+        rt.state.overlays.theme_editor.as_mut().unwrap().name =
+            rune::TextEdit::new("My Test Theme");
+        rt.state.save_theme_editor();
+        assert_eq!(rt.state.theme.id, "my-test-theme");
+        assert_eq!(rt.state.settings.theme, "my-test-theme");
+        assert!(
+            rt.state
+                .all_themes()
+                .iter()
+                .any(|t| t.id == "my-test-theme")
+        );
+        rt.state.custom_themes.clear();
+        rt.state.load_custom_themes();
+        assert!(
+            rt.state
+                .custom_themes
+                .iter()
+                .any(|t| t.id == "my-test-theme")
+        );
+        // A theme file is imported; garbage is refused and a built-in id is never replaced.
+        let dir = app::demo_dir().parent().unwrap().join("themefiles");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut t = trailmix_theme::Theme::nord();
+        t.name = "Imported".into();
+        std::fs::write(dir.join("t.toml"), t.to_toml()).unwrap();
+        rt.state.import_theme_file(&dir.join("t.toml"));
+        assert!(
+            rt.state
+                .custom_themes
+                .iter()
+                .any(|x| x.id == "my-trailmix-nord"),
+            "{:?} {:?}",
+            rt.state.notice,
+            rt.state
+                .custom_themes
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        );
+        std::fs::write(dir.join("bad.toml"), "id = ").unwrap();
+        rt.state.import_theme_file(&dir.join("bad.toml"));
+        assert!(
+            rt.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not a valid"))
+        );
     }
 
     #[test]

@@ -1,3 +1,10 @@
+## Build 22 — Theme editor, servers, plugin menus, fixes
+- **Theme editor.** Settings → Theme → "Edit colours…" (or Ctrl+Shift+P → "Edit theme colours"): change any colour and the app follows as you type, name it and Save. Your themes appear next to the built-in ones and live in the Themes folder as plain `.toml` files; drop such a file on the editor to import one, share the file to export one.
+- **Connect to a server.** Ctrl+Shift+P → "Connect to server" (or type into the address bar): `smb://server/share` or `\\server\share` on Windows opens the share directly; on Linux it is mounted through GVfs (`gio mount`), which also handles `sftp://`. The place is pinned in the sidebar. SFTP is not built in on Windows and says so.
+- **Plugin menu items.** A plugin command with `menu = "file"` (or `folder`, `any`, `background`) in its plugin.toml now also appears in the right-click menu. Settings → Plugins has an "Open plugins folder" button and shows each plugin's command count.
+- **Fixed:** drive roots no longer show as `\\?\E:\`.
+- **Fixed:** dragging a tab out into its own window now happens as soon as you pull it below the bar, without waiting for the mouse button to be released inside the app.
+
 ## Build 21 — Workspaces, remembered folds, tabs in their own window
 - **Workspaces.** Ctrl+Shift+P → "Save workspace" stores your open tabs (and split view and pins) under a name made from their folders. Later, type "Workspace" in the palette to open one, or "Delete workspace" to remove it.
 - **Folded groups are remembered** for each folder, also after you close the app: fold "Images" once and it stays folded there.

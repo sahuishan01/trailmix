@@ -244,7 +244,7 @@ impl Tab {
     fn new(id: TabId, path: PathBuf, show_hidden: bool) -> Tab {
         Tab {
             id,
-            history: vec![path],
+            history: vec![trailmix_core::places::plain(&path)],
             cursor: 0,
             entries: Vec::new(),
             view: Vec::new(),
@@ -512,7 +512,7 @@ impl Tab {
 
     fn go(&mut self, path: PathBuf) {
         self.history.truncate(self.cursor + 1);
-        self.history.push(path);
+        self.history.push(trailmix_core::places::plain(&path));
         self.cursor += 1;
         self.reset_view_state();
     }

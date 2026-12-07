@@ -154,3 +154,78 @@ impl App {
         self.save_settings();
     }
 }
+
+/// Menu labels must be `'static`; each distinct title is leaked once (plugin titles are few and
+/// capped by the manifest), not once per right-click.
+fn static_label(title: &str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    cache
+        .entry(title.to_string())
+        .or_insert_with(|| Box::leak(title.to_string().into_boxed_str()))
+}
+
+impl App {
+    /// Adds the enabled plugins' menu commands that fit what was right-clicked.
+    pub(crate) fn add_plugin_menu_items(
+        &mut self,
+        items: &mut Vec<trailmix_explorer::menu::MenuItem>,
+        target: trailmix_explorer::menu::Target,
+    ) {
+        use trailmix_explorer::menu::{MenuAction, MenuItem, Target};
+        self.plugin_menu.clear();
+        let on_dir = matches!(target, Target::Entry(_))
+            && self
+                .explorer
+                .active()
+                .selected_paths()
+                .iter()
+                .all(|p| p.is_dir());
+        let wanted = |on: &str| match (target, on) {
+            (Target::Background, "background") => true,
+            (Target::Entry(_), "any") => true,
+            (Target::Entry(_), "folder") => on_dir,
+            (Target::Entry(_), "file") => !on_dir,
+            _ => false,
+        };
+        let mut picked: Vec<(String, String)> = Vec::new();
+        for c in &self.extra_commands {
+            if c.menu.as_deref().is_some_and(wanted)
+                && self.plugins.as_ref().is_some_and(|h| h.owns(&c.id))
+                && picked.len() < 8
+            {
+                picked.push((c.id.clone(), c.title.clone()));
+            }
+        }
+        if picked.is_empty() {
+            return;
+        }
+        items.push(MenuItem::Separator);
+        for (i, (id, title)) in picked.into_iter().enumerate() {
+            items.push(MenuItem::Action {
+                action: MenuAction::Plugin(i as u8),
+                label: static_label(&title),
+                shortcut: "",
+                enabled: true,
+                danger: false,
+            });
+            self.plugin_menu.push(id);
+        }
+    }
+}
+
+impl App {
+    /// Shows the plugins folder in the system file manager, creating it first.
+    pub fn open_plugins_folder(&mut self) {
+        let dir = self.plugins_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = trailmix_open::open_default(&dir) {
+            self.notice = Some(format!("Could not open {}: {e}", dir.display()));
+        }
+    }
+}

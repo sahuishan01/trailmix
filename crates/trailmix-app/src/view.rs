@@ -87,6 +87,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::overlays::palette(s, window))
         .child(crate::overlays::settings(s, window))
         .child(crate::bulk::dialog(s, window))
+        .child(crate::themeedit::dialog(s, window))
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
@@ -337,10 +338,14 @@ fn focus_pane(s: &mut App, passive: bool) {
 }
 
 fn pane_title(t: &trailmix_explorer::Tab) -> String {
-    t.path()
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| t.path().to_string_lossy().into_owned())
+    t.path().file_name().map_or_else(
+        || {
+            trailmix_core::places::plain(t.path())
+                .to_string_lossy()
+                .into_owned()
+        },
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// Element keys follow the pane's side of the screen, not its focus, so focus moving between

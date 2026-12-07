@@ -80,6 +80,12 @@ pub enum Msg {
         content: trailmix_core::preview::Preview,
     },
     Plugin(trailmix_plugin::Event),
+    /// A server location finished connecting (or failed).
+    Connected {
+        path: PathBuf,
+        pin: bool,
+        error: Option<String>,
+    },
     /// A zip finished unpacking into the browsing cache (or failed).
     Archive {
         zip: PathBuf,
@@ -140,6 +146,10 @@ pub struct App {
     pub preview_zoom: f32,
     /// Zip files being browsed: the unpacked copy's folder -> the zip it came from.
     pub archives: std::collections::HashMap<PathBuf, PathBuf>,
+    /// Command ids behind the plugin items of the open menu (`MenuAction::Plugin(i)`).
+    pub plugin_menu: Vec<String>,
+    /// Themes the user made or imported (`<config dir>/themes/*.toml`).
+    pub custom_themes: Vec<Theme>,
     pub workspaces: trailmix_settings::workspaces::Workspaces,
     /// How a new window is opened for a torn-off tab (`None`: start another process).
     pub new_window: Option<NewWindow>,
@@ -306,6 +316,8 @@ impl App {
             type_buf: Default::default(),
             preview_zoom: 1.0,
             archives: Default::default(),
+            plugin_menu: Vec::new(),
+            custom_themes: Vec::new(),
             workspaces: Default::default(),
             new_window: None,
             undo_stack: Vec::new(),
@@ -553,7 +565,8 @@ impl App {
     // ---- context menu
 
     pub fn open_menu(&mut self, x: f32, y: f32, target: Target) {
-        let items = self.explorer.context_menu(target);
+        let mut items = self.explorer.context_menu(target);
+        self.add_plugin_menu_items(&mut items, target);
         let single_file = match self.explorer.active().selected_paths().as_slice() {
             [one] if matches!(target, Target::Entry(_)) && !one.is_dir() => Some(one.clone()),
             _ => None,
@@ -667,7 +680,9 @@ impl App {
     /// Shows a path someone asked for from outside (`tm <path>`): a folder opens in a new tab,
     /// a file shows its folder with the file selected. Nothing is ever run.
     pub fn open_external_path(&mut self, path: &std::path::Path) {
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = trailmix_core::places::plain(
+            &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        );
         let Ok(meta) = std::fs::metadata(&path) else {
             self.notice = Some(format!("{} does not exist", path.display()));
             return;
@@ -692,6 +707,13 @@ impl App {
         if action == MenuAction::Rename {
             self.menu = None;
             return self.rename_selection();
+        }
+        if let MenuAction::Plugin(i) = action {
+            self.menu = None;
+            if let Some(id) = self.plugin_menu.get(usize::from(i)).cloned() {
+                self.run_plugin_command(&id);
+            }
+            return;
         }
         if action == MenuAction::Label {
             // The label choices are palette commands: show just those.
@@ -947,6 +969,10 @@ impl App {
                     }
                 }
                 Msg::Plugin(e) => self.plugin_event(e),
+                Msg::Connected { path, pin, error } => {
+                    self.connected(path, pin, error);
+                    changed = true;
+                }
                 Msg::Archive { zip, dir, error } => {
                     self.archive_ready(zip, dir, error);
                     changed = true;
@@ -1039,10 +1065,11 @@ impl App {
 
     pub fn commit_address_edit(&mut self) {
         self.editing_address = false;
-        let typed = PathBuf::from(self.address.text.trim());
-        if typed.is_dir() {
-            self.dispatch(Command::Navigate(typed));
+        let text = self.address.text.trim().to_string();
+        if text.is_empty() {
+            return;
         }
+        self.connect_to(&text);
     }
 }
 
@@ -1068,8 +1095,10 @@ impl App {
         const STEP: f32 = 120.0;
         match phase {
             rune::Phase::Down => self.tab_drag = 0.0,
-            // Dropped well below the bar: the tab leaves for a window of its own.
-            rune::Phase::Up if dy > TEAR_OFF => self.tear_off(id),
+            // Pulled well below the bar: the tab leaves for a window of its own at once, without
+            // waiting for the button to be released (a release outside the window is late or
+            // never seen).
+            rune::Phase::Move | rune::Phase::Up if dy > TEAR_OFF => self.tear_off(id),
             _ => {
                 let Some(i) = self.explorer.tabs().iter().position(|t| t.id == id) else {
                     return;

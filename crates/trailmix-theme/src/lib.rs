@@ -113,6 +113,37 @@ impl Tokens {
         ]
     }
 
+    /// Sets the token called `name` (as `all` names them). False for an unknown name.
+    pub fn set(&mut self, name: &str, value: Hex) -> bool {
+        let slot = match name {
+            "bg_window" => &mut self.bg_window,
+            "bg_primary" => &mut self.bg_primary,
+            "bg_secondary" => &mut self.bg_secondary,
+            "bg_elevated" => &mut self.bg_elevated,
+            "bg_recessed" => &mut self.bg_recessed,
+            "border_subtle" => &mut self.border_subtle,
+            "border_strong" => &mut self.border_strong,
+            "text_primary" => &mut self.text_primary,
+            "text_secondary" => &mut self.text_secondary,
+            "text_muted" => &mut self.text_muted,
+            "row_hover" => &mut self.row_hover,
+            "row_zebra" => &mut self.row_zebra,
+            "row_selected_bg" => &mut self.row_selected_bg,
+            "row_selected_border" => &mut self.row_selected_border,
+            "accent" => &mut self.accent,
+            "accent_text" => &mut self.accent_text,
+            "folder" => &mut self.folder,
+            "drive_normal" => &mut self.drive_normal,
+            "drive_warn" => &mut self.drive_warn,
+            "drive_critical" => &mut self.drive_critical,
+            "danger_text" => &mut self.danger_text,
+            "danger_hover_bg" => &mut self.danger_hover_bg,
+            _ => return false,
+        };
+        *slot = value;
+        true
+    }
+
     /// The small, stable set of colours plugins are given (the original token names), so
     /// restyling the app never breaks a plugin.
     pub fn plugin_view(&self) -> serde_json::Value {

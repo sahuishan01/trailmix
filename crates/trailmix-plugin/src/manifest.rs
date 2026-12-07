@@ -66,6 +66,9 @@ struct RawCommand {
     title: String,
     #[serde(default)]
     keys: Vec<String>,
+    /// `file`, `folder`, `any` or `background`: also list the command in the right-click menu.
+    #[serde(default)]
+    menu: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -136,10 +139,19 @@ impl Manifest {
             for k in &c.keys {
                 Chord::parse(k).map_err(|e| format!("command `{}`: {e}", c.id))?;
             }
+            if let Some(on) = &c.menu
+                && !matches!(on.as_str(), "file" | "folder" | "any" | "background")
+            {
+                return Err(format!(
+                    "command `{}`: `menu` must be file, folder, any or background",
+                    c.id
+                ));
+            }
             commands.push(ExtraCommand {
                 id: c.id,
                 title: c.title,
                 keys: c.keys,
+                menu: c.menu,
             });
         }
         Ok(Manifest {

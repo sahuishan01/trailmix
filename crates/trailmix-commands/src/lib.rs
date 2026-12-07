@@ -166,6 +166,8 @@ cmds! {
     ("nav.forward", "Go forward", ["Alt+Right"]),
     ("nav.up", "Go to parent folder", ["Backspace", "Alt+Up"]),
     ("nav.refresh", "Refresh", ["Mod+R", "F5"]),
+    ("theme.edit", "Edit theme colours", []),
+    ("nav.connect", "Connect to server (smb://, sftp://, \\\\host\\share)", []),
     ("nav.address", "Edit address", ["Mod+L"]),
     ("tab.new", "New tab", ["Mod+T"]),
     ("tab.close", "Close tab", ["Mod+W"]),
@@ -247,6 +249,9 @@ pub struct ExtraCommand {
     pub id: String,
     pub title: String,
     pub keys: Vec<String>,
+    /// Where the command also appears in the right-click menu: `file`, `folder`, `any` (a file
+    /// or folder) or `background` (empty space). `None`: palette and shortcuts only.
+    pub menu: Option<String>,
 }
 
 /// Shortcuts: defaults with the user's changes on top.

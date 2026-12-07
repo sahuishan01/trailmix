@@ -2,6 +2,7 @@
 //! headless and reused by the CLI (`tm`) and plugins.
 
 pub mod list;
+pub mod network;
 pub mod sort;
 
 pub use list::{Entry, EntryId, EntryKind, ListOptions, ListReport, list_dir};

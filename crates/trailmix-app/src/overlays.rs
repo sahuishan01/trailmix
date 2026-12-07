@@ -279,7 +279,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     if show_theme {
         // Every theme is a swatch painted in its own colours, wrapped over as many rows as fit.
         let mut grid = row().w_full().gap(8.0).flex_wrap();
-        for t in trailmix_theme::Theme::builtin() {
+        for t in s.all_themes() {
             let id = t.id.clone();
             let chosen = s.theme.id == t.id;
             let tk = &t.tokens;
@@ -321,7 +321,26 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 .w_full()
                 .gap(8.0)
                 .child(text("Theme").color(c(&k.text_primary)))
-                .child(grid),
+                .child(grid)
+                .child(
+                    row()
+                        .gap(8.0)
+                        .items_center()
+                        .child(chip(
+                            k,
+                            "theme-customize".into(),
+                            "Edit colours…",
+                            false,
+                            |s| s.open_theme_editor(),
+                        ))
+                        .child(chip(
+                            k,
+                            "theme-open-folder".into(),
+                            "Themes folder",
+                            false,
+                            |s| s.open_themes_folder(),
+                        )),
+                ),
         );
     }
     if show_hidden {
@@ -1004,7 +1023,24 @@ fn plugins_section(s: &App, q: &str) -> El {
     let mut sec = col()
         .w_full()
         .gap(6.0)
-        .child(crate::ui::section_label(k, "Plugins"));
+        .child(crate::ui::section_label(k, "Plugins"))
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(chip(
+                    k,
+                    "plugins-folder".into(),
+                    "Open plugins folder",
+                    false,
+                    |s| s.open_plugins_folder(),
+                ))
+                .child(
+                    text("Plugins add commands and right-click menu items.")
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted)),
+                ),
+        );
     let infos: Vec<_> = s
         .plugins
         .as_ref()
@@ -1051,7 +1087,12 @@ fn plugins_section(s: &App, q: &str) -> El {
                     col()
                         .grow(1.0)
                         .child(text(format!("{} {}", p.name, p.version)).color(c(&k.text_primary)))
-                        .child(text(format!("{status} · {perms}")).color(c(&k.text_secondary))),
+                        .child(text(format!("{status} · {perms}")).color(c(&k.text_secondary)))
+                        .child(
+                            text(format!("{} command(s)", p.commands))
+                                .font(type_::LABEL)
+                                .color(c(&k.text_muted)),
+                        ),
                 )
                 .child(chip(
                     k,

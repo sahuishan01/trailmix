@@ -1,0 +1,185 @@
+//! Network locations typed in the address bar: `smb://host/share/dir`, `sftp://user@host/dir`,
+//! `\\host\share\dir`. Nothing here touches the network; it decides what the app should do on
+//! each system, so the rules are testable.
+
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Mac,
+    /// Linux and other Unix: mounts come from GVfs (`gio mount`).
+    Other,
+}
+
+impl Platform {
+    pub fn current() -> Platform {
+        if cfg!(windows) {
+            Platform::Windows
+        } else if cfg!(target_os = "macos") {
+            Platform::Mac
+        } else {
+            Platform::Other
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// A normal path (a mapped drive, a UNC path, a mount): just go there.
+    Go(PathBuf),
+    /// Mount `url` with `gio`, then go to `path` (GVfs's folder for it).
+    Mount { url: String, path: PathBuf },
+    /// Ask the system to mount `url` (macOS Finder); it then appears under /Volumes.
+    HandOff(String),
+    /// Cannot be done here; say why.
+    Unsupported(String),
+}
+
+fn clean(seg: &str) -> bool {
+    !seg.is_empty() && seg != "." && seg != ".." && !seg.contains(['\\', '\0'])
+}
+
+/// What to do with what was typed. `runtime_dir` is `$XDG_RUNTIME_DIR` (where GVfs mounts).
+pub fn plan(typed: &str, platform: Platform, runtime_dir: Option<&str>) -> Plan {
+    let t = typed.trim();
+    let lower = t.to_ascii_lowercase();
+    if let Some(rest) = t.strip_prefix("\\\\").or_else(|| t.strip_prefix("//")) {
+        // `\\host\share` is already a path on Windows; elsewhere it is the same as smb://.
+        let parts: Vec<&str> = rest.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 2 && platform != Platform::Windows {
+            return plan(&format!("smb://{}", parts.join("/")), platform, runtime_dir);
+        }
+        return Plan::Go(PathBuf::from(t.replace('/', "\\")));
+    }
+    let (scheme, rest) = match lower.split_once("://") {
+        Some((s, _)) if matches!(s, "smb" | "sftp" | "ssh") => (s.to_string(), &t[s.len() + 3..]),
+        _ => return Plan::Go(PathBuf::from(t)),
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let host = authority.rsplit('@').next().unwrap_or("");
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c))
+        || !segs.iter().all(|s| clean(s))
+    {
+        return Plan::Unsupported(format!("“{t}” is not a valid server address"));
+    }
+    let url = format!("{scheme}://{rest}");
+    match (scheme.as_str(), platform) {
+        ("smb", Platform::Windows) => {
+            if segs.is_empty() {
+                return Plan::Unsupported("Name the share too: smb://server/share".into());
+            }
+            Plan::Go(PathBuf::from(format!("\\\\{host}\\{}", segs.join("\\"))))
+        }
+        ("smb", Platform::Mac) => Plan::HandOff(url),
+        ("smb", Platform::Other) => {
+            let Some(share) = segs.first() else {
+                return Plan::Unsupported("Name the share too: smb://server/share".into());
+            };
+            let mut path = PathBuf::from(runtime_dir.unwrap_or("/run/user/1000"))
+                .join("gvfs")
+                .join(format!("smb-share:server={host},share={share}"));
+            path.extend(&segs[1..]);
+            Plan::Mount {
+                url: format!("smb://{host}/{share}"),
+                path,
+            }
+        }
+        (_, Platform::Other) => {
+            let user = authority.rsplit_once('@').map(|(u, _)| u);
+            let mut name = format!("sftp:host={host}");
+            if let Some(u) = user {
+                name.push_str(&format!(",user={u}"));
+            }
+            let mut path = PathBuf::from(runtime_dir.unwrap_or("/run/user/1000"))
+                .join("gvfs")
+                .join(name);
+            path.extend(&segs);
+            Plan::Mount {
+                url: format!("sftp://{authority}"),
+                path,
+            }
+        }
+        _ => Plan::Unsupported(
+            "SFTP is not built in on this system yet. Mount it with another tool (for example \
+             SSHFS or WinFsp) and open the mounted folder."
+                .into(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smb_becomes_a_unc_path_on_windows() {
+        assert_eq!(
+            plan("smb://nas/photos/2024", Platform::Windows, None),
+            Plan::Go(PathBuf::from(r"\\nas\photos\2024"))
+        );
+        assert_eq!(
+            plan(r"\\nas\photos", Platform::Windows, None),
+            Plan::Go(PathBuf::from(r"\\nas\photos"))
+        );
+        assert!(matches!(
+            plan("smb://nas", Platform::Windows, None),
+            Plan::Unsupported(_)
+        ));
+    }
+
+    #[test]
+    fn linux_mounts_through_gvfs_and_mac_hands_off() {
+        assert_eq!(
+            plan(
+                "smb://nas/photos/2024",
+                Platform::Other,
+                Some("/run/user/7")
+            ),
+            Plan::Mount {
+                url: "smb://nas/photos".into(),
+                path: PathBuf::from("/run/user/7/gvfs/smb-share:server=nas,share=photos/2024"),
+            }
+        );
+        assert_eq!(
+            plan(r"\\nas\photos", Platform::Other, Some("/run/user/7")),
+            plan("smb://nas/photos", Platform::Other, Some("/run/user/7"))
+        );
+        assert_eq!(
+            plan("smb://nas/x", Platform::Mac, None),
+            Plan::HandOff("smb://nas/x".into())
+        );
+        assert!(matches!(
+            plan("sftp://me@box/home/me", Platform::Other, Some("/r")),
+            Plan::Mount { path, .. } if path.as_path() == std::path::Path::new("/r/gvfs/sftp:host=box,user=me/home/me")
+        ));
+        assert!(matches!(
+            plan("sftp://box/", Platform::Windows, None),
+            Plan::Unsupported(_)
+        ));
+    }
+
+    #[test]
+    fn plain_paths_pass_through_and_bad_servers_are_refused() {
+        assert_eq!(
+            plan("/tmp/x", Platform::Other, None),
+            Plan::Go(PathBuf::from("/tmp/x"))
+        );
+        assert_eq!(
+            plan(r"E:\data", Platform::Windows, None),
+            Plan::Go(PathBuf::from(r"E:\data"))
+        );
+        assert!(matches!(
+            plan("smb://na s/x", Platform::Other, None),
+            Plan::Unsupported(_)
+        ));
+        assert!(matches!(
+            plan("smb://nas/../x", Platform::Other, None),
+            Plan::Unsupported(_)
+        ));
+    }
+}
