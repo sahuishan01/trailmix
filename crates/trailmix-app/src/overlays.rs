@@ -1104,6 +1104,16 @@ fn plugins_section(s: &App, q: &str) -> El {
                         move |s| s.toggle_column(&id),
                     )
                 }))
+                .child({
+                    let sid = p.id.clone();
+                    chip(
+                        k,
+                        format!("plugin-share-{}", p.id),
+                        "Share",
+                        false,
+                        move |s| s.share_plugin(&sid),
+                    )
+                })
                 .child(chip(
                     k,
                     format!("plugin-toggle-{}", p.id),

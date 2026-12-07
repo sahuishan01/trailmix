@@ -23,8 +23,22 @@ pub struct Details {
     pub link_target: Option<String>,
     /// Entries that could not be read (permissions, races with deletion).
     pub unreadable: u64,
+    /// For a single folder: what takes the room, biggest first (name, bytes, is folder). Only the
+    /// largest `BREAKDOWN_LIMIT`; `breakdown_more` counts the rest.
+    pub breakdown: Vec<(String, u64, bool)>,
+    pub breakdown_more: u64,
     /// False while totals are still being counted.
     pub done: bool,
+}
+
+/// Most entries listed in the size breakdown of a folder.
+pub const BREAKDOWN_LIMIT: usize = 8;
+
+fn top_slots(slots: &[(String, u64, bool)]) -> Vec<(String, u64, bool)> {
+    let mut v = slots.to_vec();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(BREAKDOWN_LIMIT);
+    v
 }
 
 fn kind_of(path: &std::path::Path, meta: &fs::Metadata) -> String {
@@ -71,11 +85,19 @@ pub fn describe(paths: &[PathBuf], cancel: &AtomicBool, emit: &mut dyn FnMut(&De
     }
     emit(&d);
 
-    let mut stack: Vec<PathBuf> = paths.to_vec();
+    // For one folder, every item inside it gets a slot, and everything found below it adds to
+    // its top-level ancestor's slot: that is the breakdown.
+    let single_dir = match paths {
+        [one] => fs::symlink_metadata(one).is_ok_and(|m| m.is_dir()),
+        _ => false,
+    };
+    let mut slots: Vec<(String, u64, bool)> = Vec::new();
+    let mut stack: Vec<(PathBuf, Option<usize>)> =
+        paths.iter().map(|p| (p.clone(), None)).collect();
     let mut last = Instant::now();
     // Everything visited, the selected items themselves included: `items` is what is inside them.
     let mut visited: u64 = 0;
-    while let Some(p) = stack.pop() {
+    while let Some((p, slot)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
@@ -87,17 +109,36 @@ pub fn describe(paths: &[PathBuf], cancel: &AtomicBool, emit: &mut dyn FnMut(&De
         d.items = visited.saturating_sub(paths.len() as u64);
         if m.is_dir() {
             match fs::read_dir(&p) {
-                Ok(rd) => stack.extend(rd.flatten().map(|e| e.path())),
+                Ok(rd) => {
+                    let top = single_dir && slot.is_none();
+                    for e in rd.flatten() {
+                        let child_slot = if top {
+                            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                            slots.push((e.file_name().to_string_lossy().into_owned(), 0, is_dir));
+                            Some(slots.len() - 1)
+                        } else {
+                            slot
+                        };
+                        stack.push((e.path(), child_slot));
+                    }
+                }
                 Err(_) => d.unreadable += 1,
             }
         } else if m.is_file() {
             d.size += m.len();
+            if let Some(i) = slot {
+                slots[i].1 += m.len();
+            }
         }
         if last.elapsed().as_millis() >= 60 {
+            d.breakdown = top_slots(&slots);
+            d.breakdown_more = slots.len().saturating_sub(d.breakdown.len()) as u64;
             emit(&d);
             last = Instant::now();
         }
     }
+    d.breakdown = top_slots(&slots);
+    d.breakdown_more = slots.len().saturating_sub(d.breakdown.len()) as u64;
     d.done = true;
     emit(&d);
 }
@@ -149,6 +190,28 @@ mod tests {
             (last.kind.as_str(), last.size, last.items),
             ("Folder", 5, 4)
         ); // a, sub, b, deep
+    }
+
+    #[test]
+    fn a_folder_lists_what_takes_the_room_biggest_first() {
+        let d = scratch("breakdown");
+        fs::create_dir_all(d.join("f/big/deep")).unwrap();
+        fs::write(d.join("f/big/deep/x"), vec![0u8; 900]).unwrap();
+        fs::write(d.join("f/small.txt"), "12").unwrap();
+        fs::write(d.join("f/mid.bin"), vec![0u8; 100]).unwrap();
+        let (_, last) = run(&[d.join("f")]);
+        assert_eq!(
+            last.breakdown,
+            vec![
+                ("big".to_string(), 900, true),
+                ("mid.bin".to_string(), 100, false),
+                ("small.txt".to_string(), 2, false)
+            ]
+        );
+        assert_eq!(last.breakdown_more, 0);
+        // A selection of several items is just a total.
+        let (_, last) = run(&[d.join("f/mid.bin"), d.join("f/small.txt")]);
+        assert!(last.breakdown.is_empty());
     }
 
     #[test]

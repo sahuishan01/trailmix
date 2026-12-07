@@ -89,8 +89,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::bulk::dialog(s, window))
         .child(crate::themeedit::dialog(s, window))
         .child(tab_ghost(s))
+        .child(crate::preview::quick_look(s, cx, window))
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
+        .child(crate::plugininstall::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
 }
 
@@ -546,6 +548,10 @@ fn list(s: &App, passive: bool) -> El {
     } else {
         col()
             .key(pk(s, passive, "rows"))
+            // A focused row would take Space as a click; Space belongs to Quick Look.
+            .on_key(|s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+                matches!(&ev.key, rune::Key::Text(t) if t == " ") && crate::handle_key(s, ev)
+            })
             .grow(1.0)
             .min_w(0.0)
             .growth(GrowthSpec::default())
@@ -1379,6 +1385,82 @@ fn properties_panel(s: &App, window: (f32, f32)) -> El {
     body = body
         .child(line("Created", when(d.created)))
         .child(line("Modified", when(d.modified)));
+    if !d.breakdown.is_empty() {
+        body = body.child(crate::ui::hrule(c(&k.border_subtle)));
+        let biggest = d.breakdown.iter().map(|b| b.1).max().unwrap_or(1).max(1);
+        for (name, bytes, is_dir) in &d.breakdown {
+            let share = (*bytes as f32 / biggest as f32).clamp(0.0, 1.0);
+            body = body.child(
+                row()
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        el().w(150.0).child(
+                            text(if *is_dir {
+                                format!("{name}/")
+                            } else {
+                                name.clone()
+                            })
+                            .color(if *is_dir {
+                                c(&k.folder)
+                            } else {
+                                c(&k.text_primary)
+                            })
+                            .truncate(),
+                        ),
+                    )
+                    .child(
+                        el().grow(1.0).h(8.0).radius(4.0).child(
+                            el().w_frac(share.max(0.02))
+                                .h(8.0)
+                                .radius(4.0)
+                                .fill(c(&k.accent).alpha(0.7)),
+                        ),
+                    )
+                    .child(el().w(70.0).justify_end().child(crate::ui::mono(
+                        human_size(*bytes),
+                        c(&k.text_secondary),
+                        12.0,
+                    ))),
+            );
+        }
+        if d.breakdown_more > 0 {
+            body =
+                body.child(text(format!("…and {} more", d.breakdown_more)).color(c(&k.text_muted)));
+        }
+    }
+    if p.file.is_some() {
+        use crate::app::Checksum;
+        body = match &p.checksum {
+            Checksum::Idle => body.child(line("SHA-256", String::new()).child(small_button(
+                k,
+                "props-checksum",
+                "Calculate",
+                |s: &mut App| s.start_checksum(),
+            ))),
+            Checksum::Working => body.child(line("SHA-256", "calculating…".into())),
+            Checksum::Failed => body.child(line("SHA-256", "could not read the file".into())),
+            Checksum::Done(hex) => {
+                let copy = hex.clone();
+                body.child(text("SHA-256").color(c(&k.text_secondary)))
+                    .child(
+                        text(hex.clone())
+                            .color(c(&k.text_primary))
+                            .wrap_anywhere()
+                            .selectable(true),
+                    )
+                    .child(small_button(
+                        k,
+                        "props-checksum-copy",
+                        "Copy checksum",
+                        move |s: &mut App| {
+                            s.clipboard_out = Some(copy.clone());
+                            s.info = Some("Checksum copied".into());
+                        },
+                    ))
+            }
+        };
+    }
     if d.read_only {
         body = body.child(line("Attributes", "Read-only".into()));
     }

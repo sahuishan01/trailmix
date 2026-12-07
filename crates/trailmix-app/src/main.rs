@@ -19,6 +19,7 @@ mod icons;
 mod jobs;
 mod overlays;
 mod pdf;
+mod plugininstall;
 mod plugins;
 mod preview;
 mod sidebar;
@@ -160,6 +161,14 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
         s.close_dupes();
         return true;
     }
+    if s.quick_look {
+        // Space (or Escape) closes the look; the arrows still move through the list.
+        let space = matches!(&ev.key, Key::Text(t) if t == " ");
+        if ev.key == Key::Escape || space {
+            s.quick_look = false;
+            return true;
+        }
+    }
     if s.props.is_some() && ev.key == Key::Escape {
         s.close_properties();
         return true;
@@ -198,6 +207,22 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
             }));
             return true;
         }
+    }
+    // Space looks at the selected item, unless it is the start of a name being typed.
+    if matches!(&ev.key, Key::Text(t) if t == " ")
+        && !m.alt
+        && !m.ctrl
+        && !m.cmd
+        && s.type_buf.0.is_empty()
+        && s.search.is_none()
+        && s.overlays.bulk.is_none()
+        && s.dupes.is_none()
+        && s.whats_new.is_none()
+        && s.address_focus_free()
+        && matches!(s.explorer.active().selected_paths().as_slice(), [_])
+    {
+        s.toggle_quick_look();
+        return true;
     }
     // Typing a name jumps to the first file that starts with it.
     if let Key::Text(t) = &ev.key
@@ -2896,6 +2921,107 @@ mod tests {
     }
 
     #[test]
+    fn the_checksum_command_hashes_the_selected_file_in_properties() {
+        let (mut rt, work) = ops_runtime();
+        // Nothing selected: it says so instead of opening an empty panel.
+        assert!(rt.state.run_command("file.checksum"));
+        assert!(rt.state.props.is_none());
+        pick(&mut rt, &["a.txt"]);
+        assert!(rt.state.run_command("file.checksum"));
+        wait_for(&mut rt, "the checksum", |s| {
+            s.props
+                .as_ref()
+                .is_some_and(|p| matches!(p.checksum, app::Checksum::Done(_)))
+        });
+        let want = trailmix_core::checksum::sha256_hex(
+            &work.join("a.txt"),
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        let Some(app::Checksum::Done(got)) = rt.state.props.as_ref().map(|p| p.checksum.clone())
+        else {
+            panic!("no checksum");
+        };
+        assert_eq!(Some(got), want);
+        // A folder shows what is inside it instead.
+        rt.state.close_properties();
+        pick(&mut rt, &["dst"]);
+        rt.state
+            .menu_pick(trailmix_explorer::menu::MenuAction::Properties);
+        wait_for(&mut rt, "the folder's sizes", |s| {
+            s.props.as_ref().is_some_and(|p| p.details.done)
+        });
+        assert!(rt.state.props.as_ref().unwrap().file.is_none());
+    }
+
+    #[test]
+    fn space_looks_at_the_selection_and_closes_again() {
+        let (mut rt, _work) = ops_runtime();
+        rt.on_key = Some(on_key);
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(!rt.state.quick_look, "nothing selected: nothing to look at");
+        pick(&mut rt, &["a.txt"]);
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(rt.state.quick_look);
+        rt.state.sync_preview();
+        wait_for(&mut rt, "the preview", |s| {
+            s.preview.as_ref().is_some_and(|p| p.content.is_some())
+        });
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("quick-look").is_some());
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(!rt.state.quick_look);
+        // The pane stayed off, so the preview is released with it.
+        rt.state.sync_preview();
+        assert!(rt.state.preview.is_none());
+        press(&mut rt, Key::Text(" ".into()));
+        press(&mut rt, Key::Escape);
+        assert!(!rt.state.quick_look);
+    }
+
+    #[test]
+    fn the_install_command_asks_first_and_the_new_commands_appear_after_yes() {
+        let (mut rt, work) = ops_runtime();
+        let src = work.join("flowy");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("plugin.toml"),
+            "id = \"flowy\"\nname = \"Flowy\"\nversion = \"1\"\napi_version = 1\nentry = \"p.wasm\"\n[[commands]]\nid = \"flowy.go\"\ntitle = \"Go\"\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("p.wasm"), "(module)").unwrap();
+        let pkg = work.join("flowy.tmplugin");
+        trailmix_archive::compress(
+            &[src],
+            &pkg,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        rt.state.show_sync(work.clone());
+        pick(&mut rt, &["flowy.tmplugin"]);
+        rt.state.begin_plugin_install();
+        wait_for(&mut rt, "the confirmation", |s| s.plugin_install.is_some());
+        assert_eq!(rt.state.plugin_install.as_ref().unwrap().id, "flowy");
+        assert!(
+            rt.state.extra_commands.is_empty(),
+            "nothing is installed before the answer"
+        );
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("pinstall").is_some());
+        rt.state.confirm_plugin_install();
+        assert!(rt.state.plugin_install.is_none());
+        assert!(rt.state.extra_commands.iter().any(|c| c.id == "flowy.go"));
+        // Saying no installs nothing.
+        pick(&mut rt, &["flowy.tmplugin"]);
+        rt.state.begin_plugin_install();
+        wait_for(&mut rt, "the confirmation", |s| s.plugin_install.is_some());
+        rt.state.cancel_plugin_install();
+        assert!(rt.state.plugin_install.is_none());
+    }
+
+    #[test]
     fn the_address_bar_opens_folders_and_explains_what_it_cannot_reach() {
         let (mut rt, work) = ops_runtime();
         rt.state.address = rune::TextEdit::new(work.join("dst").to_string_lossy().into_owned());
@@ -2925,7 +3051,7 @@ mod tests {
             rt.state
                 .notice
                 .as_deref()
-                .is_some_and(|n| n.contains("SFTP"))
+                .is_some_and(|n| n.contains("Name the user"))
         );
         // A finished connection opens the place and pins it.
         rt.state.connected(work.clone(), true, None);

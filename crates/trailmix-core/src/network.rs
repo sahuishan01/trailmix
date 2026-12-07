@@ -104,11 +104,26 @@ pub fn plan(typed: &str, platform: Platform, runtime_dir: Option<&str>) -> Plan 
                 path,
             }
         }
-        _ => Plan::Unsupported(
-            "SFTP is not built in on this system yet. Mount it with another tool (for example \
-             SSHFS or WinFsp) and open the mounted folder."
-                .into(),
-        ),
+        (_, Platform::Windows) => {
+            // Windows has no SFTP of its own. SSHFS-Win (on WinFsp) exposes servers as
+            // `\\sshfs.r\user@host[!port]\path`, which then behaves like any network folder.
+            let Some((user, hostport)) = authority.rsplit_once('@') else {
+                return Plan::Unsupported("Name the user too: sftp://user@server/folder".into());
+            };
+            let hostport = hostport.replacen(':', "!", 1);
+            if user.is_empty()
+                || !user
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+            {
+                return Plan::Unsupported(format!("“{t}” is not a valid server address"));
+            }
+            Plan::Go(PathBuf::from(format!(
+                "\\\\sshfs.r\\{user}@{hostport}\\{}",
+                segs.join("\\")
+            )))
+        }
+        _ => Plan::Unsupported("Servers cannot be opened on this system".into()),
     }
 }
 
@@ -157,10 +172,19 @@ mod tests {
             plan("sftp://me@box/home/me", Platform::Other, Some("/r")),
             Plan::Mount { path, .. } if path.as_path() == std::path::Path::new("/r/gvfs/sftp:host=box,user=me/home/me")
         ));
+        // Windows: SFTP goes through SSHFS-Win, which needs a user name.
         assert!(matches!(
             plan("sftp://box/", Platform::Windows, None),
             Plan::Unsupported(_)
         ));
+        assert_eq!(
+            plan("sftp://me@box:2222/home/me", Platform::Windows, None),
+            Plan::Go(PathBuf::from(r"\\sshfs.r\me@box!2222\home\me"))
+        );
+        assert_eq!(
+            plan("sftp://me@box", Platform::Windows, None),
+            Plan::Go(PathBuf::from(r"\\sshfs.r\me@box\"))
+        );
     }
 
     #[test]

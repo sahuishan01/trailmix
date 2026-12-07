@@ -1,3 +1,11 @@
+## Build 25 — Quick Look, checksums, plugin install, SFTP on Windows
+- **Quick Look.** Select one item and press Space: it opens large over the list (text with colours, images, PDF pages, folders). Space or Esc closes it; the arrow keys keep moving through the list.
+- **Checksums.** Ctrl+Shift+P → "Show SHA-256 checksum", or Properties → Calculate, hashes a file in the background and lets you copy the result.
+- **Folder size breakdown.** Properties on a folder now lists what takes the room, biggest first, with bars.
+- **Install and share plugins.** Select a `.tmplugin` (or `.zip`) file and run "Install plugin from the selected file": you are shown what the plugin asks for before anything is installed. Settings → Plugins has a Share button that packs a plugin into one file to send.
+- **SFTP on Windows.** `sftp://user@server/folder` in the address bar opens through SSHFS-Win (install it with WinFsp once, the app tells you how) and then behaves like any network folder.
+- **Smaller download.** Release builds are now fully optimised and stripped.
+
 ## Build 24 — PDF preview, plugin columns
 - **PDF preview.** Select a PDF with the preview pane on and its first page appears; use ‹ › in the pane to turn pages. Drawn by a built-in renderer (no extra software); files over 64 MiB and encrypted PDFs say so instead.
 - **Plugin columns.** Plugins with the `columns` permission can add columns to the file list (switch them on in Settings → Plugins). Only rows you can see are computed, in the background, so lists stay fast.

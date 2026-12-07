@@ -67,7 +67,20 @@ impl App {
                 }
             }
             if error.is_none() && !path.is_dir() {
-                error = Some("the server did not answer, or the folder does not exist".into());
+                error = Some(
+                    if path
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .starts_with(r"\\sshfs")
+                    {
+                        // SFTP on Windows is SSHFS-Win's job; say what is needed rather than guess.
+                        "SFTP needs SSHFS-Win and WinFsp (winget install WinFsp.WinFsp SSHFS-Win.SSHFS-Win), \
+                     and the server must accept your key or password"
+                        .into()
+                    } else {
+                        "the server did not answer, or the folder does not exist".into()
+                    },
+                );
             }
             let _ = tx.send(Msg::Connected { path, pin, error });
             if let Some(w) = &waker {

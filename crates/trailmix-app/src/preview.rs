@@ -22,7 +22,7 @@ pub struct PreviewState {
 impl App {
     /// The path the pane should show: the single selected item of the focused pane.
     fn preview_subject(&self) -> Option<PathBuf> {
-        if !self.settings.show_preview {
+        if !self.settings.show_preview && !self.quick_look {
             return None;
         }
         match self.explorer.active().selected_paths().as_slice() {
@@ -131,16 +131,20 @@ fn divider(s: &App) -> El {
         .child(el().w(1.0).h_full().fill(c(&k.border_subtle)))
 }
 
-/// The pane with its divider, or an empty keyed element when the pane is off.
-pub fn pane(s: &App, cx: &Cx<App>) -> El {
-    if !s.settings.show_preview {
-        return el().key("preview-none");
-    }
+/// What the preview shows for the selected item, `w` points wide.
+pub(crate) fn body(s: &App, cx: &Cx<App>, w: f32, quick: bool) -> El {
     let k = &s.theme.tokens;
-    let w = s.settings.preview_width.clamp(MIN_W, MAX_W);
+    // The pane and Quick Look can both be on screen, so their keys must differ.
+    let kp = |key: &str| {
+        if quick {
+            format!("ql-{key}")
+        } else {
+            key.to_string()
+        }
+    };
     let muted = |t: String| text(t).font(type_::LABEL).color(c(&k.text_muted)).wrap();
     let mut body = col()
-        .key("preview-body")
+        .key(kp("preview-body"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -174,21 +178,21 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                             .child(rune::spacer())
                             .child(crate::overlays::small_chip(
                                 k,
-                                "zoom-out".into(),
+                                kp("zoom-out"),
                                 "−",
                                 false,
                                 |s| s.preview_zoom = (s.preview_zoom / 1.5).max(1.0),
                             ))
                             .child(crate::overlays::small_chip(
                                 k,
-                                "zoom-fit".into(),
+                                kp("zoom-fit"),
                                 if zoom > 1.0 { "Fit" } else { "Fit ✓" },
                                 zoom <= 1.0,
                                 |s| s.preview_zoom = 1.0,
                             ))
                             .child(crate::overlays::small_chip(
                                 k,
-                                "zoom-in".into(),
+                                kp("zoom-in"),
                                 "+",
                                 false,
                                 |s| s.preview_zoom = (s.preview_zoom * 1.5).min(8.0),
@@ -198,14 +202,14 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                         let scale = cx.env().scale.max(1.0);
                         let img = cache.file_scaled(path, w * zoom, scale);
                         let shown = el()
-                            .key("preview-image")
+                            .key(kp("preview-image"))
                             .role("image")
                             .label("Image preview")
                             .pixels_fit(img.pixels(), SurfaceFit::Fit);
                         body = body.child(if zoom > 1.0 {
                             // Zoomed in: the picture is bigger than the pane and scrolls.
                             col()
-                                .key("preview-zoomed")
+                                .key(kp("preview-zoomed"))
                                 .w_full()
                                 .grow(1.0)
                                 .min_h(0.0)
@@ -235,14 +239,14 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                             .child(rune::spacer())
                             .child(crate::overlays::small_chip(
                                 k,
-                                "pdf-prev".into(),
+                                kp("pdf-prev"),
                                 "‹",
                                 false,
                                 move |s| s.set_pdf_page(page.saturating_sub(1)),
                             ))
                             .child(crate::overlays::small_chip(
                                 k,
-                                "pdf-next".into(),
+                                kp("pdf-next"),
                                 "›",
                                 false,
                                 move |s| s.set_pdf_page((page + 1).min(pages - 1)),
@@ -253,7 +257,7 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                         let img = cache.file_scaled(png, w, scale);
                         body = body.child(
                             col()
-                                .key("preview-pdf")
+                                .key(kp("preview-pdf"))
                                 .w_full()
                                 .grow(1.0)
                                 .min_h(0.0)
@@ -282,7 +286,7 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                     }));
                     body = body.child(
                         col()
-                            .key("preview-text")
+                            .key(kp("preview-text"))
                             .w_full()
                             .grow(1.0)
                             .min_h(0.0)
@@ -324,7 +328,7 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
                     }
                     body = body.child(
                         col()
-                            .key("preview-folder")
+                            .key(kp("preview-folder"))
                             .w_full()
                             .grow(1.0)
                             .min_h(0.0)
@@ -343,6 +347,17 @@ pub fn pane(s: &App, cx: &Cx<App>) -> El {
             }
         }
     }
+    body
+}
+
+/// The pane with its divider, or an empty keyed element when the pane is off.
+pub fn pane(s: &App, cx: &Cx<App>) -> El {
+    if !s.settings.show_preview {
+        return el().key("preview-none");
+    }
+    let k = &s.theme.tokens;
+    let w = s.settings.preview_width.clamp(MIN_W, MAX_W);
+    let body = body(s, cx, w, false);
     row()
         .key("preview-pane")
         .h_full()
@@ -394,6 +409,49 @@ fn code_spans(s: &App, path: &std::path::Path, text: &str) -> Vec<rune::Span> {
         spans.push(rune::Span::new(at, text.len()).mono().size(12.5));
     }
     spans
+}
+
+impl App {
+    /// Quick Look: the selected item, large, over the list. Space or Escape closes it.
+    pub fn toggle_quick_look(&mut self) {
+        if self.quick_look {
+            self.quick_look = false;
+            return;
+        }
+        if !matches!(self.explorer.active().selected_paths().as_slice(), [_]) {
+            self.notice = Some("Select one item to look at".into());
+            return;
+        }
+        self.quick_look = true;
+    }
+}
+
+/// The Quick Look window, or an empty keyed element when it is closed.
+pub fn quick_look(s: &App, cx: &Cx<App>, window: (f32, f32)) -> El {
+    if !s.quick_look {
+        return el().key("ql-none");
+    }
+    let k = &s.theme.tokens;
+    let w = (window.0 - 64.0).clamp(280.0, 820.0);
+    let h = (window.1 - 96.0).clamp(240.0, 700.0);
+    let panel = col()
+        .key("quick-look")
+        .role("dialog")
+        .label("Quick Look")
+        .absolute((window.0 - w) / 2.0, (window.1 - h) / 2.0)
+        .w(w)
+        .h(h)
+        .radius(10.0)
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_elevated,
+            crate::glass::Surface::Elevated,
+        ))
+        .backdrop_blur(crate::glass::blur(s))
+        .child(body(s, cx, w - 32.0, true));
+    crate::overlays::scrim(s, "ql-layer", window)
+        .modal(true, |s: &mut App| s.quick_look = false)
+        .child(crate::glass::float(s, panel, 10.0, w))
 }
 
 #[cfg(test)]

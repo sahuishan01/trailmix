@@ -52,6 +52,13 @@ pub enum Msg {
         token: u64,
         details: Details,
     },
+    PluginStaged(Result<crate::plugininstall::Staged, String>),
+    PluginShared(Result<PathBuf, String>),
+    /// SHA-256 of the file shown in Properties (`None`: it could not be read).
+    Checksum {
+        token: u64,
+        hex: Option<String>,
+    },
     DriveSpace(Vec<(PathBuf, trailmix_core::places::Space)>),
     FolderSize {
         path: PathBuf,
@@ -118,8 +125,20 @@ pub struct MenuState {
 }
 
 /// The Properties panel.
+/// The checksum row of the Properties panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checksum {
+    Idle,
+    Working,
+    Done(String),
+    Failed,
+}
+
 pub struct Props {
     token: u64,
+    /// The single file shown, if it is one (only files have a checksum).
+    pub file: Option<PathBuf>,
+    pub checksum: Checksum,
     pub details: Details,
     cancel: Arc<AtomicBool>,
 }
@@ -146,6 +165,10 @@ pub struct App {
     pub preview_zoom: f32,
     /// Page of a PDF the preview shows (zero-based).
     pub pdf_page: usize,
+    /// Quick Look (Space) is showing the selected item large.
+    pub quick_look: bool,
+    /// A plugin package waiting for the user to approve it.
+    pub plugin_install: Option<crate::plugininstall::Staged>,
     pub(crate) keep_pdf_page: bool,
     /// Zip files being browsed: the unpacked copy's folder -> the zip it came from.
     pub archives: std::collections::HashMap<PathBuf, PathBuf>,
@@ -325,6 +348,8 @@ impl App {
             type_buf: Default::default(),
             preview_zoom: 1.0,
             pdf_page: 0,
+            quick_look: false,
+            plugin_install: None,
             keep_pdf_page: false,
             archives: Default::default(),
             plugin_menu: Vec::new(),
@@ -544,8 +569,14 @@ impl App {
         self.props_token += 1;
         let token = self.props_token;
         let cancel = Arc::new(AtomicBool::new(false));
+        let file = match paths.as_slice() {
+            [one] if one.is_file() => Some(one.clone()),
+            _ => None,
+        };
         self.props = Some(Props {
             token,
+            file,
+            checksum: Checksum::Idle,
             details: Details::default(),
             cancel: cancel.clone(),
         });
@@ -569,6 +600,43 @@ impl App {
     /// Moves files to the Trash as a job (so it shows progress and can be undone).
     pub(crate) fn trash_paths(&mut self, paths: Vec<PathBuf>) {
         self.start_job(JobKind::Trash(paths));
+    }
+
+    /// Opens Properties for the selection and hashes the file straight away.
+    pub fn show_checksum(&mut self) {
+        let paths = self.explorer.active().selected_paths();
+        if !matches!(paths.as_slice(), [one] if one.is_file()) {
+            self.notice = Some("Select one file to get its checksum".into());
+            return;
+        }
+        self.show_properties(paths);
+        self.start_checksum();
+    }
+
+    /// Hashes the file in the open Properties panel on a worker; closing the panel stops it.
+    pub fn start_checksum(&mut self) {
+        let Some(p) = self.props.as_mut() else {
+            return;
+        };
+        let Some(file) = p.file.clone() else {
+            return;
+        };
+        p.checksum = Checksum::Working;
+        let (token, cancel) = (p.token, p.cancel.clone());
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        let spawned = rune::task::spawn("trailmix-checksum", move || {
+            let hex = trailmix_core::checksum::sha256_hex(&file, &cancel);
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let _ = tx.send(Msg::Checksum { token, hex });
+            if let Some(w) = &waker {
+                w();
+            }
+        });
+        if spawned.is_err() {
+            p.checksum = Checksum::Failed;
+        }
     }
 
     pub fn close_properties(&mut self) {
@@ -942,6 +1010,12 @@ impl App {
                 }
                 Msg::JobDone { job, out } => self.finish_job(job, out),
                 Msg::Notice(n) => self.notice = Some(n),
+                Msg::Checksum { token, hex } => {
+                    if let Some(p) = self.props.as_mut().filter(|p| p.token == token) {
+                        p.checksum = hex.map_or(Checksum::Failed, Checksum::Done);
+                        changed = true;
+                    }
+                }
                 Msg::Props { token, details } => {
                     if let Some(p) = self.props.as_mut().filter(|p| p.token == token) {
                         p.details = details;
@@ -988,6 +1062,14 @@ impl App {
                 Msg::Plugin(e) => self.plugin_event(e),
                 Msg::Connected { path, pin, error } => {
                     self.connected(path, pin, error);
+                    changed = true;
+                }
+                Msg::PluginStaged(r) => {
+                    self.plugin_staged(r);
+                    changed = true;
+                }
+                Msg::PluginShared(r) => {
+                    self.plugin_shared(r);
                     changed = true;
                 }
                 Msg::Archive { zip, dir, error } => {

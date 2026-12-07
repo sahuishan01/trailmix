@@ -87,3 +87,12 @@ refused before it runs.
 
 Build the example: `cd plugins/hello && cargo build --release --target wasm32-unknown-unknown`,
 then copy `target/wasm32-unknown-unknown/release/hello_plugin.wasm` to `plugin.wasm`.
+
+## Sharing and installing
+
+Settings → Plugins → **Share** packs the plugin folder into `<id>-<version>.tmplugin` (a zip) in
+the folder you have open. To install one, select the file and run **Install plugin from the
+selected file** from the palette. The app unpacks it into a staging folder, reads `plugin.toml`,
+checks that the module exists and is under 16 MiB, then asks you, listing in plain words what its
+permissions allow. Nothing runs before you say yes; "No" removes the staged files. Installing over
+an existing plugin with the same id replaces it.
