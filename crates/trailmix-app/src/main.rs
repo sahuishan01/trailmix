@@ -972,7 +972,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         rt.state.drain();
-        let work_c = std::fs::canonicalize(&work).unwrap();
+        let work_c = trailmix_core::places::plain(&std::fs::canonicalize(&work).unwrap());
         assert_eq!(rt.state.explorer.active().path(), work_c.as_path());
         assert_eq!(
             rt.state.explorer.active().selected_paths(),
