@@ -4,6 +4,11 @@
 use crate::app::{App, Msg};
 use trailmix_update::{Release, Version};
 
+/// Shortest and longest automatic check interval, in seconds (GitHub limits unauthenticated
+/// requests to 60 an hour).
+pub const MIN_INTERVAL_SECS: u64 = 60;
+pub const MAX_INTERVAL_SECS: u64 = 30 * 24 * 3600;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Update {
     #[default]
@@ -145,7 +150,7 @@ impl App {
     /// Runs the periodic check: once the interval (plus its random delay) has passed since the
     /// last one. Called from every poll; cheap when nothing is due.
     pub fn tick_update_check(&mut self, now: f64) {
-        if !self.settings.check_updates || self.settings.update_interval_mins == 0 {
+        if !self.settings.check_updates || self.settings.update_interval_secs == 0 {
             self.next_update_check = None;
             return;
         }
@@ -159,20 +164,40 @@ impl App {
         }
     }
 
-    /// The wait until the next check: the interval plus a random 0..=jitter milliseconds.
+    /// The wait until the next check: the interval plus a fresh random number of milliseconds
+    /// (up to 10% of it, between 1 s and 5 min) chosen anew every time, so installs drift apart
+    /// instead of all asking GitHub at the same moment.
     pub fn update_delay_secs(&self) -> f64 {
-        let base = f64::from(self.settings.update_interval_mins) * 60.0;
-        base + f64::from(random_below(self.settings.update_jitter_ms)) / 1000.0
+        let interval_ms = u64::from(self.settings.update_interval_secs) * 1000;
+        let max_jitter = (interval_ms / 10).clamp(1_000, 300_000) as u32;
+        interval_ms as f64 / 1000.0 + f64::from(random_below(max_jitter)) / 1000.0
     }
 
-    pub fn set_update_interval(&mut self, mins: u32) {
-        self.settings.update_interval_mins = mins;
-        self.next_update_check = None;
-        self.save_settings();
-    }
-
-    pub fn set_update_jitter(&mut self, ms: u32) {
-        self.settings.update_jitter_ms = ms;
+    /// Applies what is typed in the interval box: whole seconds, 0 for "only at start",
+    /// otherwise 60 to 30 days. Anything else is corrected and said so.
+    pub fn commit_update_interval(&mut self) {
+        let digits: String = self
+            .interval_edit
+            .text
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect();
+        let secs = match digits.parse::<u64>() {
+            Ok(n) => n,
+            Err(_) => u64::from(self.settings.update_interval_secs),
+        };
+        let fixed = if secs == 0 {
+            0
+        } else {
+            secs.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS)
+        };
+        if fixed != secs {
+            self.info = Some(format!(
+                "The interval must be 0 or between {MIN_INTERVAL_SECS} and {MAX_INTERVAL_SECS} seconds; using {fixed}"
+            ));
+        }
+        self.settings.update_interval_secs = fixed as u32;
+        self.interval_edit = rune::TextEdit::new(fixed.to_string());
         self.next_update_check = None;
         self.save_settings();
     }

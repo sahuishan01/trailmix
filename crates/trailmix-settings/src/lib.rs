@@ -53,11 +53,9 @@ pub struct Settings {
     pub check_updates: bool,
     /// Also offer the automatic builds of `main` (pre-releases), not only tagged releases.
     pub update_prereleases: bool,
-    /// Minutes between automatic update checks after the first one at start (0 = only at start).
-    pub update_interval_mins: u32,
-    /// Up to this many milliseconds of random delay are added after every interval, so many
-    /// installs do not all ask GitHub at the same moment.
-    pub update_jitter_ms: u32,
+    /// Seconds between automatic update checks after the first one at start (0 = only at
+    /// start). A random extra wait of up to 10% (in milliseconds) is added after each one.
+    pub update_interval_secs: u32,
     /// The newest build whose release notes the user has seen (0 = none yet).
     pub last_seen_build: u32,
     /// Download and verify a found update in the background, so Install is instant.
@@ -82,8 +80,7 @@ impl Default for Settings {
             show_folder_sizes: false,
             check_updates: true,
             update_prereleases: true,
-            update_interval_mins: 360,
-            update_jitter_ms: 30_000,
+            update_interval_secs: 6 * 3600,
             last_seen_build: 0,
             auto_download_updates: false,
             preview_width: 320.0,

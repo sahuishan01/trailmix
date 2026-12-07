@@ -1949,20 +1949,29 @@ mod tests {
     #[test]
     fn the_update_check_is_scheduled_after_the_interval_plus_a_random_delay() {
         let (mut rt, _w) = ops_runtime();
-        rt.state.set_update_interval(0);
+        rt.state.settings.update_interval_secs = 0;
         rt.state.tick_update_check(10.0);
         assert!(
             rt.state.next_update_check.is_none(),
             "start only: nothing scheduled"
         );
-        rt.state.set_update_interval(60);
-        rt.state.set_update_jitter(5_000);
+        rt.state.interval_edit = rune::TextEdit::new("3600");
+        rt.state.commit_update_interval();
+        assert_eq!(rt.state.settings.update_interval_secs, 3600);
         rt.state.tick_update_check(100.0);
         let at = rt.state.next_update_check.expect("scheduled");
-        assert!((100.0 + 3600.0..=100.0 + 3605.0).contains(&at), "{at}");
+        assert!(
+            (100.0 + 3600.0..=100.0 + 3600.0 + 300.0).contains(&at),
+            "{at}"
+        );
         // Nothing runs before it is due.
         rt.state.tick_update_check(200.0);
         assert_eq!(rt.state.next_update_check, Some(at));
+        // Too-small values are raised to the minimum, and the box shows what was used.
+        rt.state.interval_edit = rune::TextEdit::new("5x");
+        rt.state.commit_update_interval();
+        assert_eq!(rt.state.settings.update_interval_secs, 60);
+        assert_eq!(rt.state.interval_edit.text, "60");
         // Turning checks off cancels it.
         rt.state.set_check_updates(false);
         rt.state.tick_update_check(300.0);

@@ -38,9 +38,9 @@ pub fn fill(s: &App, token: &Hex, surface: Surface) -> Color {
     }
     let k = &s.theme.tokens;
     // Menus and dialogs float over text. Without a blur of their own to frost what is under
-    // them (the system's blur only covers the window's back), they must stay nearly solid.
+    // them (the system's blur only covers the window's back), they are solid so they stay clear.
     if matches!(surface, Surface::Elevated) && blur(s) == 0.0 {
-        return base.alpha(0.96);
+        return base;
     }
     let pct = match surface {
         Surface::Sidebar => k.glass_sidebar_alpha,

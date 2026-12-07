@@ -1,3 +1,8 @@
+## Build 17 — Clearer dialogs, custom update interval
+- **Dialogs are fully solid** over acrylic and blur, so Properties and other pop-ups are easy to read.
+- **Update interval is now a box** (Settings → Updates): type whole seconds (60 or more; 0 checks only at start) and press Apply.
+- **The random delay is automatic.** Every check schedules the next one with a fresh random extra wait in milliseconds, so installs do not all contact GitHub together. There is no setting for it any more.
+
 ## Build 16 — Real glass, ten new themes, update schedule
 - **Glass is now real.** Turning on Glass (Settings) asks the system for its blur of whatever is behind the window: acrylic on Windows 10 and 11, blur on Linux. You see your desktop through frosted panels, not a gradient. Where the system has no blur (macOS), Trailmix frosts a multi-colour backdrop of its own instead. The Window setting still overrides it.
 - **Menus and dialogs stay readable** over a system material: they are nearly solid instead of letting the list show through.

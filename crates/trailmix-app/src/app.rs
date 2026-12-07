@@ -188,6 +188,8 @@ pub struct App {
     pub tags: trailmix_settings::tags::Tags,
     /// When the next periodic update check is due (app clock, seconds).
     pub next_update_check: Option<f64>,
+    /// The update interval box in Settings (whole seconds as typed).
+    pub interval_edit: rune::TextEdit,
     pub whats_new: Option<crate::whatsnew::WhatsNew>,
     /// Folders of recently closed tabs, newest last, for Reopen closed tab.
     pub closed_tabs: Vec<PathBuf>,
@@ -255,6 +257,7 @@ impl App {
     }
 
     pub fn with_trash(start: PathBuf, settings: Settings, trash: Trash) -> App {
+        let interval = settings.update_interval_secs;
         let theme = Theme::find_builtin(&settings.theme).unwrap_or_else(Theme::dark);
         let (explorer, startup) = Explorer::new(start, settings.show_hidden_files);
         let (tx, rx) = channel();
@@ -311,6 +314,7 @@ impl App {
             sizes: Default::default(),
             tags: Default::default(),
             next_update_check: None,
+            interval_edit: rune::TextEdit::new(interval.to_string()),
             whats_new: None,
             closed_tabs: Vec::new(),
             tab_drag: 0.0,

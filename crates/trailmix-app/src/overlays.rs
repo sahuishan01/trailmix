@@ -620,52 +620,38 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             ))
             .child(form_row(
                 k,
-                "Check every",
-                crate::ui::segmented(
-                    k,
-                    [
-                        ("Start only", 0u32),
-                        ("1 hour", 60),
-                        ("6 hours", 360),
-                        ("24 hours", 1440),
-                    ]
-                    .into_iter()
-                    .map(|(label, m)| {
-                        Seg::new(
-                            format!("update-every-{m}"),
-                            label,
-                            s.settings.update_interval_mins == m,
-                            move |s| s.set_update_interval(m),
-                        )
-                    })
-                    .collect(),
-                ),
-            ))
-            .child(form_row(
-                k,
-                "Random extra delay",
-                crate::ui::segmented(
-                    k,
-                    [
-                        ("None", 0u32),
-                        ("5 s", 5_000),
-                        ("30 s", 30_000),
-                        ("2 min", 120_000),
-                    ]
-                    .into_iter()
-                    .map(|(label, ms)| {
-                        Seg::new(
-                            format!("update-jitter-{ms}"),
-                            label,
-                            s.settings.update_jitter_ms == ms,
-                            move |s| s.set_update_jitter(ms),
-                        )
-                    })
-                    .collect(),
-                ),
+                "Check every (seconds)",
+                row()
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        row()
+                            .w(110.0)
+                            .h(30.0)
+                            .px(10.0)
+                            .radius(6.0)
+                            .items_center()
+                            .fill(c(&k.bg_recessed))
+                            .border(1.0, c(&k.border_subtle))
+                            .child(
+                                crate::view::ink(text_input(&s.interval_edit, type_::BODY), k)
+                                    .key("update-interval")
+                                    .label("Update check interval in seconds")
+                                    .single_line()
+                                    .w_full()
+                                    .on_edit(|s: &mut App| &mut s.interval_edit),
+                            ),
+                    )
+                    .child(small_chip(
+                        k,
+                        "update-interval-apply".into(),
+                        "Apply",
+                        false,
+                        |s| s.commit_update_interval(),
+                    )),
             ))
             .child(
-                text("After each interval, a random extra wait of up to this long is added.")
+                text("Whole seconds, 60 or more; 0 checks only at start. A random extra wait of up to a few seconds (in milliseconds, new each time) is added so installs do not all ask at once.")
                     .font(type_::LABEL)
                     .color(c(&k.text_muted)),
             )
