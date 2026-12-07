@@ -960,7 +960,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(rt.state.explorer.tabs().len(), tabs + 1);
-        let dst = std::fs::canonicalize(work.join("dst")).unwrap();
+        let dst = trailmix_core::places::plain(&std::fs::canonicalize(work.join("dst")).unwrap());
         assert_eq!(rt.state.explorer.active().path(), dst.as_path());
         // A file: its folder opens with the file selected.
         tm_send(&rt, &work.join("a.txt"));
@@ -1336,7 +1336,8 @@ mod tests {
     /// An app with live updates on, showing a fresh folder.
     fn watched_runtime() -> (Runtime<App>, std::path::PathBuf) {
         let root = app::demo_dir().parent().unwrap().to_path_buf();
-        let work = std::fs::canonicalize(&root).unwrap().join("live");
+        let work =
+            trailmix_core::places::plain(&std::fs::canonicalize(&root).unwrap()).join("live");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("a.txt"), "A").unwrap();
         let mut app = App::new(work.clone(), Settings::default());
@@ -2099,8 +2100,10 @@ mod tests {
         let ids: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), 2);
         // Dragging the first tab past half a tab width swaps it with its neighbour.
-        rt.state.drag_tab(ids[0], rune::Phase::Down, 0.0, [0.0, 0.0]);
-        rt.state.drag_tab(ids[0], rune::Phase::Move, 70.0, [70.0, 0.0]);
+        rt.state
+            .drag_tab(ids[0], rune::Phase::Down, 0.0, [0.0, 0.0]);
+        rt.state
+            .drag_tab(ids[0], rune::Phase::Move, 70.0, [70.0, 0.0]);
         let after: Vec<_> = rt.state.explorer.tabs().iter().map(|t| t.id).collect();
         assert_eq!(after, vec![ids[1], ids[0]]);
         assert_eq!(
