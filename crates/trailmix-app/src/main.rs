@@ -1955,8 +1955,8 @@ mod tests {
         let d = rt.state.explorer.active().path().to_path_buf();
         let a = trailmix_core::EntryId::of(&d.join("a.txt"));
         let b = trailmix_core::EntryId::of(&d.join("b.txt"));
-        click(&mut rt, &format!("row-{:x}", a.0));
-        click(&mut rt, &format!("row-{:x}", b.0));
+        click(&mut rt, &format!("{:x}", a.0));
+        click(&mut rt, &format!("{:x}", b.0));
         let sel = &rt.state.explorer.active().selection;
         assert!(sel.contains(&a) && sel.contains(&b), "{sel:?}");
     }

@@ -202,6 +202,13 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
     bar.child(strip)
         .child(mid(crate::overlays::chip(
             k,
+            "select-mode".into(),
+            "Select",
+            s.select_mode,
+            |s| s.select_mode = !s.select_mode,
+        )))
+        .child(mid(crate::overlays::chip(
+            k,
             "group".into(),
             &format!("Group: {}", ex.active().group.label()),
             ex.active().group != trailmix_core::group::GroupBy::None,
