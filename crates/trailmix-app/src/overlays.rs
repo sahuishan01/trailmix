@@ -277,19 +277,52 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         appearance = appearance.child(heading("Appearance"));
     }
     if show_theme {
-        let opts = trailmix_theme::Theme::builtin()
-            .into_iter()
-            .map(|t| {
-                let id = t.id.clone();
-                Seg::new(
-                    format!("theme-{}", t.id),
-                    t.name.clone(),
-                    s.theme.id == t.id,
-                    move |s| s.set_theme_by_id(&id),
-                )
-            })
-            .collect();
-        appearance = appearance.child(form_row(k, "Theme", crate::ui::segmented(k, opts)));
+        // Every theme is a swatch painted in its own colours, wrapped over as many rows as fit.
+        let mut grid = row().w_full().gap(8.0).flex_wrap();
+        for t in trailmix_theme::Theme::builtin() {
+            let id = t.id.clone();
+            let chosen = s.theme.id == t.id;
+            let tk = &t.tokens;
+            grid = grid.child(
+                el().key(format!("theme-{}", t.id))
+                    .role("button")
+                    .label(t.name.clone())
+                    .w(156.0)
+                    .h(48.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .radius(10.0)
+                    .items_center()
+                    .fill(c(&tk.bg_primary))
+                    .border(
+                        if chosen { 2.0 } else { 1.0 },
+                        if chosen {
+                            c(&k.accent)
+                        } else {
+                            c(&k.border_strong)
+                        },
+                    )
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.set_theme_by_id(&id))
+                    .child(el().size(14.0, 14.0).radius(7.0).fill(c(&tk.accent)))
+                    .child(
+                        text(t.name.clone())
+                            .font(type_::LABEL)
+                            .color(c(&tk.text_primary))
+                            .truncate()
+                            .shrink()
+                            .min_w(0.0),
+                    ),
+            );
+        }
+        appearance = appearance.child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(text("Theme").color(c(&k.text_primary)))
+                .child(grid),
+        );
     }
     if show_hidden {
         appearance = appearance.child(form_row(
@@ -585,6 +618,57 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     |s, v| s.set_check_updates(v),
                 ),
             ))
+            .child(form_row(
+                k,
+                "Check every",
+                crate::ui::segmented(
+                    k,
+                    [
+                        ("Start only", 0u32),
+                        ("1 hour", 60),
+                        ("6 hours", 360),
+                        ("24 hours", 1440),
+                    ]
+                    .into_iter()
+                    .map(|(label, m)| {
+                        Seg::new(
+                            format!("update-every-{m}"),
+                            label,
+                            s.settings.update_interval_mins == m,
+                            move |s| s.set_update_interval(m),
+                        )
+                    })
+                    .collect(),
+                ),
+            ))
+            .child(form_row(
+                k,
+                "Random extra delay",
+                crate::ui::segmented(
+                    k,
+                    [
+                        ("None", 0u32),
+                        ("5 s", 5_000),
+                        ("30 s", 30_000),
+                        ("2 min", 120_000),
+                    ]
+                    .into_iter()
+                    .map(|(label, ms)| {
+                        Seg::new(
+                            format!("update-jitter-{ms}"),
+                            label,
+                            s.settings.update_jitter_ms == ms,
+                            move |s| s.set_update_jitter(ms),
+                        )
+                    })
+                    .collect(),
+                ),
+            ))
+            .child(
+                text("After each interval, a random extra wait of up to this long is added.")
+                    .font(type_::LABEL)
+                    .color(c(&k.text_muted)),
+            )
             .child(form_row(
                 k,
                 "Download updates automatically",

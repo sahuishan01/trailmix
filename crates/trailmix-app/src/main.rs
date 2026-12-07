@@ -84,6 +84,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.save_session(now);
     s.sync_views();
     s.sync_folder_sizes();
+    s.tick_update_check(now);
     let mut changed = false;
     if let Some(b) = s.pending_backdrop.take() {
         tx.set_window_backdrop(b);
@@ -1946,6 +1947,29 @@ mod tests {
     }
 
     #[test]
+    fn the_update_check_is_scheduled_after_the_interval_plus_a_random_delay() {
+        let (mut rt, _w) = ops_runtime();
+        rt.state.set_update_interval(0);
+        rt.state.tick_update_check(10.0);
+        assert!(
+            rt.state.next_update_check.is_none(),
+            "start only: nothing scheduled"
+        );
+        rt.state.set_update_interval(60);
+        rt.state.set_update_jitter(5_000);
+        rt.state.tick_update_check(100.0);
+        let at = rt.state.next_update_check.expect("scheduled");
+        assert!((100.0 + 3600.0..=100.0 + 3605.0).contains(&at), "{at}");
+        // Nothing runs before it is due.
+        rt.state.tick_update_check(200.0);
+        assert_eq!(rt.state.next_update_check, Some(at));
+        // Turning checks off cancels it.
+        rt.state.set_check_updates(false);
+        rt.state.tick_update_check(300.0);
+        assert!(rt.state.next_update_check.is_none());
+    }
+
+    #[test]
     fn an_available_update_is_offered_in_the_status_bar() {
         let (mut rt, _w) = ops_runtime();
         rt.frame(1.0 / 60.0);
@@ -2092,6 +2116,9 @@ mod tests {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.settings.surface_opacity, 72);
+        // The list is longer than the dialog: narrow it to the material rows.
+        rt.state.overlays.settings.as_mut().unwrap().query = rune::TextEdit::new("material");
+        rt.invalidate();
         click(&mut rt, "opacity-dec");
         click(&mut rt, "opacity-dec");
         assert_eq!(rt.state.settings.surface_opacity, 62);

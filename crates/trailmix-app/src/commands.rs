@@ -341,10 +341,19 @@ impl App {
 
     /// What the Window setting means on this machine.
     pub fn material_plan(&self) -> trailmix_material::Resolved {
-        trailmix_material::resolve(
-            self.os,
-            trailmix_material::Kind::parse(&self.settings.window_material),
-        )
+        use trailmix_material::{Kind, Os};
+        let mut kind = Kind::parse(&self.settings.window_material);
+        // Glass asks for real glass: the system's blur of what is behind the window, where the
+        // OS has one (acrylic on Windows, blur on Linux). Only the rest fall back to the
+        // in-window backdrop.
+        if self.settings.glass && kind == Kind::None {
+            kind = if self.os == Os::Linux {
+                Kind::Blur
+            } else {
+                Kind::Acrylic
+            };
+        }
+        trailmix_material::resolve(self.os, kind)
     }
 
     /// Applies the Window setting live: a native backdrop through Rune (queued for the next
@@ -378,6 +387,7 @@ impl App {
     pub fn set_glass(&mut self, on: bool) {
         self.settings.glass = on;
         self.save_settings();
+        self.refresh_material();
     }
 
     pub fn set_color_rows(&mut self, on: bool) {

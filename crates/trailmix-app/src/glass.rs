@@ -37,6 +37,11 @@ pub fn fill(s: &App, token: &Hex, surface: Surface) -> Color {
         return base;
     }
     let k = &s.theme.tokens;
+    // Menus and dialogs float over text. Without a blur of their own to frost what is under
+    // them (the system's blur only covers the window's back), they must stay nearly solid.
+    if matches!(surface, Surface::Elevated) && blur(s) == 0.0 {
+        return base.alpha(0.96);
+    }
     let pct = match surface {
         Surface::Sidebar => k.glass_sidebar_alpha,
         Surface::Chrome => k.glass_chrome_alpha,
@@ -130,31 +135,32 @@ pub fn root_fill(s: &App, active: rune::WindowBackdrop) -> Color {
     }
 }
 
-/// Large soft blobs of the accent and a complementary hue behind everything, so the blurred
-/// panels have something to frost. Empty (and free) with glass off.
+/// The scene the in-window glass frosts, for machines with no system blur to use: several large
+/// colour fields in different hues, so every panel (sidebar, bars, list) blurs something
+/// different. Empty (and free) with glass off, and when the system draws the material instead.
 pub fn wash(s: &App, window: (f32, f32), backdrop: rune::WindowBackdrop) -> Vec<El> {
-    // With a system material behind the window that is the depth; the wash is only for the
-    // plain window.
     if !s.settings.glass || backdrop.is_active() || s.accent_on {
         return Vec::new();
     }
     let k = &s.theme.tokens;
-    let a = c(&k.accent);
-    // One hue only (the accent), kept faint: the wash frosts the chrome, not the file list.
-    let strength = if s.theme.dark { 0.16 } else { 0.12 };
-    let blob = |key: &str, at: [f32; 2], tone: Color, r: f32| {
+    let accent = c(&k.accent);
+    let hue = |hex: &str| rune::color::hex(hex).unwrap_or(accent);
+    let strength = if s.theme.dark { 0.42 } else { 0.30 };
+    let blob = |key: &str, at: [f32; 2], tone: Color, r: [f32; 2]| {
         el().key(key.to_string())
             .absolute(0.0, 0.0)
             .w(window.0)
             .h(window.1)
             .radial_gradient(
                 at,
-                [window.0 * r, window.1 * r],
+                [window.0 * r[0], window.1 * r[1]],
                 [(0.0, tone.alpha(strength)), (1.0, tone.alpha(0.0))],
             )
     };
     vec![
-        blob("glass-wash-a", [0.12, 0.08], a, 0.75),
-        blob("glass-wash-b", [0.95, 0.95], a, 0.6),
+        blob("glass-wash-a", [0.08, 0.10], accent, [0.55, 0.8]),
+        blob("glass-wash-b", [0.92, 0.18], hue("#a855f7"), [0.5, 0.7]),
+        blob("glass-wash-c", [0.30, 0.95], hue("#06b6d4"), [0.6, 0.7]),
+        blob("glass-wash-d", [0.88, 0.92], hue("#f97316"), [0.45, 0.6]),
     ]
 }

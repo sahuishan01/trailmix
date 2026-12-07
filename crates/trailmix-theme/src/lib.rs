@@ -378,6 +378,216 @@ impl Theme {
         }
     }
 
+    pub fn nord() -> Theme {
+        Theme {
+            id: "trailmix-nord".into(),
+            name: "Nord".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#242933",
+                primary: "#2E3440",
+                secondary: "#2A303B",
+                elevated: "#3B4252",
+                recessed: "#20242D",
+                text: ["#ECEFF4", "#A7B0C0", "#6B7589"],
+                accent: "#88C0D0",
+                accent_text: "#1F2A30",
+                folder: "#EBCB8B",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn dracula() -> Theme {
+        Theme {
+            id: "trailmix-dracula".into(),
+            name: "Dracula".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#1E1F29",
+                primary: "#282A36",
+                secondary: "#232530",
+                elevated: "#343746",
+                recessed: "#191A23",
+                text: ["#F8F8F2", "#B6B8CF", "#6C6F93"],
+                accent: "#BD93F9",
+                accent_text: "#1E1230",
+                folder: "#FFB86C",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn solarized_dark() -> Theme {
+        Theme {
+            id: "trailmix-solarized-dark".into(),
+            name: "Solarized Dark".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#00212B",
+                primary: "#002B36",
+                secondary: "#00252F",
+                elevated: "#073642",
+                recessed: "#001E26",
+                text: ["#EEE8D5", "#93A1A1", "#657B83"],
+                accent: "#268BD2",
+                accent_text: "#FDF6E3",
+                folder: "#B58900",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn solarized_light() -> Theme {
+        Theme {
+            id: "trailmix-solarized-light".into(),
+            name: "Solarized Light".into(),
+            dark: false,
+            tokens: Palette {
+                dark: false,
+                window: "#EEE8D5",
+                primary: "#FDF6E3",
+                secondary: "#F5EFDC",
+                elevated: "#FFFBF0",
+                recessed: "#E6DFC8",
+                text: ["#073642", "#586E75", "#93A1A1"],
+                accent: "#2AA198",
+                accent_text: "#FDF6E3",
+                folder: "#B58900",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn gruvbox_dark() -> Theme {
+        Theme {
+            id: "trailmix-gruvbox-dark".into(),
+            name: "Gruvbox Dark".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#1D2021",
+                primary: "#282828",
+                secondary: "#242424",
+                elevated: "#3C3836",
+                recessed: "#181A1B",
+                text: ["#EBDBB2", "#BDAE93", "#7C6F64"],
+                accent: "#D79921",
+                accent_text: "#282828",
+                folder: "#FABD2F",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn gruvbox_light() -> Theme {
+        Theme {
+            id: "trailmix-gruvbox-light".into(),
+            name: "Gruvbox Light".into(),
+            dark: false,
+            tokens: Palette {
+                dark: false,
+                window: "#EBDBB2",
+                primary: "#FBF1C7",
+                secondary: "#F2E5BC",
+                elevated: "#FFF8DC",
+                recessed: "#E0D0A5",
+                text: ["#3C3836", "#665C54", "#928374"],
+                accent: "#B57614",
+                accent_text: "#FBF1C7",
+                folder: "#D79921",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn tokyo_night() -> Theme {
+        Theme {
+            id: "trailmix-tokyo-night".into(),
+            name: "Tokyo Night".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#16161E",
+                primary: "#1A1B26",
+                secondary: "#181925",
+                elevated: "#24283B",
+                recessed: "#13141C",
+                text: ["#C0CAF5", "#9AA5CE", "#565F89"],
+                accent: "#7AA2F7",
+                accent_text: "#10131F",
+                folder: "#E0AF68",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn catppuccin_mocha() -> Theme {
+        Theme {
+            id: "trailmix-catppuccin-mocha".into(),
+            name: "Catppuccin Mocha".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#181825",
+                primary: "#1E1E2E",
+                secondary: "#1A1A28",
+                elevated: "#313244",
+                recessed: "#11111B",
+                text: ["#CDD6F4", "#A6ADC8", "#6C7086"],
+                accent: "#CBA6F7",
+                accent_text: "#1E1E2E",
+                folder: "#F9E2AF",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn catppuccin_latte() -> Theme {
+        Theme {
+            id: "trailmix-catppuccin-latte".into(),
+            name: "Catppuccin Latte".into(),
+            dark: false,
+            tokens: Palette {
+                dark: false,
+                window: "#E6E9EF",
+                primary: "#EFF1F5",
+                secondary: "#E9ECF1",
+                elevated: "#FFFFFF",
+                recessed: "#DCE0E8",
+                text: ["#4C4F69", "#6C6F85", "#9CA0B0"],
+                accent: "#8839EF",
+                accent_text: "#FFFFFF",
+                folder: "#DF8E1D",
+            }
+            .tokens(),
+        }
+    }
+
+    pub fn rose_pine() -> Theme {
+        Theme {
+            id: "trailmix-rose-pine".into(),
+            name: "Rosé Pine".into(),
+            dark: true,
+            tokens: Palette {
+                dark: true,
+                window: "#191724",
+                primary: "#1F1D2E",
+                secondary: "#1B1929",
+                elevated: "#26233A",
+                recessed: "#14121F",
+                text: ["#E0DEF4", "#908CAA", "#6E6A86"],
+                accent: "#EBBCBA",
+                accent_text: "#191724",
+                folder: "#F6C177",
+            }
+            .tokens(),
+        }
+    }
+
     pub fn builtin() -> Vec<Theme> {
         vec![
             Theme::dark(),
@@ -386,6 +596,16 @@ impl Theme {
             Theme::sand(),
             Theme::aurora_night(),
             Theme::aurora_day(),
+            Theme::nord(),
+            Theme::dracula(),
+            Theme::solarized_dark(),
+            Theme::solarized_light(),
+            Theme::gruvbox_dark(),
+            Theme::gruvbox_light(),
+            Theme::tokyo_night(),
+            Theme::catppuccin_mocha(),
+            Theme::catppuccin_latte(),
+            Theme::rose_pine(),
         ]
     }
 
@@ -404,11 +624,11 @@ mod tests {
         for t in &all {
             t.validate().unwrap();
         }
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 16);
         let mut ids: Vec<_> = all.iter().map(|t| t.id.clone()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 6, "ids are unique");
+        assert_eq!(ids.len(), 16, "ids are unique");
     }
 
     #[test]

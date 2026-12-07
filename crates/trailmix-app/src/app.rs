@@ -186,6 +186,8 @@ pub struct App {
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
     pub tags: trailmix_settings::tags::Tags,
+    /// When the next periodic update check is due (app clock, seconds).
+    pub next_update_check: Option<f64>,
     pub whats_new: Option<crate::whatsnew::WhatsNew>,
     /// Folders of recently closed tabs, newest last, for Reopen closed tab.
     pub closed_tabs: Vec<PathBuf>,
@@ -308,6 +310,7 @@ impl App {
             dupes: None,
             sizes: Default::default(),
             tags: Default::default(),
+            next_update_check: None,
             whats_new: None,
             closed_tabs: Vec::new(),
             tab_drag: 0.0,

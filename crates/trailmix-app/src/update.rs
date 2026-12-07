@@ -142,6 +142,41 @@ impl App {
         }
     }
 
+    /// Runs the periodic check: once the interval (plus its random delay) has passed since the
+    /// last one. Called from every poll; cheap when nothing is due.
+    pub fn tick_update_check(&mut self, now: f64) {
+        if !self.settings.check_updates || self.settings.update_interval_mins == 0 {
+            self.next_update_check = None;
+            return;
+        }
+        match self.next_update_check {
+            None => self.next_update_check = Some(now + self.update_delay_secs()),
+            Some(at) if now >= at => {
+                self.check_for_updates(false);
+                self.next_update_check = Some(now + self.update_delay_secs());
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// The wait until the next check: the interval plus a random 0..=jitter milliseconds.
+    pub fn update_delay_secs(&self) -> f64 {
+        let base = f64::from(self.settings.update_interval_mins) * 60.0;
+        base + f64::from(random_below(self.settings.update_jitter_ms)) / 1000.0
+    }
+
+    pub fn set_update_interval(&mut self, mins: u32) {
+        self.settings.update_interval_mins = mins;
+        self.next_update_check = None;
+        self.save_settings();
+    }
+
+    pub fn set_update_jitter(&mut self, ms: u32) {
+        self.settings.update_jitter_ms = ms;
+        self.next_update_check = None;
+        self.save_settings();
+    }
+
     pub fn set_check_updates(&mut self, on: bool) {
         self.settings.check_updates = on;
         self.save_settings();
@@ -159,5 +194,31 @@ impl App {
     pub fn set_update_prereleases(&mut self, on: bool) {
         self.settings.update_prereleases = on;
         self.save_settings();
+    }
+}
+
+/// A random number in `0..=max` (no `rand` crate: the standard library's randomly seeded hasher
+/// is plenty for spreading out requests).
+pub fn random_below(max: u32) -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    if max == 0 {
+        return 0;
+    }
+    let r = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    (r % (u64::from(max) + 1)) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_random_delay_stays_within_bounds_and_varies() {
+        assert_eq!(random_below(0), 0);
+        let v: Vec<u32> = (0..50).map(|_| random_below(1000)).collect();
+        assert!(v.iter().all(|&x| x <= 1000));
+        assert!(v.iter().any(|&x| x != v[0]), "not constant");
     }
 }

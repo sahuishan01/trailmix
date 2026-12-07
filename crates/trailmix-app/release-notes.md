@@ -1,3 +1,9 @@
+## Build 16 — Real glass, ten new themes, update schedule
+- **Glass is now real.** Turning on Glass (Settings) asks the system for its blur of whatever is behind the window: acrylic on Windows 10 and 11, blur on Linux. You see your desktop through frosted panels, not a gradient. Where the system has no blur (macOS), Trailmix frosts a multi-colour backdrop of its own instead. The Window setting still overrides it.
+- **Menus and dialogs stay readable** over a system material: they are nearly solid instead of letting the list show through.
+- **Ten new themes** (Settings → Theme, now a grid of swatches): Nord, Dracula, Solarized Dark and Light, Gruvbox Dark and Light, Tokyo Night, Catppuccin Mocha and Latte, Rosé Pine.
+- **Update schedule** (Settings → Updates): check at start only, or every 1, 6 or 24 hours, with a random extra delay (none, 5 s, 30 s or 2 min, stored in milliseconds) added after each interval.
+
 ## Build 15 — Release notes, and how to use what is new
 - **This window.** It opens once after every update and lists what changed. Open it again any time: press Ctrl+Shift+P and type "What's new", or Settings → Version → What's new.
 - **Check now** (Settings → Version) now says which version you run and which is the newest on GitHub, so a wrong "up to date" is easy to spot.
