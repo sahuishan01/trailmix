@@ -14,7 +14,7 @@ If Trailmix is already running, each path opens as a **new tab in that window**;
 `tm` is built together with the app:
 
 ```bash
-cargo build --release -p trailmix -p trailmix-cli
+cargo build --release -p trailmix-app -p trailmix-cli
 ```
 
 Put `target/release/` (holding `tm` and `trailmix`) on your `PATH`, or copy both files to a folder

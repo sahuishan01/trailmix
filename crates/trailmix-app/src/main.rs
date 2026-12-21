@@ -45,8 +45,31 @@ fn cli_path() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
+/// Prints `[startup] +<ms>ms <label>` to stderr when `TRAILMIX_TRACE_STARTUP=1`.
+pub(crate) fn trace_startup(label: &str) {
+    static START: std::sync::OnceLock<Option<std::time::Instant>> = std::sync::OnceLock::new();
+    let start = START.get_or_init(|| {
+        (std::env::var_os("TRAILMIX_TRACE_STARTUP").as_deref() == Some("1".as_ref()))
+            .then(std::time::Instant::now)
+    });
+    if let Some(t0) = start {
+        eprintln!("[startup] +{}ms {label}", t0.elapsed().as_millis());
+    }
+}
+
+static STARTUP_ARGS: std::sync::OnceLock<std::sync::Mutex<Option<(Settings, trailmix_material::Os)>>> =
+    std::sync::OnceLock::new();
+
 fn init() -> App {
-    let settings = Settings::load(&config_path()).settings();
+    let (settings, os) = STARTUP_ARGS
+        .get()
+        .and_then(|m| m.lock().ok().and_then(|mut g| g.take()))
+        .unwrap_or_else(|| {
+            (
+                Settings::load(&config_path()).settings(),
+                trailmix_material::Os::detect(),
+            )
+        });
     let session = trailmix_settings::session::Session::load(&app::session_path());
     let cli = cli_path();
     // With a path on the command line that folder is shown; otherwise the last tabs return.
@@ -69,12 +92,11 @@ fn init() -> App {
         start
     };
     let mut app = App::new(start, settings);
+    app.os = os;
     app.split_ratio = session.split_ratio;
     if restored {
         app.restore_session(&session);
     }
-    // Before the window opens, so the first frame already carries it.
-    app.apply_icon();
     app.refresh_material();
     app.folder_views = trailmix_settings::views::FolderViews::load(
         &app.config_path.with_file_name("folder_views.toml"),
@@ -88,6 +110,7 @@ fn init() -> App {
     if app.settings.check_updates {
         app.check_for_updates(false);
     }
+    trace_startup("init_done");
     app
 }
 
@@ -257,6 +280,7 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
 }
 
 fn main() {
+    trace_startup("main");
     // Already running? Hand the path over and let that window show it.
     let new_window = std::env::args_os().any(|a| a == "--new-window");
     if let Some(path) = cli_path().filter(|_| !new_window) {
@@ -268,15 +292,18 @@ fn main() {
             return;
         }
     }
+    let settings = Settings::load(&config_path()).settings();
+    let os = trailmix_material::Os::detect();
     // What Rune draws itself (a DWM backdrop on Windows 11, compositor blur on Wayland);
     // Windows' accent blur is applied by `App::refresh_material` once the window exists.
     let material = match trailmix_material::resolve(
-        trailmix_material::Os::detect(),
-        trailmix_material::Kind::parse(&Settings::load(&config_path()).settings().window_material),
+        os,
+        trailmix_material::Kind::parse(&settings.window_material),
     ) {
         trailmix_material::Resolved::Native(kind) => glass::material_of(kind),
         _ => rune::WindowBackdrop::None,
     };
+    let _ = STARTUP_ARGS.set(std::sync::Mutex::new(Some((settings, os))));
     let mut app = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),

@@ -59,7 +59,11 @@ pub enum Msg {
         token: u64,
         hex: Option<String>,
     },
-    DriveSpace(Vec<(PathBuf, trailmix_core::places::Space)>),
+    AppIcon(Vec<u8>),
+    PlacesReady {
+        drives: Vec<trailmix_core::places::Place>,
+        space: Vec<(PathBuf, trailmix_core::places::Space)>,
+    },
     FolderSize {
         path: PathBuf,
         size: Option<u64>,
@@ -429,6 +433,15 @@ impl App {
     pub fn attach(&mut self, waker: Waker) {
         self.waker = Some(waker.clone());
         self.refresh_places();
+        {
+            let theme = self.theme.clone();
+            let (tx, waker) = (self.tx.clone(), waker.clone());
+            let _ = rune::task::spawn("trailmix-icon", move || {
+                let png = trailmix_icon::icon_png(&theme, 256);
+                let _ = tx.send(Msg::AppIcon(png));
+                waker();
+            });
+        }
         self.images = Some(rune::ImageCache::new(waker.clone()));
         if self.watching {
             let tx = self.tx.clone();
@@ -457,6 +470,7 @@ impl App {
         // Plugins: manifests only. No plugin code runs until one of its commands does.
         let dir = self.plugins_dir();
         self.start_plugins(&dir);
+        crate::trace_startup("attach_done");
     }
 
     pub fn dispatch(&mut self, cmd: Command) {
@@ -1049,8 +1063,14 @@ impl App {
                     self.on_update_downloaded(release, res, then_install);
                     changed = true;
                 }
-                Msg::DriveSpace(v) => {
-                    self.drive_space.extend(v);
+                Msg::AppIcon(png) => {
+                    let _ = rune::set_app_icon(png);
+                }
+                Msg::PlacesReady { drives, space } => {
+                    let mut v = trailmix_core::places::standard_places(&home_dir());
+                    v.extend(drives);
+                    self.places = v;
+                    self.drive_space.extend(space);
                     changed = true;
                 }
                 Msg::Preview { token, content } => {

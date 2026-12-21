@@ -71,18 +71,23 @@ impl App {
 
     /// Fixed places and drives, listed once and refreshed when the app is asked to.
     pub fn refresh_places(&mut self) {
-        let mut v = standard_places(&home_dir());
-        v.extend(drives());
-        // Free space is read on a worker: a sleeping network drive must not stall the window.
-        let paths: Vec<PathBuf> = v.iter().map(|p| p.path.clone()).collect();
-        self.places = v;
+        let std_places = standard_places(&home_dir());
+        let std_paths: Vec<PathBuf> = std_places.iter().map(|p| p.path.clone()).collect();
+        self.places = std_places;
+        // Drive probing and free space run on a worker: a sleeping drive must not stall startup.
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let _ = rune::task::spawn("trailmix-drive-space", move || {
-            let found: Vec<_> = paths
+            let drv = drives();
+            let paths = std_paths
                 .into_iter()
+                .chain(drv.iter().map(|p| p.path.clone()));
+            let found: Vec<_> = paths
                 .filter_map(|p| trailmix_core::places::space_of(&p).map(|s| (p, s)))
                 .collect();
-            let _ = tx.send(crate::app::Msg::DriveSpace(found));
+            let _ = tx.send(crate::app::Msg::PlacesReady {
+                drives: drv,
+                space: found,
+            });
             if let Some(w) = &waker {
                 w();
             }

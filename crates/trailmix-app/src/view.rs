@@ -38,6 +38,10 @@ pub(crate) fn c(h: &Hex) -> Color {
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = &s.theme.tokens;
+    static FIRST_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !FIRST_VIEW.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        crate::trace_startup("first_view");
+    }
     let window = cx.window_size();
     // Windows' caption buttons follow the theme, not the system's light/dark setting.
     cx.caption_color(c(&k.text_primary));
