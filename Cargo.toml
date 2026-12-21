@@ -47,8 +47,3 @@ accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "2a6675fc
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
 accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c" }
-
-[profile.release]
-strip = true
-lto = "thin"
-codegen-units = 1
