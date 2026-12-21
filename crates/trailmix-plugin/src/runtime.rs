@@ -42,6 +42,10 @@ pub enum Action {
     Notify { text: String },
     Copy { text: String },
     Navigate { path: String },
+    #[serde(rename = "open_webview")]
+    OpenWebView { url: String },
+    #[serde(rename = "close_webview")]
+    CloseWebView,
 }
 
 #[derive(Debug, Default, Deserialize)]

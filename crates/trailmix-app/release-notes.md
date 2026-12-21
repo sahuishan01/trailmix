@@ -1,3 +1,7 @@
+## Build 27 — OS-native Web Browser plugin & floating Performance HUD
+- **OS-native Web Browser plugin (`plugins/web`).** Installable WASM plugin backed by a sandboxed host WebView2 adapter (`trailmix-webview`): multi-tab browsing, HTTPS-only navigation guard, popup/download/permission blocking, editable URL bar (`Ctrl+L`), background audio preservation, manual `💤` tab hibernation + 5-minute auto-hibernation with scroll/video restore, and Settings toggles for **Web: Persist tabs** and **Web: Keep history**.
+- **Floating Performance HUD.** Optional, draggable, window-bounded native HUD showing live CPU %, GPU VRAM, and private RAM across Trailmix and child processes, with a click-to-expand (`▾`) process-tree view and full Settings customization (CPU, GPU, Memory, refresh interval).
+
 ## Build 26 — Faster startup, OS clipboard paste, drag-out and rename fixes
 - **Faster startup.** App icon generation and drive probing now run on background workers instead of blocking the UI thread, and startup settings/OS checks are deduplicated.
 - **Paste from Desktop / Explorer.** Ctrl+V and right-click → Paste now read files from the system clipboard so you can copy files from outside Trailmix and paste them directly into a folder.

@@ -65,6 +65,17 @@ pub struct Settings {
     pub auto_download_updates: bool,
     /// The sidebar with Places, drives and pinned folders (on by default).
     pub show_sidebar: bool,
+    /// Show the lightweight floating CPU / GPU / Memory overlay.
+    pub perf_overlay: bool,
+    pub perf_show_cpu: bool,
+    pub perf_show_gpu: bool,
+    pub perf_show_mem: bool,
+    /// Milliseconds between performance overlay samples (250–5000).
+    pub perf_interval_ms: u32,
+    /// Restore open WebView browser tabs (hibernated) on restart.
+    pub web_persist_tabs: bool,
+    /// Keep WebView browsing data/history between sessions (off clears it on close).
+    pub web_persist_history: bool,
     /// Folders the user pinned to the sidebar.
     pub favorites: Vec<PathBuf>,
     /// Plugin ids the user has switched off.
@@ -102,6 +113,13 @@ impl Default for Settings {
             tint_strength: 100,
             color_code_rows: true,
             show_sidebar: true,
+            perf_overlay: false,
+            perf_show_cpu: true,
+            perf_show_gpu: true,
+            perf_show_mem: true,
+            perf_interval_ms: 1000,
+            web_persist_tabs: true,
+            web_persist_history: true,
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),
             shown_columns: Vec::new(),

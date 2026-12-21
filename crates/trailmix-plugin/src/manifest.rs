@@ -23,16 +23,19 @@ pub enum Permission {
     Cwd,
     /// Fill list columns: receive the paths of the files shown, in batches.
     Columns,
+    /// Open and control a host-managed, sandboxed native WebView pane.
+    Webview,
 }
 
 impl Permission {
-    pub const ALL: [(&'static str, Permission); 6] = [
+    pub const ALL: [(&'static str, Permission); 7] = [
         ("notify", Permission::Notify),
         ("clipboard", Permission::Clipboard),
         ("navigate", Permission::Navigate),
         ("selection", Permission::Selection),
         ("cwd", Permission::Cwd),
         ("columns", Permission::Columns),
+        ("webview", Permission::Webview),
     ];
 
     pub fn parse(s: &str) -> Option<Permission> {

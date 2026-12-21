@@ -18,6 +18,9 @@ pub struct Session {
     pub pinned: Vec<usize>,
     /// Share of the list area the left pane takes.
     pub split_ratio: f32,
+    /// Saved WebView browser tab URLs (restored hibernated).
+    pub web_tabs: Vec<String>,
+    pub web_active: usize,
 }
 
 impl Default for Session {
@@ -29,6 +32,8 @@ impl Default for Session {
             partner: None,
             pinned: Vec::new(),
             split_ratio: 0.5,
+            web_tabs: Vec::new(),
+            web_active: 0,
         }
     }
 }
@@ -89,6 +94,8 @@ mod tests {
             partner: Some(0),
             pinned: vec![1],
             split_ratio: 0.3,
+            web_tabs: vec!["https://duckduckgo.com".into()],
+            web_active: 0,
         };
         s.save(&p).unwrap();
         assert_eq!(Session::load(&p), s);

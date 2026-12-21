@@ -191,6 +191,24 @@ pub struct App {
     pub info: Option<String>,
     pub menu: Option<MenuState>,
     pub plugins: Option<Arc<trailmix_plugin::Host>>,
+    /// Host-managed, lazily initialized native WebView tabs requested by a permitted plugin.
+    pub web_tabs: Vec<WebTab>,
+    pub web_active: usize,
+    pub next_web_tab: u64,
+    /// Milliseconds-interval CPU / GPU / RAM sampler for the optional floating HUD.
+    pub perf_sampler: trailmix_material::perf::Sampler,
+    pub perf_sample: trailmix_material::perf::Sample,
+    pub perf_last_at: f64,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub perf_pos: Option<[f32; 2]>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub perf_drag_origin: [f32; 2],
+    /// Whether the WebView bar/pane is currently shown (hiding suspends it).
+    pub webview_visible: bool,
+    /// Editable URL bar text for the WebView space.
+    pub webview_url: TextEdit,
+    /// Viewport bounds recorded by `view()` for the embedded native WebView.
+    pub webview_bounds: std::cell::Cell<trailmix_webview::Bounds>,
     pub plugin_problems: Vec<String>,
     /// How the plugin command being run was started (shortcut, palette or menu).
     pub plugin_trigger: (trailmix_plugin::Via, Option<String>),
@@ -322,6 +340,32 @@ pub fn home_dir() -> PathBuf {
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// One open browser tab in the WebView space. Hibernated tabs drop `host` to free RAM while
+/// keeping `url`, `title`, and a lightweight `snapshot` (scroll/video position).
+pub struct WebTab {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    pub host: Option<trailmix_webview::WebViewHost>,
+    pub snapshot: Option<trailmix_webview::TabSnapshot>,
+    pub last_active_at: std::time::Instant,
+}
+
+fn web_tab_title(url: &str) -> String {
+    let host = url
+        .strip_prefix("https://")
+        .unwrap_or(url)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("Web");
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.is_empty() {
+        "Web".to_string()
+    } else {
+        host.to_string()
+    }
 }
 
 /// Opens a window for a folder (replaced in tests).
@@ -460,6 +504,17 @@ impl App {
             info: None,
             menu: None,
             plugins: None,
+            web_tabs: Vec::new(),
+            web_active: 0,
+            next_web_tab: 0,
+            perf_sampler: trailmix_material::perf::Sampler::new(),
+            perf_sample: trailmix_material::perf::Sample::default(),
+            perf_last_at: 0.0,
+            perf_pos: None,
+            perf_drag_origin: [0.0, 0.0],
+            webview_visible: false,
+            webview_url: TextEdit::new(""),
+            webview_bounds: std::cell::Cell::new(trailmix_webview::Bounds::default()),
             plugin_trigger: Default::default(),
             column_cells: Default::default(),
             column_asked: Default::default(),
@@ -1294,6 +1349,307 @@ impl App {
         let _ = self.settings.save(&self.config_path);
     }
 
+    pub fn active_webview_mut(&mut self) -> Option<&mut trailmix_webview::WebViewHost> {
+        self.web_tabs
+            .get_mut(self.web_active)
+            .and_then(|t| t.host.as_mut())
+    }
+
+    fn suspend_web_tab(&mut self, idx: usize) {
+        if let Some(tab) = self.web_tabs.get_mut(idx)
+            && let Some(host) = tab.host.as_mut()
+        {
+            let _ = host.suspend();
+        }
+    }
+
+    /// Tier 3 smart hibernation: snapshot scroll/video position, then destroy the WebView2
+    /// controller to free its renderer and GPU buffers completely (~0 MB).
+    pub fn hibernate_web_tab(&mut self, idx: usize) {
+        let Some(tab) = self.web_tabs.get_mut(idx) else {
+            return;
+        };
+        let Some(mut host) = tab.host.take() else {
+            return;
+        };
+        let snap = host.capture_snapshot();
+        tab.snapshot = Some(snap);
+        host.close();
+        self.info = Some(format!("Hibernated {}", tab.title));
+    }
+
+    fn ensure_active_web_tab_loaded(&mut self) {
+        let Some((url, snap)) = self.web_tabs.get_mut(self.web_active).and_then(|t| {
+            t.host
+                .is_none()
+                .then(|| (t.url.clone(), t.snapshot.take()))
+        }) else {
+            return;
+        };
+        let plugin_dir = self.plugins_dir().join("web");
+        let cfg = match trailmix_webview::WebViewConfig::new(&plugin_dir, &url) {
+            Ok(c) => c,
+            Err(e) => {
+                self.notice = Some(format!("WebView blocked: {e}"));
+                return;
+            }
+        };
+        match trailmix_webview::WebViewHost::open(cfg) {
+            Ok(mut host) => {
+                if let Some(s) = snap {
+                    host.restore_snapshot(&s);
+                }
+                let b = self.webview_bounds.get();
+                if b.width > 0 && b.height > 0 {
+                    host.set_bounds_if_changed(b);
+                }
+                if let Some(tab) = self.web_tabs.get_mut(self.web_active) {
+                    tab.host = Some(host);
+                    tab.last_active_at = std::time::Instant::now();
+                }
+                self.webview_url = TextEdit::new(&url);
+            }
+            Err(e) => self.notice = Some(format!("WebView failed: {e}")),
+        }
+    }
+
+    pub fn has_web_plugin(&self) -> bool {
+        !self.web_tabs.is_empty()
+            || self
+                .plugins
+                .as_ref()
+                .is_some_and(|h| h.owns("web.open"))
+    }
+
+    pub fn open_web_tab(&mut self, url: &str) {
+        let plugin_dir = self.plugins_dir().join("web");
+        let cfg = match trailmix_webview::WebViewConfig::new(&plugin_dir, url) {
+            Ok(c) => c,
+            Err(e) => {
+                self.notice = Some(format!("WebView blocked: {e}"));
+                return;
+            }
+        };
+        if !self.web_tabs.is_empty() {
+            self.suspend_web_tab(self.web_active);
+        }
+        match trailmix_webview::WebViewHost::open(cfg) {
+            Ok(mut host) => {
+                let current = host.current_url().to_string();
+                let b = self.webview_bounds.get();
+                if b.width > 0 && b.height > 0 {
+                    host.set_bounds_if_changed(b);
+                }
+                let id = self.next_web_tab;
+                self.next_web_tab += 1;
+                self.web_tabs.push(WebTab {
+                    id,
+                    title: web_tab_title(&current),
+                    url: current.clone(),
+                    host: Some(host),
+                    snapshot: None,
+                    last_active_at: std::time::Instant::now(),
+                });
+                self.web_active = self.web_tabs.len() - 1;
+                self.webview_visible = true;
+                self.webview_url = TextEdit::new(&current);
+                self.info = Some(format!("WebView opened: {current}"));
+            }
+            Err(e) => self.notice = Some(format!("WebView failed: {e}")),
+        }
+    }
+
+    pub fn activate_web_tab(&mut self, idx: usize) {
+        if idx >= self.web_tabs.len() {
+            return;
+        }
+        if self.web_active != idx {
+            self.suspend_web_tab(self.web_active);
+        }
+        self.web_active = idx;
+        self.webview_visible = true;
+        self.ensure_active_web_tab_loaded();
+        let b = self.webview_bounds.get();
+        if let Some(tab) = self.web_tabs.get_mut(self.web_active) {
+            tab.last_active_at = std::time::Instant::now();
+            if let Some(host) = tab.host.as_mut() {
+                let _ = host.resume();
+                if b.width > 0 && b.height > 0 {
+                    host.set_bounds_if_changed(b);
+                }
+            }
+            self.webview_url = TextEdit::new(&tab.url);
+        }
+    }
+
+    pub fn close_web_tab(&mut self, idx: usize) {
+        if idx >= self.web_tabs.len() {
+            return;
+        }
+        let mut removed = self.web_tabs.remove(idx);
+        if let Some(mut host) = removed.host.take() {
+            host.close();
+        }
+        if self.web_tabs.is_empty() {
+            self.web_active = 0;
+            self.webview_visible = false;
+            if !self.settings.web_persist_history {
+                trailmix_webview::clear_browsing_data(&self.plugins_dir().join("web"));
+            }
+            self.info = Some("WebView closed".into());
+            return;
+        }
+        if self.web_active >= self.web_tabs.len() {
+            self.web_active = self.web_tabs.len() - 1;
+        }
+        if self.webview_visible {
+            self.ensure_active_web_tab_loaded();
+            let b = self.webview_bounds.get();
+            if let Some(tab) = self.web_tabs.get_mut(self.web_active) {
+                if let Some(host) = tab.host.as_mut() {
+                    let _ = host.resume();
+                    if b.width > 0 && b.height > 0 {
+                        host.set_bounds_if_changed(b);
+                    }
+                }
+                self.webview_url = TextEdit::new(&tab.url);
+            }
+        }
+    }
+
+    pub fn toggle_webview(&mut self) {
+        if self.webview_visible {
+            self.webview_visible = false;
+            self.suspend_web_tab(self.web_active);
+        } else if !self.web_tabs.is_empty() {
+            self.webview_visible = true;
+            self.ensure_active_web_tab_loaded();
+            let b = self.webview_bounds.get();
+            if let Some(tab) = self.web_tabs.get_mut(self.web_active) {
+                if let Some(host) = tab.host.as_mut() {
+                    let _ = host.resume();
+                    if b.width > 0 && b.height > 0 {
+                        host.set_bounds_if_changed(b);
+                    }
+                }
+                self.webview_url = TextEdit::new(&tab.url);
+            }
+        } else {
+            self.run_plugin_command("web.open");
+        }
+    }
+
+    pub fn close_webview(&mut self) {
+        self.close_web_tab(self.web_active);
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn perf_label(&self) -> String {
+        let mut parts = Vec::new();
+        if self.settings.perf_show_cpu {
+            parts.push(format!("CPU {:4.1}%", self.perf_sample.cpu_pct));
+        }
+        if self.settings.perf_show_gpu {
+            match self.perf_sample.gpu_mb {
+                Some(mb) => parts.push(format!("GPU {:.0} MB", mb)),
+                None => parts.push("GPU N/A".into()),
+            }
+        }
+        if self.settings.perf_show_mem {
+            parts.push(format!("RAM {:.0} MB", self.perf_sample.mem_mb));
+        }
+        if parts.is_empty() {
+            "No metrics".into()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    pub fn sync_native_perf_hud(&self) {
+        trailmix_material::perf::set_hud(
+            trailmix_webview::owner_hwnd() as isize,
+            self.settings.perf_overlay,
+            trailmix_material::perf::HudConfig {
+                show_cpu: self.settings.perf_show_cpu,
+                show_gpu: self.settings.perf_show_gpu,
+                show_mem: self.settings.perf_show_mem,
+                interval_ms: self.settings.perf_interval_ms,
+                dark: self.theme.dark,
+            },
+        );
+    }
+
+    pub fn tick_perf(&mut self, now: f64) -> bool {
+        if !self.settings.perf_overlay {
+            return false;
+        }
+        let interval = f64::from(self.settings.perf_interval_ms.clamp(250, 5000)) / 1000.0;
+        if self.perf_last_at == 0.0 || now - self.perf_last_at >= interval {
+            self.perf_sample = self.perf_sampler.sample();
+            self.perf_last_at = now;
+            self.sync_native_perf_hud();
+            return true;
+        }
+        false
+    }
+
+    pub fn set_perf_overlay(&mut self, on: bool) {
+        self.settings.perf_overlay = on;
+        if on {
+            self.perf_sample = self.perf_sampler.sample();
+            self.perf_last_at = 0.0;
+        }
+        self.sync_native_perf_hud();
+        self.save_settings();
+    }
+
+    pub fn step_perf_interval(&mut self, delta: i32) {
+        let v = (i32::from(self.settings.perf_interval_ms as i32) + delta).clamp(250, 5000);
+        self.settings.perf_interval_ms = v as u32;
+        self.sync_native_perf_hud();
+        self.save_settings();
+    }
+
+    pub fn sync_webview(&mut self) -> bool {
+        // Tier 3 auto-hibernation: unload background tabs idle for 5+ minutes.
+        let idle_limit = std::time::Duration::from_secs(300);
+        let to_hibernate: Vec<usize> = self
+            .web_tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| {
+                let is_active = self.webview_visible && *i == self.web_active;
+                !is_active
+                    && t.host.as_ref().is_some_and(|h| !h.is_playing_audio())
+                    && t.last_active_at.elapsed() >= idle_limit
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for idx in to_hibernate {
+            self.hibernate_web_tab(idx);
+        }
+        if !self.webview_visible {
+            return false;
+        }
+        let b = self.webview_bounds.get();
+        let Some(tab) = self.web_tabs.get_mut(self.web_active) else {
+            return false;
+        };
+        let Some(host) = tab.host.as_mut() else {
+            return false;
+        };
+        if b.width > 0 && b.height > 0 {
+            host.set_bounds_if_changed(b);
+        }
+        if let Some(url) = host.poll_url() {
+            tab.url = url.clone();
+            tab.title = web_tab_title(&url);
+            self.webview_url = TextEdit::new(&url);
+            return true;
+        }
+        false
+    }
+
     pub fn begin_address_edit(&mut self) {
         self.address = TextEdit::new(self.explorer.active().path().to_string_lossy().as_ref());
         self.editing_address = true;
@@ -1532,6 +1888,12 @@ impl App {
                 .filter(|&i| self.explorer.is_pinned(tabs[i].id))
                 .collect(),
             split_ratio: self.split_ratio,
+            web_tabs: if self.settings.web_persist_tabs {
+                self.web_tabs.iter().map(|t| t.url.clone()).collect()
+            } else {
+                Vec::new()
+            },
+            web_active: self.web_active,
         }
         .sane()
     }
@@ -1539,6 +1901,25 @@ impl App {
     /// Opens the tabs of a previous session after the first (which `new` already shows).
     pub fn restore_session(&mut self, s: &trailmix_settings::session::Session) {
         self.split_ratio = s.split_ratio;
+        if self.settings.web_persist_tabs && !s.web_tabs.is_empty() {
+            for url in &s.web_tabs {
+                if let Ok(valid) = trailmix_webview::policy::validate_url(url) {
+                    let id = self.next_web_tab;
+                    self.next_web_tab += 1;
+                    self.web_tabs.push(WebTab {
+                        id,
+                        title: web_tab_title(&valid),
+                        url: valid,
+                        host: None,
+                        snapshot: None,
+                        last_active_at: std::time::Instant::now(),
+                    });
+                }
+            }
+            if !self.web_tabs.is_empty() {
+                self.web_active = s.web_active.min(self.web_tabs.len() - 1);
+            }
+        }
         // Folders that vanished are skipped; indices follow the surviving tabs.
         let alive: Vec<usize> = (0..s.tabs.len()).filter(|&i| s.tabs[i].is_dir()).collect();
         let pos = |old: usize| alive.iter().position(|&i| i == old);
