@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.0.1"
+version = "0.0.2"
 
 # Smaller, faster binaries: whole-program optimisation, one codegen unit, no symbols. Panics still
 # unwind (the plugin host and PDF renderer catch them).
