@@ -174,6 +174,10 @@ impl App {
                     )));
                 }
             }
+            Action::OpenWebView { url } => {
+                self.open_web_tab(&url);
+            }
+            Action::CloseWebView => self.close_webview(),
         }
     }
 

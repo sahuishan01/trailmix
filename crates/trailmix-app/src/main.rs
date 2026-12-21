@@ -133,14 +133,18 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     changed |=
         s.sync_theme_editor() | s.drain() | s.sync_overlays() | s.scroll_moved() | s.sync_preview();
+    changed |= s.sync_webview() | s.tick_perf(now);
     s.sync_columns();
     // Focus a control that was just opened, once the view has built it.
     if let Some((key, tries)) = s.want_focus.clone() {
         if tx.focused() == Some(key.as_str()) || tries >= 5 {
             s.want_focus = None;
         } else {
+            if key == "wv-url" {
+                trailmix_webview::focus_owner();
+            }
             tx.focus(key.clone(), false);
-            if key == "rename-edit" {
+            if key == "rename-edit" || key == "wv-url" {
                 tx.select_all_text(key.clone());
             }
             s.want_focus = Some((key, tries + 1));
@@ -205,6 +209,14 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
     }
     // The palette and settings are modal: their own widgets take the keys.
     if s.overlays.palette.is_some() || s.overlays.settings.is_some() {
+        return false;
+    }
+    if s.webview_visible {
+        if (ev.mods.ctrl || ev.mods.cmd) && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("l")) {
+            trailmix_webview::focus_owner();
+            s.want_focus = Some(("wv-url".into(), 0));
+            return true;
+        }
         return false;
     }
     if s.editing_address || s.explorer.active().renaming.is_some() {
@@ -554,6 +566,7 @@ fn main() {
             .flatten();
         if let Some(hwnd) = hwnd {
             trailmix_material::attach(hwnd);
+            trailmix_webview::set_owner_hwnd(hwnd as usize);
         }
     });
     // So `tm <path>` can bring this window to the front. Everything that uses it runs on this

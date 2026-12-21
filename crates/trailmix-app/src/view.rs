@@ -62,17 +62,35 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .children(crate::glass::wash(s, window, cx.window_backdrop()))
         .child(tab_bar(s, insets))
-        .child(toolbar(s))
+        .children(if s.webview_visible {
+            let y = 74i32; // tab_bar (36) + webview_bar (38)
+            let h = (window.1 - y as f32 - 26.0).max(0.0) as u32;
+            s.webview_bounds.set(trailmix_webview::Bounds {
+                x: 0,
+                y,
+                width: window.0.max(0.0) as u32,
+                height: h,
+            });
+            vec![
+                webview_bar(s),
+                el().key("webview-space").w_full().grow(1.0).min_h(0.0),
+            ]
+        } else {
+            vec![toolbar(s)]
+        })
         .child(crate::overlays::search_bar(s))
         .child(crate::overlays::search_results(s))
         .child(conflict_banner(s))
         .child(
-            row()
-                .key("main")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(crate::sidebar::sidebar(s))
+            if s.webview_visible {
+                el().key("main-hidden")
+            } else {
+                row()
+                    .key("main")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .child(crate::sidebar::sidebar(s))
                 .child(
                     col()
                         .key("lists")
@@ -83,7 +101,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .child(unsplit_header(s))
                         .child(panes(s, window.0 - s.preview_extent() - s.sidebar_extent())),
                 )
-                .child(crate::preview::pane(s, cx)),
+                .child(crate::preview::pane(s, cx))
+            },
         )
         .child(job_panel(s))
         .child(status_bar(s))
@@ -98,6 +117,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::dupes::dialog(s, window))
         .child(crate::plugininstall::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
+        .child(crate::overlays::perf_hud(s, window))
 }
 
 fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App) + 'static) -> El {
@@ -139,6 +159,102 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         .backdrop_blur(crate::glass::blur(s))
         .items_end();
     let mid = |e: El| row().h(TAB_H).items_center().child(e);
+    if s.webview_visible {
+        let mut strip = row()
+            .key("web-tab-strip")
+            .min_w(0.0)
+            .shrink_by(1.0)
+            .h_full()
+            .gap(2.0)
+            .items_end();
+        for (i, tab) in s.web_tabs.iter().enumerate() {
+            let active = i == s.web_active;
+            let sleeping = tab.host.is_none();
+            let label = if sleeping {
+                format!("💤 {}", tab.title)
+            } else {
+                tab.title.clone()
+            };
+            strip = strip.child(
+                row()
+                    .key(format!("web-tab-{}", tab.id))
+                    .h(30.0)
+                    .px(10.0)
+                    .gap(6.0)
+                    .corners([7.0, 7.0, 0.0, 0.0])
+                    .items_center()
+                    .fill(if active {
+                        crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover_fill(if active {
+                        crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
+                    } else {
+                        c(&k.row_hover)
+                    })
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.activate_web_tab(i))
+                    .child(
+                        text(label)
+                            .color(if sleeping {
+                                c(&k.text_muted)
+                            } else if active {
+                                c(&k.text_primary)
+                            } else {
+                                c(&k.text_secondary)
+                            })
+                            .truncate(),
+                    )
+                    .children((!sleeping).then(|| {
+                        el().key(format!("web-tab-sleep-{}", tab.id))
+                            .role("button")
+                            .label("Hibernate tab")
+                            .size(16.0, 16.0)
+                            .radius(4.0)
+                            .center()
+                            .hover_fill(c(&k.row_hover))
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |s: &mut App| {
+                                s.hibernate_web_tab(i);
+                                if i == s.web_active {
+                                    s.webview_visible = false;
+                                }
+                            })
+                            .child(text("💤").color(c(&k.text_muted)))
+                    }))
+                    .child(
+                        el().key(format!("web-tab-close-{}", tab.id))
+                            .role("button")
+                            .label("Close tab")
+                            .size(16.0, 16.0)
+                            .radius(4.0)
+                            .center()
+                            .hover_fill(c(&k.row_hover))
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |s: &mut App| s.close_web_tab(i))
+                            .child(text("×").color(c(&k.text_muted))),
+                    ),
+            );
+        }
+        strip = strip.child(mid(button(k, "web-new-tab", "+", true, |s| {
+            s.open_web_tab("https://duckduckgo.com");
+        })));
+        return bar
+            .child(strip)
+            .child(spacer())
+            .child(mid(crate::overlays::chip(
+                k,
+                "webview-toggle".into(),
+                "Files",
+                true,
+                |s| s.toggle_webview(),
+            )))
+            .child(mid(button(k, "theme", "◐", true, |s| s.toggle_theme())))
+            .child(mid(button(k, "settings-open", "⚙", true, |s| {
+                s.open_settings()
+            })));
+    }
     // The tabs scroll sideways (wheel, shift+wheel, trackpad) inside their own strip, so many
     // tabs never push the group and settings buttons off the bar.
     let seen = s.tab_scroll.clone();
@@ -208,6 +324,15 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         s.dispatch(Command::NewTab)
     })));
     bar.child(strip)
+        .children(s.has_web_plugin().then(|| {
+            mid(crate::overlays::chip(
+                k,
+                "webview-toggle".into(),
+                if s.webview_visible { "Files" } else { "Web" },
+                s.webview_visible,
+                |s| s.toggle_webview(),
+            ))
+        }))
         .child(mid(crate::overlays::chip(
             k,
             "select-mode".into(),
@@ -257,6 +382,104 @@ fn toolbar(s: &App) -> El {
         .child(button(k, "split", "◫", true, |s| {
             s.dispatch(Command::ToggleSplit)
         }))
+}
+
+/// Shown when the Web Browser plugin's sandboxed WebView is open and visible.
+fn webview_bar(s: &App) -> El {
+    if !s.webview_visible {
+        return el().key("webview-bar-hidden");
+    }
+    let k = &s.theme.tokens;
+    row()
+        .key("webview-bar")
+        .w_full()
+        .h(38.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .fill(crate::glass::fill(s, &k.bg_secondary, Surface::Chrome))
+        .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+        .child(button(k, "wv-back", "←", true, |s| {
+            if let Some(wv) = s.active_webview_mut() {
+                let _ = wv.go_back();
+            }
+        }))
+        .child(button(k, "wv-forward", "→", true, |s| {
+            if let Some(wv) = s.active_webview_mut() {
+                let _ = wv.go_forward();
+            }
+        }))
+        .child(button(k, "wv-reload", "↻", true, |s| {
+            if let Some(wv) = s.active_webview_mut() {
+                let _ = wv.reload();
+            }
+        }))
+        .child(crate::overlays::chip(
+            k,
+            "wv-focus-url".into(),
+            "URL",
+            false,
+            |s| {
+                trailmix_webview::focus_owner();
+                s.want_focus = Some(("wv-url".into(), 0));
+            },
+        ))
+        .child(
+            row()
+                .grow(1.0)
+                .h(26.0)
+                .px(10.0)
+                .radius(6.0)
+                .items_center()
+                .fill(c(&k.bg_recessed))
+                .border(1.0, c(&k.border_subtle))
+                .child(
+                    ink(text_input(&s.webview_url, type_::BODY), k)
+                        .key("wv-url")
+                        .label("URL")
+                        .single_line()
+                        .w_full()
+                        .on_edit(|s: &mut App| &mut s.webview_url)
+                        .on_submit(|s: &mut App, _| {
+                            let raw = s.webview_url.text.trim().to_string();
+                            let url = if raw.contains("://") || raw.is_empty() {
+                                raw
+                            } else {
+                                format!("https://{raw}")
+                            };
+                            if let Some(wv) = s.active_webview_mut() {
+                                match wv.navigate(&url) {
+                                    Ok(()) => {
+                                        let cur = wv.current_url().to_string();
+                                        if let Some(tab) = s.web_tabs.get_mut(s.web_active) {
+                                            tab.url = cur.clone();
+                                            tab.title = cur
+                                                .strip_prefix("https://")
+                                                .unwrap_or(&cur)
+                                                .split(['/', '?', '#'])
+                                                .next()
+                                                .unwrap_or("Web")
+                                                .trim_start_matches("www.")
+                                                .to_string();
+                                        }
+                                        s.webview_url = rune::TextEdit::new(&cur);
+                                        s.notice = None;
+                                    }
+                                    Err(e) => {
+                                        s.notice = Some(format!("WebView blocked: {e}"));
+                                    }
+                                }
+                            }
+                        }),
+                ),
+        )
+        .child(crate::overlays::chip(
+            k,
+            "wv-close".into(),
+            "Close",
+            false,
+            |s| s.close_webview(),
+        ))
 }
 
 /// Clickable breadcrumb; clicking the empty space after it (or Ctrl+L) edits the path as text.

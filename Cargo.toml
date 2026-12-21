@@ -9,6 +9,9 @@ version = "0.0.1"
 
 # Smaller, faster binaries: whole-program optimisation, one codegen unit, no symbols. Panics still
 # unwind (the plugin host and PDF renderer catch them).
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
@@ -33,6 +36,7 @@ trailmix-commands = { path = "crates/trailmix-commands" }
 trailmix-icon = { path = "crates/trailmix-icon" }
 trailmix-instance = { path = "crates/trailmix-instance" }
 trailmix-material = { path = "crates/trailmix-material" }
+trailmix-webview = { path = "crates/trailmix-webview" }
 trailmix-update = { path = "crates/trailmix-update" }
 trailmix-cli = { path = "crates/trailmix-cli" }
 

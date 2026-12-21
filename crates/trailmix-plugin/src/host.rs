@@ -541,6 +541,7 @@ fn filter(m: &Manifest, actions: Vec<Action>) -> (Vec<Action>, Vec<String>) {
             Action::Notify { .. } => (Permission::Notify, "notify"),
             Action::Copy { .. } => (Permission::Clipboard, "clipboard"),
             Action::Navigate { .. } => (Permission::Navigate, "navigate"),
+            Action::OpenWebView { .. } | Action::CloseWebView => (Permission::Webview, "webview"),
         };
         if m.has(perm) {
             ok.push(a);

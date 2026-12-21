@@ -12,6 +12,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod perf;
 mod win;
 
 pub use win::{attach, reapply, set_accent, status};

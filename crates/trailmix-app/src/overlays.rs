@@ -470,6 +470,78 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 ),
             );
     }
+    let show_perf = hit("Performance overlay cpu gpu memory ram hud interval stats");
+    if show_perf {
+        appearance = appearance
+            .child(form_row(
+                k,
+                "Performance HUD",
+                onoff("perf-on", "perf-off", s.settings.perf_overlay, |s, v| {
+                    s.set_perf_overlay(v)
+                }),
+            ))
+            .child(form_row(
+                k,
+                "HUD: CPU",
+                onoff("perf-cpu-on", "perf-cpu-off", s.settings.perf_show_cpu, |s, v| {
+                    s.settings.perf_show_cpu = v;
+                    s.sync_native_perf_hud();
+                    s.save_settings();
+                }),
+            ))
+            .child(form_row(
+                k,
+                "HUD: GPU VRAM",
+                onoff("perf-gpu-on", "perf-gpu-off", s.settings.perf_show_gpu, |s, v| {
+                    s.settings.perf_show_gpu = v;
+                    s.sync_native_perf_hud();
+                    s.save_settings();
+                }),
+            ))
+            .child(form_row(
+                k,
+                "HUD: Memory",
+                onoff("perf-mem-on", "perf-mem-off", s.settings.perf_show_mem, |s, v| {
+                    s.settings.perf_show_mem = v;
+                    s.sync_native_perf_hud();
+                    s.save_settings();
+                }),
+            ))
+            .child(form_row(
+                k,
+                "HUD interval",
+                crate::ui::stepper(
+                    k,
+                    "perf-interval",
+                    format!("{} ms", s.settings.perf_interval_ms),
+                    Box::new(|s| s.step_perf_interval(-250)),
+                    Box::new(|s| s.step_perf_interval(250)),
+                ),
+            ));
+    }
+    let show_web = hit("Web browser persist tabs history session");
+    if show_web {
+        appearance = appearance
+            .child(form_row(
+                k,
+                "Web: Persist tabs",
+                onoff("web-persist-on", "web-persist-off", s.settings.web_persist_tabs, |s, v| {
+                    s.settings.web_persist_tabs = v;
+                    s.save_settings();
+                }),
+            ))
+            .child(form_row(
+                k,
+                "Web: Keep history",
+                onoff("web-history-on", "web-history-off", s.settings.web_persist_history, |s, v| {
+                    s.settings.web_persist_history = v;
+                    if !v {
+                        trailmix_webview::clear_browsing_data(&s.plugins_dir().join("web"));
+                    }
+                    s.save_settings();
+                }),
+            ));
+    }
     if show_sort {
         let cur = s.global_view();
         let opts = [
@@ -1127,4 +1199,67 @@ fn plugins_section(s: &App, q: &str) -> El {
         sec = sec.child(text(e.clone()).color(c(&k.danger_text)));
     }
     sec
+}
+
+/// Lightweight, draggable floating HUD showing process CPU, GPU VRAM, and RAM usage.
+pub fn perf_hud(s: &App, window: (f32, f32)) -> El {
+    // On Windows the HUD is an owned native floating popup window so it stays above WebView2.
+    #[cfg(windows)]
+    {
+        let _ = (s, window);
+        return el().key("perf-hud-native");
+    }
+    #[cfg(not(windows))]
+    {
+    if !s.settings.perf_overlay {
+        return el().key("perf-hud-off");
+    }
+    let k = &s.theme.tokens;
+    let label = s.perf_label();
+    let w = (label.len() as f32 * 7.6 + 44.0).clamp(160.0, 380.0);
+    let h = 30.0;
+    let default_pos = [(window.0 - w - 14.0).max(8.0), (window.1 - h - 36.0).max(8.0)];
+    let [px, py] = s.perf_pos.unwrap_or(default_pos);
+    let x = px.clamp(0.0, (window.0 - w).max(0.0));
+    let y = py.clamp(0.0, (window.1 - h).max(0.0));
+    let panel = row()
+        .key("perf-hud")
+        .absolute(x, y)
+        .w(w)
+        .h(h)
+        .px(10.0)
+        .gap(8.0)
+        .radius(8.0)
+        .items_center()
+        .fill(crate::glass::fill(
+            s,
+            &k.bg_elevated,
+            crate::glass::Surface::Elevated,
+        ))
+        .backdrop_blur(crate::glass::blur(s))
+        .cursor(Cursor::Grab)
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| match d.phase {
+            rune::Phase::Down => {
+                s.perf_drag_origin = s.perf_pos.unwrap_or(default_pos);
+            }
+            rune::Phase::Move | rune::Phase::Up => {
+                s.perf_pos = Some([s.perf_drag_origin[0] + d.dx, s.perf_drag_origin[1] + d.dy]);
+            }
+        })
+        .child(crate::ui::mono(label, c(&k.text_primary), 11.5))
+        .child(spacer())
+        .child(
+            el().key("perf-hud-close")
+                .role("button")
+                .label("Hide performance HUD")
+                .size(16.0, 16.0)
+                .radius(4.0)
+                .center()
+                .hover_fill(c(&k.row_hover))
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut App| s.set_perf_overlay(false))
+                .child(text("×").color(c(&k.text_muted))),
+        );
+    crate::glass::float(s, panel, 8.0, w)
+    }
 }
