@@ -140,6 +140,9 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             s.want_focus = None;
         } else {
             tx.focus(key.clone(), false);
+            if key == "rename-edit" {
+                tx.select_all_text(key.clone());
+            }
             s.want_focus = Some((key, tries + 1));
             changed = true;
         }

@@ -327,6 +327,100 @@ pub fn home_dir() -> PathBuf {
 /// Opens a window for a folder (replaced in tests).
 pub type NewWindow = Box<dyn Fn(&std::path::Path)>;
 
+/// Removes Windows `\\?\` / `\\?\UNC\` verbatim prefixes so Shell APIs (`ILCreateFromPathW`)
+/// and external drag targets receive normal Win32 paths.
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str() {
+            if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{rest}"));
+            }
+            if let Some(rest) = s.strip_prefix(r"\\?\") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    p
+}
+
+/// Parses an RFC 2483 `text/uri-list` payload (`file://` URIs) into local paths.
+fn parse_uri_list(bytes: &[u8]) -> Vec<PathBuf> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("file://") else {
+            continue;
+        };
+        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        let raw = rest.as_bytes();
+        let mut decoded = Vec::with_capacity(raw.len());
+        let mut i = 0;
+        while i < raw.len() {
+            if raw[i] == b'%'
+                && i + 2 < raw.len()
+                && let (Some(hi), Some(lo)) = (
+                    (raw[i + 1] as char).to_digit(16),
+                    (raw[i + 2] as char).to_digit(16),
+                )
+            {
+                decoded.push(((hi << 4) | lo) as u8);
+                i += 3;
+            } else {
+                decoded.push(raw[i]);
+                i += 1;
+            }
+        }
+        let Ok(mut path) = String::from_utf8(decoded) else {
+            continue;
+        };
+        #[cfg(windows)]
+        {
+            if path.len() >= 3
+                && path.starts_with('/')
+                && path.as_bytes()[1].is_ascii_alphabetic()
+                && path.as_bytes()[2] == b':'
+            {
+                path.remove(0);
+            }
+        }
+        out.push(strip_verbatim(PathBuf::from(path)));
+    }
+    out
+}
+
+fn system_clipboard_files() -> Vec<PathBuf> {
+    #[cfg(test)]
+    {
+        Vec::new()
+    }
+    #[cfg(not(test))]
+    {
+        rune::clipboard::clipboard_read_format("text/uri-list")
+            .map(|b| parse_uri_list(&b))
+            .unwrap_or_default()
+    }
+}
+
+fn system_clipboard_has_files() -> bool {
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(not(test))]
+    {
+        rune::clipboard::clipboard_available_formats()
+            .iter()
+            .any(|f| f == "text/uri-list")
+    }
+}
+
 impl App {
     pub fn new(start: PathBuf, settings: Settings) -> App {
         App::with_trash(start, settings, Arc::new(trailmix_trash::SystemTrash))
@@ -493,6 +587,14 @@ impl App {
             Command::SortBy(_) | Command::SetGroup(_) | Command::ToggleGroup(_)
         );
         let cmd_copy = view_cmd.then(|| cmd.clone());
+        if matches!(cmd, Command::Paste) && self.explorer.clipboard.is_none() {
+            let files = system_clipboard_files();
+            if !files.is_empty() {
+                let dest = self.explorer.active().path().to_path_buf();
+                self.drop_into(dest, &files, false);
+                return;
+            }
+        }
         for fx in self.explorer.update(cmd) {
             self.run(fx);
         }
@@ -547,7 +649,11 @@ impl App {
                 .find(|e| e.id == id)
                 .map(|e| e.name.clone())
                 .unwrap_or_default();
-            self.rename_edit = TextEdit::new(&name);
+            let mut edit = TextEdit::new(&name);
+            edit.anchor = 0;
+            edit.focus = edit.text.len();
+            self.rename_edit = edit;
+            self.want_focus = Some(("rename-edit".into(), 0));
         }
     }
 
@@ -664,6 +770,18 @@ impl App {
     pub fn open_menu(&mut self, x: f32, y: f32, target: Target) {
         let mut items = self.explorer.context_menu(target);
         self.add_plugin_menu_items(&mut items, target);
+        if self.explorer.clipboard.is_none() && system_clipboard_has_files() {
+            for item in &mut items {
+                if let trailmix_explorer::menu::MenuItem::Action {
+                    action: trailmix_explorer::menu::MenuAction::Paste,
+                    enabled,
+                    ..
+                } = item
+                {
+                    *enabled = true;
+                }
+            }
+        }
         let single_file = match self.explorer.active().selected_paths().as_slice() {
             [one] if matches!(target, Target::Entry(_)) && !one.is_dir() => Some(one.clone()),
             _ => None,

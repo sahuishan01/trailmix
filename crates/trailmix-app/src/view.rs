@@ -847,8 +847,10 @@ pub(crate) fn entry_events(r: El, passive: bool, id: trailmix_core::EntryId) -> 
             };
             let item = picked
                 .into_iter()
-                .fold(rune::DragItem::new(), |i, p| i.file(p));
-            (!item.is_empty()).then(|| item.allow_move().within_app())
+                .fold(rune::DragItem::new(), |i, p| {
+                    i.file(crate::app::strip_verbatim(p))
+                });
+            (!item.is_empty()).then(|| item.within_app())
         })
         .on_double_press(move |s: &mut App| {
             focus_pane(s, passive);
@@ -880,23 +882,33 @@ fn name_cell(s: &App, e: &trailmix_core::Entry) -> El {
     if s.explorer.active().renaming != Some(e.id) {
         return text(e.name.clone()).color(c(&k.text_primary));
     }
-    ink(text_input(&s.rename_edit, type_::BODY), k)
-        .key("rename-edit")
-        .label("New name")
-        .single_line()
+    row()
         .grow(1.0)
-        .on_edit(|s: &mut App| &mut s.rename_edit)
-        .on_input_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
-            if ev.key == Key::Escape {
-                s.dispatch(Command::CancelRename);
-                return true;
-            }
-            false
-        })
-        .on_submit(|s: &mut App, _| {
-            let name = s.rename_edit.text.clone();
-            s.dispatch(Command::CommitRename(name));
-        })
+        .h(26.0)
+        .px(8.0)
+        .radius(6.0)
+        .items_center()
+        .fill(crate::glass::fill(s, &k.bg_elevated, Surface::Elevated))
+        .border(1.5, c(&k.accent))
+        .child(
+            ink(text_input(&s.rename_edit, type_::BODY), k)
+                .key("rename-edit")
+                .label("New name")
+                .single_line()
+                .w_full()
+                .on_edit(|s: &mut App| &mut s.rename_edit)
+                .on_input_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                    if ev.key == Key::Escape {
+                        s.dispatch(Command::CancelRename);
+                        return true;
+                    }
+                    false
+                })
+                .on_submit(|s: &mut App, _| {
+                    let name = s.rename_edit.text.clone();
+                    s.dispatch(Command::CommitRename(name));
+                }),
+        )
 }
 
 fn small_button(k: &Tokens, key: &str, label: &str, f: impl Fn(&mut App) + 'static) -> El {
