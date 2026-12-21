@@ -1,3 +1,9 @@
+## Build 26 — Faster startup, OS clipboard paste, drag-out and rename fixes
+- **Faster startup.** App icon generation and drive probing now run on background workers instead of blocking the UI thread, and startup settings/OS checks are deduplicated.
+- **Paste from Desktop / Explorer.** Ctrl+V and right-click → Paste now read files from the system clipboard so you can copy files from outside Trailmix and paste them directly into a folder.
+- **Drag-out defaults to Copy.** Dragging files out of Trailmix now copies by default instead of moving, and strips Windows `\\?\` verbatim path prefixes so external apps accept drops cleanly.
+- **Clearer inline rename.** Renaming a file or folder now shows a distinct rounded input box with an accent border, and automatically focuses and selects the whole name.
+
 ## Build 25 — Quick Look, checksums, plugin install, SFTP on Windows
 - **Quick Look.** Select one item and press Space: it opens large over the list (text with colours, images, PDF pages, folders). Space or Esc closes it; the arrow keys keep moving through the list.
 - **Checksums.** Ctrl+Shift+P → "Show SHA-256 checksum", or Properties → Calculate, hashes a file in the background and lets you copy the result.
