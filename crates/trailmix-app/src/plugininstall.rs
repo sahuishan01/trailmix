@@ -29,6 +29,8 @@ pub struct Staged {
     pub columns: usize,
     /// A plugin with this id is installed and would be replaced.
     pub replaces: Option<String>,
+    /// GitHub repo/URL this package was downloaded from, if any.
+    pub source: Option<String>,
 }
 
 /// Unpacks `package` into `staging` and checks it. Nothing of it is executed.
@@ -83,6 +85,7 @@ pub fn stage(package: &Path, staging: &Path, existing: &Path) -> Result<Staged, 
         commands: m.commands.len(),
         columns: m.columns.len(),
         replaces,
+        source: None,
     })
 }
 
@@ -171,9 +174,10 @@ impl App {
         self.info = Some("Downloading plugin from GitHub…".into());
         let spawned = rune::task::spawn("trailmix-plugin-gh", move || {
             let result = trailmix_update::download_github_plugin(&input, &dl_dir).and_then(|pkg| {
-                let staged = stage(&pkg, &staging, &plugins);
+                let mut staged = stage(&pkg, &staging, &plugins)?;
+                staged.source = Some(input.clone());
                 let _ = std::fs::remove_file(&pkg);
-                staged
+                Ok(staged)
             });
             let _ = tx.send(Msg::PluginStaged(result));
             if let Some(w) = &waker {
@@ -198,11 +202,51 @@ impl App {
         let target = self.plugins_dir().join(id);
         match std::fs::remove_dir_all(&target) {
             Ok(()) => {
+                self.settings.plugin_sources.remove(id);
+                self.save_settings();
                 let dir = self.plugins_dir();
                 self.start_plugins(&dir);
                 self.info = Some(format!("Uninstalled {id}"));
             }
             Err(e) => self.notice = Some(format!("Could not remove {id}: {e}")),
+        }
+    }
+
+    /// Re-downloads the latest release for a GitHub-installed plugin and stages it for review.
+    pub fn update_plugin(&mut self, id: &str) {
+        let Some(src) = self.settings.plugin_sources.get(id).cloned() else {
+            self.notice = Some(format!(
+                "No GitHub source recorded for {id}. Enter owner/repo below to update it."
+            ));
+            return;
+        };
+        self.begin_github_plugin_install(src);
+    }
+
+    /// Checks for updates for GitHub-installed plugins by downloading the latest release for review.
+    pub fn check_plugin_updates(&mut self) {
+        let installed: std::collections::HashSet<String> = self
+            .plugins
+            .as_ref()
+            .map(|h| h.info().into_iter().map(|p| p.id).collect())
+            .unwrap_or_default();
+        let next = self
+            .settings
+            .plugin_sources
+            .iter()
+            .find(|(id, _)| installed.contains(*id))
+            .map(|(id, src)| (id.clone(), src.clone()));
+        match next {
+            Some((id, src)) => {
+                self.info = Some(format!("Checking updates for {id}…"));
+                self.begin_github_plugin_install(src);
+            }
+            None => {
+                self.notice = Some(
+                    "No GitHub-installed plugins to check. Enter owner/repo below to install or update."
+                        .into(),
+                );
+            }
         }
     }
 
@@ -244,6 +288,10 @@ impl App {
         };
         match install(&staged, &self.plugins_dir()) {
             Ok(()) => {
+                if let Some(src) = staged.source {
+                    self.settings.plugin_sources.insert(staged.id.clone(), src);
+                    self.save_settings();
+                }
                 let dir = self.plugins_dir();
                 self.start_plugins(&dir);
                 self.info = Some(format!("Installed {} {}", staged.name, staged.version));

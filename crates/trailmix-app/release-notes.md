@@ -1,3 +1,7 @@
+## Build 30 — Plugin update checks & full-drive Disk Analyzer scan
+- **Plugin updates.** **Settings → Plugins** now has **Check for updates** and a per-plugin **Update** button, remembering each GitHub-installed plugin's source repo.
+- **Full-drive Disk Analyzer graph.** Disk & Space Analyzer now walks every accessible entry without an artificial cap, builds an in-memory parent/child graph (`DiskGraph`), and lets you drill into folders, click bar segments, or jump via breadcrumbs instantly without re-scanning.
+
 ## Build 29 — Resizable columns and dedicated Disk & Space Analyzer UI
 - **Resizable list columns.** Drag the divider on the left edge of **Size**, **Modified**, or any plugin column to resize it; widths are saved automatically.
 - **Dedicated Disk & Space Analyzer UI.** Running `Disk Analyzer: analyze current folder` (`Mod+Alt+D`) now opens a full analyzer modal with a proportional stacked space bar, expandable folder tree, inline share bars, drill-down (`↑ Up` or click a folder), rescan, and quick-open buttons.

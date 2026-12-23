@@ -70,8 +70,7 @@ pub enum Msg {
     },
     DiskScanDone {
         root: PathBuf,
-        tree: crate::diskanalyzer::DiskNode,
-        truncated: bool,
+        graph: crate::diskanalyzer::DiskGraph,
     },
     DupesProgress {
         token: u64,
@@ -1220,12 +1219,8 @@ impl App {
                     self.on_folder_size(path, size);
                     changed = true;
                 }
-                Msg::DiskScanDone {
-                    root,
-                    tree,
-                    truncated,
-                } => {
-                    self.on_disk_scan_done(root, tree, truncated);
+                Msg::DiskScanDone { root, graph } => {
+                    self.on_disk_scan_done(root, graph);
                     changed = true;
                 }
                 Msg::DupesProgress { token, p } => {

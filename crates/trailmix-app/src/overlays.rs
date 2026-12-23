@@ -1132,6 +1132,13 @@ fn plugins_section(s: &App, q: &str) -> El {
                     false,
                     |s| s.open_plugins_folder(),
                 ))
+                .child(chip(
+                    k,
+                    "plugins-check-updates".into(),
+                    "Check for updates",
+                    false,
+                    |s| s.check_plugin_updates(),
+                ))
                 .child(
                     text("Plugins add commands and right-click menu items.")
                         .font(type_::LABEL)
@@ -1238,6 +1245,16 @@ fn plugins_section(s: &App, q: &str) -> El {
                         &format!("Column: {}", col.title),
                         shown,
                         move |s| s.toggle_column(&id),
+                    )
+                }))
+                .children(s.settings.plugin_sources.contains_key(&p.id).then(|| {
+                    let uid = p.id.clone();
+                    chip(
+                        k,
+                        format!("plugin-update-{}", p.id),
+                        "Update",
+                        false,
+                        move |s| s.update_plugin(&uid),
                     )
                 }))
                 .child({
@@ -1353,10 +1370,20 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
     let k = &s.theme.tokens;
     let w = (window.0 * 0.84).clamp(520.0, 980.0);
     let h = (window.1 * 0.82).clamp(380.0, 720.0);
-    let root_path = s.disk_analyzer.root.clone();
-    let parent_path = root_path.parent().map(|p| p.to_path_buf());
-    let root_rescan = root_path.clone();
-    let root_open = root_path.clone();
+    let focused_path = s
+        .disk_analyzer
+        .graph
+        .as_ref()
+        .map(|g| g.node(s.disk_analyzer.focused).path.clone())
+        .unwrap_or_else(|| s.disk_analyzer.root.clone());
+    let has_up = s
+        .disk_analyzer
+        .graph
+        .as_ref()
+        .and_then(|g| g.node(s.disk_analyzer.focused).parent)
+        .is_some()
+        || s.disk_analyzer.root.parent().is_some();
+    let open_path = focused_path.clone();
 
     let bar_palette = [
         rune::Color::p3(0.31, 0.55, 1.00),
@@ -1387,23 +1414,23 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                         .color(c(&k.text_primary)),
                 )
                 .child(
-                    text(root_path.display().to_string())
+                    text(focused_path.display().to_string())
                         .font(type_::LABEL)
                         .color(c(&k.text_muted)),
                 ),
         );
-    if let Some(pp) = parent_path {
+    if has_up {
         header = header.child(
             el().key("da-up")
                 .role("button")
-                .label("Analyze parent folder")
+                .label("Parent folder")
                 .px(10.0)
                 .py(5.0)
                 .radius(6.0)
                 .border(1.0, c(&k.border_subtle))
                 .hover_fill(c(&k.row_hover))
                 .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut App| s.open_disk_analyzer(pp.clone()))
+                .on_press(|s: &mut App| s.focus_disk_parent())
                 .child(text("↑ Up").font(type_::LABEL).color(c(&k.text_primary))),
         );
     }
@@ -1418,7 +1445,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                 .border(1.0, c(&k.border_subtle))
                 .hover_fill(c(&k.row_hover))
                 .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut App| s.open_disk_analyzer(root_rescan.clone()))
+                .on_press(|s: &mut App| s.rescan_disk_analyzer())
                 .child(text("Rescan").font(type_::LABEL).color(c(&k.text_primary))),
         )
         .child(
@@ -1432,7 +1459,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| {
                     s.close_disk_analyzer();
-                    s.dispatch(trailmix_explorer::Command::Navigate(root_open.clone()));
+                    s.dispatch(trailmix_explorer::Command::Navigate(open_path.clone()));
                 })
                 .child(text("Open").font(type_::LABEL).color(c(&k.accent_text))),
         )
@@ -1455,42 +1482,70 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
             el().grow(1.0)
                 .w_full()
                 .center()
-                .child(text("Scanning folder…").color(c(&k.text_secondary))),
+                .child(text("Scanning all entries…").color(c(&k.text_secondary))),
         );
-    } else if let Some(tree) = &s.disk_analyzer.tree {
-        let total = tree.size.max(1);
-        let summary_text = if s.disk_analyzer.truncated {
-            format!(
-                "{} total · {} files (scan capped at 100,000 entries)",
-                trailmix_core::fmt::human_size(tree.size),
-                tree.files
-            )
-        } else {
-            format!(
-                "{} total · {} files",
-                trailmix_core::fmt::human_size(tree.size),
-                tree.files
-            )
-        };
-        let mut bar = row().w_full().h(12.0).radius(6.0).fill(c(&k.row_hover));
-        let top_n = tree.children.iter().take(8);
+    } else if let Some(graph) = &s.disk_analyzer.graph {
+        let focused = graph.node(s.disk_analyzer.focused);
+        let total = focused.size.max(1);
+        let summary_text = format!(
+            "{} total · {} files · {} folders · {} graph nodes",
+            trailmix_core::fmt::human_size(focused.size),
+            focused.files,
+            focused.dirs,
+            graph.total_nodes()
+        );
+
+        let mut bar = row().w_full().h(14.0).radius(6.0).fill(c(&k.row_hover));
         let mut bar_sum = 0u64;
-        for (idx, child) in top_n.enumerate() {
+        for (idx, &child_id) in focused.children.iter().take(8).enumerate() {
+            let child = graph.node(child_id);
             if child.size == 0 {
                 continue;
             }
             bar_sum = bar_sum.saturating_add(child.size);
             let frac = (child.size as f32 / total as f32).max(0.005);
-            bar = bar.child(
-                el().grow(frac)
-                    .h_full()
-                    .fill(bar_palette[idx % bar_palette.len()]),
-            );
+            let mut seg = el()
+                .key(format!("da-bar-{idx}"))
+                .grow(frac)
+                .h_full()
+                .fill(bar_palette[idx % bar_palette.len()]);
+            if child.is_dir {
+                seg = seg
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.focus_disk_node(child_id));
+            }
+            bar = bar.child(seg);
         }
-        if tree.size > bar_sum {
-            let rem = ((tree.size - bar_sum) as f32 / total as f32).max(0.005);
+        if focused.size > bar_sum {
+            let rem = ((focused.size - bar_sum) as f32 / total as f32).max(0.005);
             bar = bar.child(el().grow(rem).h_full().fill(c(&k.border_subtle)));
         }
+
+        let ancestors = graph.ancestors(focused.id);
+        let mut crumbs = row().w_full().gap(4.0).items_center();
+        for (idx, &anc_id) in ancestors.iter().enumerate() {
+            let anc = graph.node(anc_id);
+            if idx > 0 {
+                crumbs = crumbs.child(text("›").font(type_::LABEL).color(c(&k.text_muted)));
+            }
+            let is_last = idx + 1 == ancestors.len();
+            crumbs = crumbs.child(
+                el().key(format!("da-crumb-{idx}"))
+                    .role("button")
+                    .px(6.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.focus_disk_node(anc_id))
+                    .child(text(anc.name.clone()).font(type_::LABEL).color(if is_last {
+                        c(&k.text_primary)
+                    } else {
+                        c(&k.text_secondary)
+                    })),
+            );
+        }
+
         content = content.child(
             col()
                 .w_full()
@@ -1498,6 +1553,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                 .py(10.0)
                 .gap(8.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+                .child(crumbs)
                 .child(
                     text(summary_text)
                         .font(type_::LABEL)
@@ -1506,36 +1562,37 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                 .child(bar),
         );
 
-        let mut rows: Vec<(usize, &crate::diskanalyzer::DiskNode)> = Vec::new();
-        fn flatten<'a>(
-            node: &'a crate::diskanalyzer::DiskNode,
+        let mut rows: Vec<(usize, crate::diskanalyzer::NodeId)> = Vec::new();
+        fn flatten(
+            graph: &crate::diskanalyzer::DiskGraph,
+            node_id: crate::diskanalyzer::NodeId,
             depth: usize,
-            expanded: &std::collections::HashSet<std::path::PathBuf>,
-            out: &mut Vec<(usize, &'a crate::diskanalyzer::DiskNode)>,
+            expanded: &std::collections::HashSet<crate::diskanalyzer::NodeId>,
+            out: &mut Vec<(usize, crate::diskanalyzer::NodeId)>,
         ) {
             if out.len() >= 500 {
                 return;
             }
-            out.push((depth, node));
-            if node.is_dir && expanded.contains(&node.path) {
-                for ch in &node.children {
-                    flatten(ch, depth + 1, expanded, out);
+            out.push((depth, node_id));
+            let node = graph.node(node_id);
+            if node.is_dir && expanded.contains(&node_id) {
+                for &ch_id in &node.children {
+                    flatten(graph, ch_id, depth + 1, expanded, out);
                     if out.len() >= 500 {
                         return;
                     }
                 }
             }
         }
-        flatten(tree, 0, &s.disk_analyzer.expanded, &mut rows);
+        flatten(graph, focused.id, 0, &s.disk_analyzer.expanded, &mut rows);
 
         let mut list = col().w_full().py(4.0).px(8.0).gap(2.0);
-        for (idx, (depth, node)) in rows.into_iter().enumerate() {
+        for (idx, (depth, node_id)) in rows.into_iter().enumerate() {
+            let node = graph.node(node_id);
             let is_dir = node.is_dir;
-            let is_exp = s.disk_analyzer.expanded.contains(&node.path);
+            let is_exp = s.disk_analyzer.expanded.contains(&node_id);
             let frac = (node.size as f32 / total as f32).clamp(0.0, 1.0);
             let pct = (node.size as f64 * 100.0) / total as f64;
-            let p_toggle = node.path.clone();
-            let p_focus = node.path.clone();
             let p_open = node.path.clone();
             let bar_col = bar_palette[idx % bar_palette.len()];
             let chevron = if is_dir {
@@ -1547,7 +1604,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                     .radius(4.0)
                     .hover_fill(c(&k.row_hover))
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.toggle_disk_node(p_toggle.clone()))
+                    .on_press(move |s: &mut App| s.toggle_disk_node(node_id))
                     .child(text(if is_exp { "▾" } else { "▸" }).color(c(&k.text_secondary)))
             } else {
                 el().size(18.0, 18.0)
@@ -1558,7 +1615,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                 el().grow(1.0)
                     .min_w(0.0)
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.open_disk_analyzer(p_focus.clone()))
+                    .on_press(move |s: &mut App| s.focus_disk_node(node_id))
                     .child(text(node.name.clone()).color(c(&k.text_primary)))
             } else {
                 el().grow(1.0)

@@ -85,6 +85,9 @@ pub struct Settings {
     /// Resized column widths in points (`"size"`, `"modified"`, or plugin column id).
     #[serde(default)]
     pub column_widths: BTreeMap<String, f32>,
+    /// GitHub repo/URL each installed plugin came from (plugin id -> source).
+    #[serde(default)]
+    pub plugin_sources: BTreeMap<String, String>,
     /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
     pub keybindings: BTreeMap<String, Vec<String>>,
 }
@@ -127,6 +130,7 @@ impl Default for Settings {
             disabled_plugins: Vec::new(),
             shown_columns: Vec::new(),
             column_widths: BTreeMap::new(),
+            plugin_sources: BTreeMap::new(),
             keybindings: BTreeMap::new(),
         }
     }
