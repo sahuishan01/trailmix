@@ -520,3 +520,55 @@ fn merge_is_only_a_folder_answer() {
         .unwrap();
     assert_eq!(read(&d.join("out/f.txt")), "old", "nothing is overwritten");
 }
+
+#[test]
+fn copy_and_move_progress_is_monotonic_and_never_exceeds_total() {
+    let d = scratch("progress");
+    let payload = vec![b'x'; 1024 * 1024 + 123];
+    let src = d.join("in/big.bin");
+    fs::create_dir_all(src.parent().unwrap()).unwrap();
+    fs::write(&src, &payload).unwrap();
+    fs::create_dir_all(d.join("copy_out")).unwrap();
+    fs::create_dir_all(d.join("move_out")).unwrap();
+
+    let total = payload.len() as u64;
+    let trash = FakeTrash::new(&d);
+
+    let run_checked = |is_move: bool, from: PathBuf, to: PathBuf| {
+        let cancel = AtomicBool::new(false);
+        let mut last = 0u64;
+        let mut ticks = 0usize;
+        let mut progress = |p: &Progress| {
+            ticks += 1;
+            assert!(
+                p.bytes_done >= last,
+                "progress went backwards: {} < {last}",
+                p.bytes_done
+            );
+            assert!(
+                p.bytes_done <= p.bytes_total,
+                "progress exceeded total: {} > {}",
+                p.bytes_done,
+                p.bytes_total
+            );
+            last = p.bytes_done;
+        };
+        let mut resolve = |_: &Conflict| Resolution::Cancel;
+        let mut ctl = Ctl {
+            cancel: &cancel,
+            trash: &trash,
+            progress: &mut progress,
+            resolve: &mut resolve,
+        };
+        if is_move {
+            move_into(&[from], &to, &mut ctl).unwrap();
+        } else {
+            copy_into(&[from], &to, &mut ctl).unwrap();
+        }
+        assert_eq!(last, total, "final bytes_done must match payload size");
+        assert!(ticks > 0, "expected at least one progress update");
+    };
+
+    run_checked(false, src.clone(), d.join("copy_out"));
+    run_checked(true, d.join("copy_out/big.bin"), d.join("move_out"));
+}

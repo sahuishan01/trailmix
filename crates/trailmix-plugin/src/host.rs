@@ -416,7 +416,7 @@ fn entry_path(p: &Plugin) -> Result<PathBuf, String> {
 fn load_instance(p: &Plugin, shared: &Shared) -> Result<Running, String> {
     let engine = shared.engine()?;
     let module = runtime::load(&engine, &entry_path(p)?)?;
-    let mut running = Running::start(&engine, &module)?;
+    let mut running = Running::start(&engine, &module, p.manifest.has(Permission::FsStats))?;
     // A plugin that starts after the theme was set still learns it.
     let theme = lock(&shared.theme).clone();
     if let Some(t) = theme {

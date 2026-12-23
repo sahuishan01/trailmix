@@ -22,6 +22,9 @@ pub enum Update {
 impl App {
     /// Asks GitHub for a newer release. `manual` also reports "up to date" and failures.
     pub fn check_for_updates(&mut self, manual: bool) {
+        if !manual && trailmix_update::is_local_build() {
+            return;
+        }
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let pre = self.settings.update_prereleases;
         if manual {

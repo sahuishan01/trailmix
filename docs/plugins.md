@@ -32,6 +32,7 @@ menu = "file"             # optional: also in the right-click menu for a "file",
 | `cwd`       | be told the open folder's path                     |
 | `selection` | be told the paths of the selected items            |
 | `columns`   | fill list columns (it is told the paths shown)     |
+| `fs_stats`  | read file and folder sizes (no file contents)      |
 
 ## Columns
 
@@ -74,8 +75,10 @@ Core WebAssembly (`wasm32-unknown-unknown`, no WASI). Exports:
 * `on_theme(ptr: i32, len: i32)` — optional; gets the theme (`{"id","name","dark","tokens":{…}}`)
   when the plugin starts and whenever the theme changes
 
-The only import is `host.log(ptr: i32, len: i32)`. A module that imports anything else is
-refused before it runs.
+The imports are `host.log(ptr: i32, len: i32)` and, when the plugin declares the `fs_stats`
+permission, `host.stat_size(ptr: i32, len: i32) -> i64` (returns the byte size of a file or
+bounded directory walk, skipping symlinks, or `-1` on error). A module that imports anything else
+is refused before it runs.
 
 ## What the app guarantees
 

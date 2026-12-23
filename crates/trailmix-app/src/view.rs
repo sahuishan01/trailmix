@@ -81,16 +81,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::overlays::search_bar(s))
         .child(crate::overlays::search_results(s))
         .child(conflict_banner(s))
-        .child(
-            if s.webview_visible {
-                el().key("main-hidden")
-            } else {
-                row()
-                    .key("main")
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .child(crate::sidebar::sidebar(s))
+        .child(if s.webview_visible {
+            el().key("main-hidden")
+        } else {
+            row()
+                .key("main")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(crate::sidebar::sidebar(s))
                 .child(
                     col()
                         .key("lists")
@@ -102,8 +101,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                         .child(panes(s, window.0 - s.preview_extent() - s.sidebar_extent())),
                 )
                 .child(crate::preview::pane(s, cx))
-            },
-        )
+        })
         .child(job_panel(s))
         .child(status_bar(s))
         .child(context_menu(s, window))
@@ -986,17 +984,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 .items_center()
                 .child(marker)
                 .child(name_cell(s, e))
-                .children(crate::tags::dot(s, &e.path, 9.0))
-                .child(
-                    // Like Explorer: right-click on the name opens the file's menu, on the empty
-                    // part of the row beside it opens the folder menu (New, Paste, …).
-                    el().grow(1.0).h_full().on_secondary_press(
-                        move |s: &mut App, press: PointerPress, _: &mut Tx| {
-                            focus_pane(s, passive);
-                            s.open_menu(press.x, press.y, Target::Background)
-                        },
-                    ),
-                ),
+                .children(crate::tags::dot(s, &e.path, 9.0)),
         )
         .children(s.shown_plugin_columns().into_iter().map(|col| {
             let cell = el()
@@ -1068,11 +1056,9 @@ pub(crate) fn entry_events(r: El, passive: bool, id: trailmix_core::EntryId) -> 
                     .map(|e| e.path.clone())
                     .collect()
             };
-            let item = picked
-                .into_iter()
-                .fold(rune::DragItem::new(), |i, p| {
-                    i.file(crate::app::strip_verbatim(p))
-                });
+            let item = picked.into_iter().fold(rune::DragItem::new(), |i, p| {
+                i.file(crate::app::strip_verbatim(p))
+            });
             (!item.is_empty()).then(|| item.within_app())
         })
         .on_double_press(move |s: &mut App| {

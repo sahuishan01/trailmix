@@ -1057,7 +1057,8 @@ enum Reveal {
 }
 
 fn is_zip_name(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    p.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("rar"))
 }
 
 pub mod menu;

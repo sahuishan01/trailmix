@@ -28,6 +28,12 @@ impl Version {
     }
 }
 
+/// True when built locally without `TRAILMIX_BUILD` set (CI always sets `TRAILMIX_BUILD` to
+/// either the run number or `0` for tagged releases).
+pub fn is_local_build() -> bool {
+    option_env!("TRAILMIX_BUILD").is_none()
+}
+
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.3 == 0 {
@@ -234,6 +240,162 @@ pub fn launch(installer: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not start the installer: {e}"))
 }
 
+const MAX_PLUGIN_PACKAGE: u64 = 24 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginSource {
+    Repo { owner: String, repo: String },
+    DirectUrl { url: String, file_name: String },
+}
+
+fn is_valid_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && !s.contains("..")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Parses a GitHub plugin reference:
+/// - `owner/repo`
+/// - `https://github.com/owner/repo` (or `/releases...` page URL)
+/// - `https://github.com/owner/repo/releases/download/<tag>/<file.tmplugin|.zip>`
+pub fn parse_github_plugin_source(input: &str) -> Result<PluginSource, String> {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return Err("Enter a GitHub repo (owner/repo) or release URL".into());
+    }
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("Invalid characters in plugin URL".into());
+    }
+    let path = if let Some(rest) = raw.strip_prefix("https://github.com/") {
+        rest
+    } else if raw.contains("://") {
+        return Err("Only https://github.com/ links are allowed".into());
+    } else {
+        raw
+    };
+    let path = path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(path)
+        .trim_matches('/');
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() < 2 {
+        return Err("Expected owner/repo or https://github.com/owner/repo".into());
+    }
+    let (owner, repo) = (parts[0], parts[1].strip_suffix(".git").unwrap_or(parts[1]));
+    if !is_valid_slug(owner) || !is_valid_slug(repo) {
+        return Err("Invalid GitHub owner or repository name".into());
+    }
+    if parts.len() >= 6 && parts[2] == "releases" && parts[3] == "download" {
+        let file = *parts.last().unwrap_or(&"");
+        let lower = file.to_ascii_lowercase();
+        if (lower.ends_with(".tmplugin") || lower.ends_with(".zip"))
+            && !file.contains("..")
+            && !file.contains('/')
+            && !file.contains('\\')
+        {
+            return Ok(PluginSource::DirectUrl {
+                url: raw.to_string(),
+                file_name: file.to_string(),
+            });
+        }
+        return Err("Release asset must be a .tmplugin or .zip file".into());
+    }
+    Ok(PluginSource::Repo {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+    })
+}
+
+/// Downloads a `.tmplugin` (or `.zip`) package from GitHub Releases into `dest_dir` with HTTPS,
+/// host, and size checks.
+pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    let source = parse_github_plugin_source(input)?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(20))
+        .user_agent("trailmix-updater")
+        .build();
+    let (url, file_name) = match source {
+        PluginSource::DirectUrl { url, file_name } => (url, file_name),
+        PluginSource::Repo { owner, repo } => {
+            let api = format!("https://api.github.com/repos/{owner}/{repo}/releases");
+            let resp = agent
+                .get(&api)
+                .set("Accept", "application/vnd.github+json")
+                .call()
+                .map_err(|e| format!("could not query GitHub releases: {e}"))?;
+            let releases: serde_json::Value =
+                serde_json::from_reader(resp.into_reader().take(2 * 1024 * 1024))
+                    .map_err(|e| format!("invalid GitHub releases JSON: {e}"))?;
+            let prefix = format!("https://github.com/{owner}/{repo}/releases/download/");
+            let mut chosen: Option<(String, String)> = None;
+            let mut fallback_zip: Option<(String, String)> = None;
+            if let Some(arr) = releases.as_array() {
+                for r in arr {
+                    if r["draft"].as_bool() == Some(true) {
+                        continue;
+                    }
+                    let assets = r["assets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    for a in assets {
+                        let (Some(name), Some(dl)) =
+                            (a["name"].as_str(), a["browser_download_url"].as_str())
+                        else {
+                            continue;
+                        };
+                        if !dl.starts_with(&prefix) || name.contains('/') || name.contains("..") {
+                            continue;
+                        }
+                        let lower = name.to_ascii_lowercase();
+                        if lower.ends_with(".tmplugin") {
+                            chosen = Some((dl.to_string(), name.to_string()));
+                            break;
+                        } else if lower.ends_with(".zip") && fallback_zip.is_none() {
+                            fallback_zip = Some((dl.to_string(), name.to_string()));
+                        }
+                    }
+                    if chosen.is_some() || fallback_zip.is_some() {
+                        break;
+                    }
+                }
+            }
+            chosen.or(fallback_zip).ok_or_else(|| {
+                format!("no .tmplugin or .zip release asset found in {owner}/{repo}")
+            })?
+        }
+    };
+    std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let dest = dest_dir.join(&file_name);
+    let part = dest_dir.join(format!("{file_name}.part"));
+    let resp = agent
+        .get(&url)
+        .call()
+        .map_err(|e| format!("download failed: {e}"))?;
+    let mut reader = resp.into_reader().take(MAX_PLUGIN_PACKAGE + 1);
+    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut buf = [0u8; 16 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > MAX_PLUGIN_PACKAGE {
+            let _ = std::fs::remove_file(&part);
+            return Err("plugin download exceeds 24 MiB limit".into());
+        }
+        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+    drop(file);
+    std::fs::rename(&part, &dest).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        e.to_string()
+    })?;
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +459,51 @@ mod tests {
             Some(h.clone())
         );
         assert_eq!(parse_checksum("zz"), None);
+    }
+
+    #[test]
+    fn github_plugin_sources_validate() {
+        assert_eq!(
+            parse_github_plugin_source("sahuishan01/trailmix-web-plugin").unwrap(),
+            PluginSource::Repo {
+                owner: "sahuishan01".into(),
+                repo: "trailmix-web-plugin".into(),
+            }
+        );
+        assert_eq!(
+            parse_github_plugin_source("https://github.com/sahuishan01/trailmix-web-plugin/")
+                .unwrap(),
+            PluginSource::Repo {
+                owner: "sahuishan01".into(),
+                repo: "trailmix-web-plugin".into(),
+            }
+        );
+        assert_eq!(
+            parse_github_plugin_source(
+                "https://github.com/sahuishan01/trailmix-web-plugin/releases/download/v0.1.1-build.1/web.tmplugin"
+            )
+            .unwrap(),
+            PluginSource::DirectUrl {
+                url: "https://github.com/sahuishan01/trailmix-web-plugin/releases/download/v0.1.1-build.1/web.tmplugin".into(),
+                file_name: "web.tmplugin".into(),
+            }
+        );
+        for bad in [
+            "",
+            "http://github.com/a/b",
+            "https://evil.example/a/b",
+            "../etc/passwd",
+            "https://github.com/a/b/releases/download/v1/plugin.exe",
+        ] {
+            assert!(
+                parse_github_plugin_source(bad).is_err(),
+                "expected err for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_build_matches_trailmix_build_env() {
+        assert_eq!(is_local_build(), option_env!("TRAILMIX_BUILD").is_none());
     }
 }

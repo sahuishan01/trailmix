@@ -25,10 +25,12 @@ pub enum Permission {
     Columns,
     /// Open and control a host-managed, sandboxed native WebView pane.
     Webview,
+    /// Read file and folder sizes (no file contents).
+    FsStats,
 }
 
 impl Permission {
-    pub const ALL: [(&'static str, Permission); 7] = [
+    pub const ALL: [(&'static str, Permission); 8] = [
         ("notify", Permission::Notify),
         ("clipboard", Permission::Clipboard),
         ("navigate", Permission::Navigate),
@@ -36,6 +38,7 @@ impl Permission {
         ("cwd", Permission::Cwd),
         ("columns", Permission::Columns),
         ("webview", Permission::Webview),
+        ("fs_stats", Permission::FsStats),
     ];
 
     pub fn parse(s: &str) -> Option<Permission> {

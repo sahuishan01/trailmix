@@ -118,7 +118,10 @@ pub fn validate_ipc_message(
     if payload.len() > MAX_IPC_BYTES {
         return Err(PolicyError::TooLong);
     }
-    if payload.bytes().any(|b| b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t') {
+    if payload
+        .bytes()
+        .any(|b| b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t')
+    {
         return Err(PolicyError::ControlChars);
     }
     serde_json::from_str(payload).map_err(|e| PolicyError::InvalidPayload(e.to_string()))

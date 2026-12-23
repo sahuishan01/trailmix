@@ -57,8 +57,9 @@ pub(crate) fn trace_startup(label: &str) {
     }
 }
 
-static STARTUP_ARGS: std::sync::OnceLock<std::sync::Mutex<Option<(Settings, trailmix_material::Os)>>> =
-    std::sync::OnceLock::new();
+static STARTUP_ARGS: std::sync::OnceLock<
+    std::sync::Mutex<Option<(Settings, trailmix_material::Os)>>,
+> = std::sync::OnceLock::new();
 
 fn init() -> App {
     let (settings, os) = STARTUP_ARGS
@@ -212,7 +213,9 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
         return false;
     }
     if s.webview_visible {
-        if (ev.mods.ctrl || ev.mods.cmd) && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("l")) {
+        if (ev.mods.ctrl || ev.mods.cmd)
+            && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("l"))
+        {
             trailmix_webview::focus_owner();
             s.want_focus = Some(("wv-url".into(), 0));
             return true;
@@ -1819,6 +1822,7 @@ mod tests {
             partner: Some(0),
             pinned: vec![2],
             split_ratio: 0.3,
+            ..Default::default()
         };
         std::fs::remove_dir(&gone).unwrap();
         rt.state.restore_session(&sess);
@@ -2328,26 +2332,24 @@ mod tests {
     #[test]
     fn a_narrow_sidebar_clips_the_drive_name_instead_of_the_free_space() {
         let (mut rt, _w) = ops_runtime();
-        for p in rt.state.places.iter_mut() {
-            p.name = "A rather long network drive name".into();
-        }
-        let found: Vec<_> = rt
-            .state
-            .places
-            .iter()
-            .map(|p| {
-                (
-                    p.path.clone(),
-                    trailmix_core::places::Space {
-                        total: 500_000_000_000,
-                        free: 123_000_000_000,
-                    },
-                )
-            })
-            .collect();
+        let drive_path = std::path::PathBuf::from(if cfg!(windows) { "Z:\\" } else { "/mnt/net" });
+        let drives = vec![trailmix_core::places::Place {
+            name: "A rather long network drive name".into(),
+            path: drive_path.clone(),
+        }];
+        let found = vec![(
+            drive_path,
+            trailmix_core::places::Space {
+                total: 500_000_000_000,
+                free: 123_000_000_000,
+            },
+        )];
         rt.state
             .tx
-            .send(app::Msg::DriveSpace(found))
+            .send(app::Msg::PlacesReady {
+                drives,
+                space: found,
+            })
             .expect("send drive space");
         wait_for(&mut rt, "drive space", |s| !s.drive_space.is_empty());
         for _ in 0..30 {

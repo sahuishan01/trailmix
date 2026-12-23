@@ -125,7 +125,24 @@ impl App {
                 denied,
                 ..
             } => {
+                let mut navigated = false;
+                let mut opened_webview = false;
                 for a in actions {
+                    match &a {
+                        Action::Navigate { .. } => {
+                            if navigated {
+                                continue;
+                            }
+                            navigated = true;
+                        }
+                        Action::OpenWebView { .. } => {
+                            if opened_webview {
+                                continue;
+                            }
+                            opened_webview = true;
+                        }
+                        _ => {}
+                    }
                     self.apply_action(a);
                 }
                 if !denied.is_empty() {

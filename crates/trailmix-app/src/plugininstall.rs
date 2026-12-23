@@ -129,6 +129,8 @@ pub fn describe(permission: &str) -> &'static str {
         "selection" => "see the paths of the files you select",
         "cwd" => "see the path of the folder you have open",
         "columns" => "see the paths of the files in the list, to fill columns",
+        "webview" => "open a sandboxed native browser pane",
+        "fs_stats" => "read file and folder sizes (no file contents)",
         _ => "something unknown",
     }
 }
@@ -139,6 +141,69 @@ impl App {
             .parent()
             .map(|p| p.join("cache").join("plugin-staging"))
             .unwrap_or_else(|| std::env::temp_dir().join("trailmix-plugin-staging"))
+    }
+
+    /// Reads the URL from Settings → Plugins and starts downloading/staging it from GitHub.
+    pub fn install_plugin_from_settings_url(&mut self) {
+        let url = self
+            .overlays
+            .settings
+            .as_ref()
+            .map(|u| u.plugin_url.text.trim().to_string())
+            .unwrap_or_default();
+        self.begin_github_plugin_install(url);
+    }
+
+    /// Downloads a `.tmplugin` / `.zip` from a GitHub repo or release asset URL and stages it
+    /// for permission review before anything is installed.
+    pub fn begin_github_plugin_install(&mut self, input: String) {
+        if let Err(e) = trailmix_update::parse_github_plugin_source(&input) {
+            self.notice = Some(e);
+            return;
+        }
+        let dl_dir = self
+            .config_path
+            .parent()
+            .map(|p| p.join("cache").join("plugin-download"))
+            .unwrap_or_else(|| std::env::temp_dir().join("trailmix-plugin-download"));
+        let (staging, plugins) = (self.staging_dir(), self.plugins_dir());
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        self.info = Some("Downloading plugin from GitHub…".into());
+        let spawned = rune::task::spawn("trailmix-plugin-gh", move || {
+            let result = trailmix_update::download_github_plugin(&input, &dl_dir).and_then(|pkg| {
+                let staged = stage(&pkg, &staging, &plugins);
+                let _ = std::fs::remove_file(&pkg);
+                staged
+            });
+            let _ = tx.send(Msg::PluginStaged(result));
+            if let Some(w) = &waker {
+                w();
+            }
+        });
+        if spawned.is_err() {
+            self.notice = Some("Could not start the GitHub download".into());
+        }
+    }
+
+    /// Uninstalls a plugin from disk and reloads the plugin list.
+    pub fn uninstall_plugin(&mut self, id: &str) {
+        if id.is_empty() || id.contains("..") || id.contains('/') || id.contains('\\') {
+            return;
+        }
+        if id == "web" {
+            while !self.web_tabs.is_empty() {
+                self.close_web_tab(0);
+            }
+        }
+        let target = self.plugins_dir().join(id);
+        match std::fs::remove_dir_all(&target) {
+            Ok(()) => {
+                let dir = self.plugins_dir();
+                self.start_plugins(&dir);
+                self.info = Some(format!("Uninstalled {id}"));
+            }
+            Err(e) => self.notice = Some(format!("Could not remove {id}: {e}")),
+        }
     }
 
     /// Command: installs the selected `.tmplugin` / `.zip` file.

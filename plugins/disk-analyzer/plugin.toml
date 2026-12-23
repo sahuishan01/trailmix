@@ -1,0 +1,24 @@
+id = "disk-analyzer"
+name = "Disk & Space Analyzer"
+version = "0.1.0"
+api_version = 1
+entry = "plugin.wasm"
+permissions = ["notify", "cwd", "selection", "columns", "fs_stats"]
+
+[[commands]]
+id = "disk-analyzer.analyze_folder"
+title = "Disk Analyzer: analyze current folder"
+keys = ["Mod+Alt+D"]
+menu = "background"
+
+[[commands]]
+id = "disk-analyzer.analyze_selection"
+title = "Disk Analyzer: analyze selected items"
+when = "selection"
+menu = "any"
+
+[[columns]]
+id = "disk-analyzer.size_share"
+title = "Space Share"
+width = 110
+right = true

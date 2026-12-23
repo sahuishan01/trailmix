@@ -586,3 +586,82 @@ fn a_bad_when_is_refused() {
     let (_h, _rx, problems) = host(&r, &[]);
     assert_eq!(problems.len(), 1);
 }
+
+#[test]
+fn disk_analyzer_uses_fs_stats_and_refuses_without_permission() {
+    let r = root("disk-analyzer");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/disk-analyzer");
+    let plugin_dir = r.join("disk-analyzer");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::copy(src.join("plugin.toml"), plugin_dir.join("plugin.toml")).unwrap();
+    std::fs::copy(src.join("plugin.wasm"), plugin_dir.join("plugin.wasm")).unwrap();
+
+    let data = r.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let a = data.join("a.bin");
+    let b = data.join("b.bin");
+    std::fs::write(&a, vec![0u8; 1000]).unwrap();
+    std::fs::write(&b, vec![0u8; 3000]).unwrap();
+
+    let (h, rx, problems) = host(&r, &[]);
+    assert!(problems.is_empty(), "{problems:?}");
+
+    h.run_command(
+        "disk-analyzer.analyze_folder",
+        &Context {
+            cwd: data.display().to_string(),
+            ..Context::default()
+        },
+    )
+    .unwrap();
+    match next(&rx) {
+        Event::Actions { actions, .. } => match &actions[..] {
+            [Action::Notify { text }] => assert!(text.contains("3.9 KiB"), "got: {text}"),
+            other => panic!("unexpected actions: {other:?}"),
+        },
+        e => panic!("{e:?}"),
+    }
+
+    h.request_columns(
+        "disk-analyzer.size_share",
+        vec![a.display().to_string(), b.display().to_string()],
+    )
+    .unwrap();
+    match next(&rx) {
+        Event::Columns { values, .. } => {
+            assert_eq!(values, ["25.0% (1000 B)", "75.0% (2.9 KiB)"]);
+        }
+        e => panic!("{e:?}"),
+    }
+
+    // Without fs_stats, instantiation must fail because host.stat_size is not registered.
+    let r2 = root("disk-analyzer-noperm");
+    let p2 = r2.join("disk-analyzer");
+    std::fs::create_dir_all(&p2).unwrap();
+    let toml = std::fs::read_to_string(src.join("plugin.toml"))
+        .unwrap()
+        .replace(", \"fs_stats\"", "");
+    std::fs::write(p2.join("plugin.toml"), toml).unwrap();
+    std::fs::copy(src.join("plugin.wasm"), p2.join("plugin.wasm")).unwrap();
+    let (h2, rx2, _) = host(&r2, &[]);
+    h2.run_command("disk-analyzer.analyze_folder", &Context::default())
+        .unwrap();
+    match next(&rx2) {
+        Event::Failed { error, .. } => assert!(error.contains("stat_size"), "got: {error}"),
+        e => panic!("expected failure without fs_stats, got {e:?}"),
+    }
+}
+
+#[test]
+fn a_plugin_cannot_flood_actions_in_one_reply() {
+    let r = root("action-flood");
+    let items = vec![r#"{"type":"notify","text":"spam"}"#; 20].join(",");
+    let json = format!(r#"{{"actions":[{items}]}}"#);
+    install(&r, "flood", "\"notify\"", replying(&json).as_bytes());
+    let (h, rx, _) = host(&r, &[]);
+    h.run_command("flood.go", &Context::default()).unwrap();
+    match next(&rx) {
+        Event::Actions { actions, .. } => assert_eq!(actions.len(), 8),
+        e => panic!("{e:?}"),
+    }
+}

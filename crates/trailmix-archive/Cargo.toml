@@ -7,4 +7,6 @@ license.workspace = true
 [dependencies]
 trailmix-core.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
+unrar_sys = "0.5"
+widestring = "1"
 jiff = "1.1.0"

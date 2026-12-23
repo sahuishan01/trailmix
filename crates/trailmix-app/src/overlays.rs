@@ -483,29 +483,44 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "HUD: CPU",
-                onoff("perf-cpu-on", "perf-cpu-off", s.settings.perf_show_cpu, |s, v| {
-                    s.settings.perf_show_cpu = v;
-                    s.sync_native_perf_hud();
-                    s.save_settings();
-                }),
+                onoff(
+                    "perf-cpu-on",
+                    "perf-cpu-off",
+                    s.settings.perf_show_cpu,
+                    |s, v| {
+                        s.settings.perf_show_cpu = v;
+                        s.sync_native_perf_hud();
+                        s.save_settings();
+                    },
+                ),
             ))
             .child(form_row(
                 k,
                 "HUD: GPU VRAM",
-                onoff("perf-gpu-on", "perf-gpu-off", s.settings.perf_show_gpu, |s, v| {
-                    s.settings.perf_show_gpu = v;
-                    s.sync_native_perf_hud();
-                    s.save_settings();
-                }),
+                onoff(
+                    "perf-gpu-on",
+                    "perf-gpu-off",
+                    s.settings.perf_show_gpu,
+                    |s, v| {
+                        s.settings.perf_show_gpu = v;
+                        s.sync_native_perf_hud();
+                        s.save_settings();
+                    },
+                ),
             ))
             .child(form_row(
                 k,
                 "HUD: Memory",
-                onoff("perf-mem-on", "perf-mem-off", s.settings.perf_show_mem, |s, v| {
-                    s.settings.perf_show_mem = v;
-                    s.sync_native_perf_hud();
-                    s.save_settings();
-                }),
+                onoff(
+                    "perf-mem-on",
+                    "perf-mem-off",
+                    s.settings.perf_show_mem,
+                    |s, v| {
+                        s.settings.perf_show_mem = v;
+                        s.sync_native_perf_hud();
+                        s.save_settings();
+                    },
+                ),
             ))
             .child(form_row(
                 k,
@@ -525,21 +540,31 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "Web: Persist tabs",
-                onoff("web-persist-on", "web-persist-off", s.settings.web_persist_tabs, |s, v| {
-                    s.settings.web_persist_tabs = v;
-                    s.save_settings();
-                }),
+                onoff(
+                    "web-persist-on",
+                    "web-persist-off",
+                    s.settings.web_persist_tabs,
+                    |s, v| {
+                        s.settings.web_persist_tabs = v;
+                        s.save_settings();
+                    },
+                ),
             ))
             .child(form_row(
                 k,
                 "Web: Keep history",
-                onoff("web-history-on", "web-history-off", s.settings.web_persist_history, |s, v| {
-                    s.settings.web_persist_history = v;
-                    if !v {
-                        trailmix_webview::clear_browsing_data(&s.plugins_dir().join("web"));
-                    }
-                    s.save_settings();
-                }),
+                onoff(
+                    "web-history-on",
+                    "web-history-off",
+                    s.settings.web_persist_history,
+                    |s, v| {
+                        s.settings.web_persist_history = v;
+                        if !v {
+                            trailmix_webview::clear_browsing_data(&s.plugins_dir().join("web"));
+                        }
+                        s.save_settings();
+                    },
+                ),
             ));
     }
     if show_sort {
@@ -1112,7 +1137,46 @@ fn plugins_section(s: &App, q: &str) -> El {
                         .font(type_::LABEL)
                         .color(c(&k.text_muted)),
                 ),
-        );
+        )
+        .children(s.overlays.settings.as_ref().map(|ui| {
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    row()
+                        .grow(1.0)
+                        .h(30.0)
+                        .px(10.0)
+                        .radius(6.0)
+                        .items_center()
+                        .fill(c(&k.bg_recessed))
+                        .border(1.0, c(&k.border_subtle))
+                        .child(
+                            crate::view::ink(text_input(&ui.plugin_url, type_::BODY), k)
+                                .key("plugin-github-url")
+                                .label("GitHub repo (owner/repo) or .tmplugin URL")
+                                .single_line()
+                                .w_full()
+                                .on_edit(|s: &mut App| {
+                                    &mut s
+                                        .overlays
+                                        .settings
+                                        .as_mut()
+                                        .expect("settings open")
+                                        .plugin_url
+                                })
+                                .on_submit(|s: &mut App, _| s.install_plugin_from_settings_url()),
+                        ),
+                )
+                .child(chip(
+                    k,
+                    "plugin-github-install".into(),
+                    "Install from GitHub",
+                    false,
+                    |s| s.install_plugin_from_settings_url(),
+                ))
+        }));
     let infos: Vec<_> = s
         .plugins
         .as_ref()
@@ -1121,7 +1185,7 @@ fn plugins_section(s: &App, q: &str) -> El {
         .into_iter()
         .filter(|p| q.is_empty() || fuzzy(q, &p.name).is_some() || fuzzy(q, &p.id).is_some())
         .collect();
-    if !q.is_empty() && infos.is_empty() {
+    if !q.is_empty() && infos.is_empty() && fuzzy(q, "github install plugin").is_none() {
         return el();
     }
     if infos.is_empty() && s.plugin_problems.is_empty() {
@@ -1186,6 +1250,16 @@ fn plugins_section(s: &App, q: &str) -> El {
                         move |s| s.share_plugin(&sid),
                     )
                 })
+                .child({
+                    let uid = p.id.clone();
+                    chip(
+                        k,
+                        format!("plugin-remove-{}", p.id),
+                        "Remove",
+                        false,
+                        move |s| s.uninstall_plugin(&uid),
+                    )
+                })
                 .child(chip(
                     k,
                     format!("plugin-toggle-{}", p.id),
@@ -1207,59 +1281,65 @@ pub fn perf_hud(s: &App, window: (f32, f32)) -> El {
     #[cfg(windows)]
     {
         let _ = (s, window);
-        return el().key("perf-hud-native");
+        el().key("perf-hud-native")
     }
     #[cfg(not(windows))]
     {
-    if !s.settings.perf_overlay {
-        return el().key("perf-hud-off");
-    }
-    let k = &s.theme.tokens;
-    let label = s.perf_label();
-    let w = (label.len() as f32 * 7.6 + 44.0).clamp(160.0, 380.0);
-    let h = 30.0;
-    let default_pos = [(window.0 - w - 14.0).max(8.0), (window.1 - h - 36.0).max(8.0)];
-    let [px, py] = s.perf_pos.unwrap_or(default_pos);
-    let x = px.clamp(0.0, (window.0 - w).max(0.0));
-    let y = py.clamp(0.0, (window.1 - h).max(0.0));
-    let panel = row()
-        .key("perf-hud")
-        .absolute(x, y)
-        .w(w)
-        .h(h)
-        .px(10.0)
-        .gap(8.0)
-        .radius(8.0)
-        .items_center()
-        .fill(crate::glass::fill(
-            s,
-            &k.bg_elevated,
-            crate::glass::Surface::Elevated,
-        ))
-        .backdrop_blur(crate::glass::blur(s))
-        .cursor(Cursor::Grab)
-        .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| match d.phase {
-            rune::Phase::Down => {
-                s.perf_drag_origin = s.perf_pos.unwrap_or(default_pos);
-            }
-            rune::Phase::Move | rune::Phase::Up => {
-                s.perf_pos = Some([s.perf_drag_origin[0] + d.dx, s.perf_drag_origin[1] + d.dy]);
-            }
-        })
-        .child(crate::ui::mono(label, c(&k.text_primary), 11.5))
-        .child(spacer())
-        .child(
-            el().key("perf-hud-close")
-                .role("button")
-                .label("Hide performance HUD")
-                .size(16.0, 16.0)
-                .radius(4.0)
-                .center()
-                .hover_fill(c(&k.row_hover))
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut App| s.set_perf_overlay(false))
-                .child(text("×").color(c(&k.text_muted))),
-        );
-    crate::glass::float(s, panel, 8.0, w)
+        if !s.settings.perf_overlay {
+            return el().key("perf-hud-off");
+        }
+        let k = &s.theme.tokens;
+        let label = s.perf_label();
+        let w = (label.len() as f32 * 7.6 + 44.0).clamp(160.0, 380.0);
+        let h = 30.0;
+        let default_pos = [
+            (window.0 - w - 14.0).max(8.0),
+            (window.1 - h - 36.0).max(8.0),
+        ];
+        let [px, py] = s.perf_pos.unwrap_or(default_pos);
+        let x = px.clamp(0.0, (window.0 - w).max(0.0));
+        let y = py.clamp(0.0, (window.1 - h).max(0.0));
+        let panel = row()
+            .key("perf-hud")
+            .absolute(x, y)
+            .w(w)
+            .h(h)
+            .px(10.0)
+            .gap(8.0)
+            .radius(8.0)
+            .items_center()
+            .fill(crate::glass::fill(
+                s,
+                &k.bg_elevated,
+                crate::glass::Surface::Elevated,
+            ))
+            .backdrop_blur(crate::glass::blur(s))
+            .cursor(Cursor::Grab)
+            .on_drag(
+                move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| match d.phase {
+                    rune::Phase::Down => {
+                        s.perf_drag_origin = s.perf_pos.unwrap_or(default_pos);
+                    }
+                    rune::Phase::Move | rune::Phase::Up => {
+                        s.perf_pos =
+                            Some([s.perf_drag_origin[0] + d.dx, s.perf_drag_origin[1] + d.dy]);
+                    }
+                },
+            )
+            .child(crate::ui::mono(label, c(&k.text_primary), 11.5))
+            .child(spacer())
+            .child(
+                el().key("perf-hud-close")
+                    .role("button")
+                    .label("Hide performance HUD")
+                    .size(16.0, 16.0)
+                    .radius(4.0)
+                    .center()
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(|s: &mut App| s.set_perf_overlay(false))
+                    .child(text("×").color(c(&k.text_muted))),
+            );
+        crate::glass::float(s, panel, 8.0, w)
     }
 }

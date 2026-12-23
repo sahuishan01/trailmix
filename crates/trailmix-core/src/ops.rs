@@ -400,13 +400,14 @@ impl Run<'_, '_> {
             }
             Dest::Path(dest) => {
                 if moving {
-                    let before = self.prog.bytes_done;
                     let cancel = self.ctl.cancel;
-                    let mut bytes = 0;
-                    move_path(src, &dest, cancel, &mut |n| bytes += n)?;
-                    self.prog.bytes_done = before + bytes;
-                    self.prog.current = src.to_path_buf();
-                    (self.ctl.progress)(&self.prog);
+                    let progress = &mut *self.ctl.progress;
+                    let prog = &mut self.prog;
+                    prog.current = src.to_path_buf();
+                    move_path(src, &dest, cancel, &mut |delta| {
+                        prog.bytes_done += delta;
+                        progress(prog);
+                    })?;
                     self.undos.push(Undo::MoveBack {
                         from: dest,
                         to: src.to_path_buf(),
@@ -584,7 +585,14 @@ fn move_path(
                     Err(io::Error::other("no trash in a cross-device move"))
                 }
             }
-            let mut sink = |p: &Progress| bytes(p.bytes_done);
+            let mut last = 0u64;
+            let mut sink = |p: &Progress| {
+                let delta = p.bytes_done.saturating_sub(last);
+                last = p.bytes_done;
+                if delta > 0 {
+                    bytes(delta);
+                }
+            };
             let mut deny = |_: &Conflict| Resolution::Cancel;
             let mut ctl = Ctl {
                 cancel,

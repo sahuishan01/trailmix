@@ -519,7 +519,12 @@ mod menu_tests {
 
     #[test]
     fn folders_offer_open_in_new_tab_files_offer_open_with_and_zips_offer_extract() {
-        let mut ex = loaded(vec![dir("d"), file("f.txt"), file("pack.ZIP")]);
+        let mut ex = loaded(vec![
+            dir("d"),
+            file("f.txt"),
+            file("pack.ZIP"),
+            file("old.RAR"),
+        ]);
         let m = ex.context_menu(Target::Entry(id("d")));
         assert_eq!(
             (
@@ -543,6 +548,12 @@ mod menu_tests {
             enabled(&m, MenuAction::Extract),
             Some(true),
             "the extension check ignores case"
+        );
+        let m = ex.context_menu(Target::Entry(id("old.RAR")));
+        assert_eq!(
+            enabled(&m, MenuAction::Extract),
+            Some(true),
+            "RAR archives also offer Extract"
         );
     }
 

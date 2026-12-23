@@ -7,10 +7,10 @@
 
 pub mod policy;
 
-#[cfg(windows)]
-mod win;
 #[cfg(not(windows))]
 mod unix;
+#[cfg(windows)]
+mod win;
 
 use policy::{PolicyError, origin_of, validate_url};
 use std::path::PathBuf;
@@ -26,6 +26,12 @@ pub fn set_owner_hwnd(hwnd: usize) {
 /// Returns the recorded host window handle (`0` if unset).
 pub fn owner_hwnd() -> usize {
     OWNER_HWND.load(Ordering::Relaxed)
+}
+
+/// Releases the cached shared WebView2 environment when all browser tabs are closed.
+pub fn release_environment() {
+    #[cfg(windows)]
+    win::release_environment();
 }
 
 /// Best-effort removal of the sandboxed WebView user-data directory (cookies, cache, history).

@@ -389,6 +389,7 @@ pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
 }
 
 /// Parses an RFC 2483 `text/uri-list` payload (`file://` URIs) into local paths.
+#[allow(dead_code)]
 fn parse_uri_list(bytes: &[u8]) -> Vec<PathBuf> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Vec::new();
@@ -1114,7 +1115,7 @@ impl App {
                     self.explorer.apply_error(tab, generation, e.to_string());
                 }
             }
-            Effect::Open(path) if trailmix_archive::is_zip(&path) => self.open_archive(path),
+            Effect::Open(path) if trailmix_archive::is_archive(&path) => self.open_archive(path),
             Effect::Open(path) => self.background("trailmix-open", move || {
                 trailmix_open::open_default(&path)
                     .map_err(|e| format!("Could not open {}: {e}", path.display()))
@@ -1379,11 +1380,11 @@ impl App {
     }
 
     fn ensure_active_web_tab_loaded(&mut self) {
-        let Some((url, snap)) = self.web_tabs.get_mut(self.web_active).and_then(|t| {
-            t.host
-                .is_none()
-                .then(|| (t.url.clone(), t.snapshot.take()))
-        }) else {
+        let Some((url, snap)) = self
+            .web_tabs
+            .get_mut(self.web_active)
+            .and_then(|t| t.host.is_none().then(|| (t.url.clone(), t.snapshot.take())))
+        else {
             return;
         };
         let plugin_dir = self.plugins_dir().join("web");
@@ -1414,11 +1415,7 @@ impl App {
     }
 
     pub fn has_web_plugin(&self) -> bool {
-        !self.web_tabs.is_empty()
-            || self
-                .plugins
-                .as_ref()
-                .is_some_and(|h| h.owns("web.open"))
+        !self.web_tabs.is_empty() || self.plugins.as_ref().is_some_and(|h| h.owns("web.open"))
     }
 
     pub fn open_web_tab(&mut self, url: &str) {
@@ -1493,6 +1490,7 @@ impl App {
         if self.web_tabs.is_empty() {
             self.web_active = 0;
             self.webview_visible = false;
+            trailmix_webview::release_environment();
             if !self.settings.web_persist_history {
                 trailmix_webview::clear_browsing_data(&self.plugins_dir().join("web"));
             }
@@ -1604,7 +1602,7 @@ impl App {
     }
 
     pub fn step_perf_interval(&mut self, delta: i32) {
-        let v = (i32::from(self.settings.perf_interval_ms as i32) + delta).clamp(250, 5000);
+        let v = ((self.settings.perf_interval_ms as i32) + delta).clamp(250, 5000);
         self.settings.perf_interval_ms = v as u32;
         self.sync_native_perf_hud();
         self.save_settings();

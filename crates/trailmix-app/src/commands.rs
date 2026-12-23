@@ -33,6 +33,8 @@ pub struct SettingsUi {
     pub query: TextEdit,
     /// The command whose shortcut is being recorded: the next chord pressed is its new one.
     pub recording: Option<String>,
+    /// GitHub repo or `.tmplugin` release URL for installing a plugin in Settings.
+    pub plugin_url: TextEdit,
 }
 
 #[derive(Default)]
@@ -145,7 +147,7 @@ impl App {
             "view.preview" => self.set_preview(!self.settings.show_preview),
             "view.sidebar" => self.set_sidebar(!self.settings.show_sidebar),
             "view.glass" => self.set_glass(!self.settings.glass),
-        "view.perf_overlay" => self.set_perf_overlay(!self.settings.perf_overlay),
+            "view.perf_overlay" => self.set_perf_overlay(!self.settings.perf_overlay),
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
             "view.sort_size" => self.dispatch(C::SortBy(SortKey::Size)),
             "view.sort_modified" => self.dispatch(C::SortBy(SortKey::Modified)),
@@ -334,6 +336,7 @@ impl App {
         self.overlays.settings = Some(SettingsUi {
             query: TextEdit::new(""),
             recording: None,
+            plugin_url: TextEdit::new(""),
         });
     }
 

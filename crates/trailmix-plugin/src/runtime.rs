@@ -18,6 +18,61 @@ pub const MAX_REPLY_BYTES: usize = 1024 * 1024;
 pub const MAX_CELL_CHARS: usize = 80;
 const MAX_LOG_LINES: usize = 100;
 const MAX_LOG_BYTES: usize = 2048;
+const MAX_STAT_PATH_BYTES: usize = 4096;
+pub const MAX_ACTIONS_PER_CALL: usize = 8;
+pub const MAX_STAT_CALLS_PER_CALL: u32 = 256;
+pub const MAX_STAT_ENTRIES_PER_CALL: usize = 10_000;
+pub const MAX_STAT_TIME_PER_CALL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Returns the byte size of a file or directory (bounded walk, skipping symlinks).
+fn stat_size_bounded(
+    path: &Path,
+    entries_left: &mut usize,
+    deadline: std::time::Instant,
+) -> Option<u64> {
+    if *entries_left == 0 || std::time::Instant::now() >= deadline {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    if meta.is_file() {
+        return Some(meta.len());
+    }
+    if !meta.is_dir() {
+        return None;
+    }
+    let mut total: u64 = 0;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if *entries_left == 0 || std::time::Instant::now() >= deadline {
+            return Some(total);
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            if *entries_left == 0 || std::time::Instant::now() >= deadline {
+                return Some(total);
+            }
+            *entries_left -= 1;
+            let p = entry.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if m.file_type().is_symlink() {
+                continue;
+            }
+            if m.is_file() {
+                total = total.saturating_add(m.len());
+            } else if m.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    Some(total)
+}
 
 /// The root cause only: a trap's own text is a backtrace, its cause says what happened.
 fn why(e: wasmtime::Error) -> String {
@@ -33,17 +88,28 @@ pub fn engine() -> Result<Engine, String> {
 struct Ctx {
     limits: StoreLimits,
     logs: Vec<String>,
+    stat_calls: u32,
+    stat_entries: usize,
+    stat_deadline: std::time::Instant,
 }
 
 /// What a plugin asks the app to do. The app checks each against the manifest's permissions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
-    Notify { text: String },
-    Copy { text: String },
-    Navigate { path: String },
+    Notify {
+        text: String,
+    },
+    Copy {
+        text: String,
+    },
+    Navigate {
+        path: String,
+    },
     #[serde(rename = "open_webview")]
-    OpenWebView { url: String },
+    OpenWebView {
+        url: String,
+    },
     #[serde(rename = "close_webview")]
     CloseWebView,
 }
@@ -79,7 +145,11 @@ pub fn load(engine: &Engine, path: &Path) -> Result<Module, String> {
 impl Running {
     /// Instantiates with only the imports this app offers. A module asking for anything else
     /// (files, network, clock, WASI) fails here, before any of its code runs.
-    pub fn start(engine: &Engine, module: &Module) -> Result<Running, String> {
+    pub fn start(
+        engine: &Engine,
+        module: &Module,
+        allow_fs_stats: bool,
+    ) -> Result<Running, String> {
         let limits = StoreLimitsBuilder::new()
             .memory_size(MAX_MEMORY_BYTES)
             .memories(1)
@@ -93,6 +163,9 @@ impl Running {
             Ctx {
                 limits,
                 logs: Vec::new(),
+                stat_calls: 0,
+                stat_entries: 0,
+                stat_deadline: std::time::Instant::now() + MAX_STAT_TIME_PER_CALL,
             },
         );
         store.limiter(|c| &mut c.limits);
@@ -124,6 +197,50 @@ impl Running {
                 },
             )
             .map_err(|e| e.to_string())?;
+        if allow_fs_stats {
+            linker
+                .func_wrap(
+                    "host",
+                    "stat_size",
+                    |mut caller: Caller<'_, Ctx>, ptr: i32, len: i32| -> i64 {
+                        if len <= 0 || len as usize > MAX_STAT_PATH_BYTES {
+                            return -1;
+                        }
+                        let (mut left, deadline) = {
+                            let ctx = caller.data_mut();
+                            if ctx.stat_calls >= MAX_STAT_CALLS_PER_CALL
+                                || ctx.stat_entries >= MAX_STAT_ENTRIES_PER_CALL
+                                || std::time::Instant::now() >= ctx.stat_deadline
+                            {
+                                return -1;
+                            }
+                            ctx.stat_calls += 1;
+                            (
+                                MAX_STAT_ENTRIES_PER_CALL - ctx.stat_entries,
+                                ctx.stat_deadline,
+                            )
+                        };
+                        let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory())
+                        else {
+                            return -1;
+                        };
+                        let (start, len) = (ptr as u32 as usize, len as usize);
+                        let Some(bytes) = mem.data(&caller).get(start..start.saturating_add(len))
+                        else {
+                            return -1;
+                        };
+                        let Ok(path_str) = std::str::from_utf8(bytes) else {
+                            return -1;
+                        };
+                        let out = stat_size_bounded(Path::new(path_str), &mut left, deadline)
+                            .map(|s| s.min(i64::MAX as u64) as i64)
+                            .unwrap_or(-1);
+                        caller.data_mut().stat_entries = MAX_STAT_ENTRIES_PER_CALL - left;
+                        out
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
         let instance = linker
             .instantiate(&mut store, module)
             .map_err(|e| format!("cannot start: {}", e.root_cause()))?;
@@ -152,6 +269,10 @@ impl Running {
     }
 
     fn refuel(&mut self) -> Result<(), String> {
+        let ctx = self.store.data_mut();
+        ctx.stat_calls = 0;
+        ctx.stat_entries = 0;
+        ctx.stat_deadline = std::time::Instant::now() + MAX_STAT_TIME_PER_CALL;
         self.store
             .set_fuel(FUEL_PER_CALL)
             .map_err(|e| e.to_string())
@@ -167,11 +288,12 @@ impl Running {
             .map_err(|_| "the plugin exports no `on_command(i32, i32) -> i64`".to_string())?;
         let packed = f.call(&mut self.store, (ptr, len)).map_err(why)?;
         let reply = self.take(packed)?;
-        let reply: Reply = if reply.trim().is_empty() {
+        let mut reply: Reply = if reply.trim().is_empty() {
             Reply::default()
         } else {
             serde_json::from_str(&reply).map_err(|e| format!("bad reply from the plugin: {e}"))?
         };
+        reply.actions.truncate(MAX_ACTIONS_PER_CALL);
         Ok((
             reply.actions,
             std::mem::take(&mut self.store.data_mut().logs),

@@ -6,18 +6,24 @@
 //! Both directions write to a temporary name and rename on success, so a cancelled or failed
 //! job leaves nothing behind.
 
+mod rar;
+
 use jiff::civil::DateTime as Civil;
 use jiff::tz::TimeZone;
+use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 use trailmix_core::ops::{OpError, Progress, unique_path};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime as ZipTime, ZipArchive, ZipWriter};
 
 const BUF: usize = 256 * 1024;
+const EXTRACT_BUF: usize = 512 * 1024;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
 fn io_err<T>(path: &Path, r: io::Result<T>) -> Result<T, OpError> {
     r.map_err(|source| OpError::Io {
@@ -69,6 +75,15 @@ pub fn extraction_dir(zip: &Path, parent: &Path) -> PathBuf {
 pub fn is_zip(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+}
+
+pub fn is_rar(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("rar"))
+}
+
+pub fn is_archive(path: &Path) -> bool {
+    is_zip(path) || is_rar(path)
 }
 
 // ---- time conversion (zip stores local civil time without a zone)
@@ -273,13 +288,16 @@ fn add_tree(
 
 // ---------------------------------------------------------------- extract
 
-/// Extracts `zip_path` into the new folder `dest` (which must not exist).
+/// Extracts `archive_path` (`.zip` or `.rar`) into the new folder `dest` (which must not exist).
 pub fn extract(
     zip_path: &Path,
     dest: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<ExtractReport, OpError> {
+    if is_rar(zip_path) {
+        return rar::extract_rar(zip_path, dest, cancel, progress);
+    }
     if dest.exists() {
         return Err(OpError::Invalid(format!(
             "{} already exists",
@@ -287,36 +305,20 @@ pub fn extract(
         )));
     }
     let file = io_err(zip_path, fs::File::open(zip_path))?;
-    let mut archive = zip_err(zip_path, ZipArchive::new(file))?;
-    let total = (0..archive.len())
-        .filter_map(|i| archive.by_index_raw(i).ok().map(|e| e.size()))
-        .sum();
-    let mut pump = Pump {
-        cancel,
-        progress,
-        prog: Progress {
-            bytes_total: total,
-            ..Default::default()
-        },
-    };
-    io_err(dest, fs::create_dir(dest))?;
-    let result = extract_entries(&mut archive, dest, zip_path, &mut pump);
-    if result.is_err() {
-        let _ = fs::remove_dir_all(dest);
-    }
-    result
-}
-
-fn extract_entries(
-    archive: &mut ZipArchive<fs::File>,
-    dest: &Path,
-    zip_path: &Path,
-    pump: &mut Pump,
-) -> Result<ExtractReport, OpError> {
+    let mut archive = zip_err(
+        zip_path,
+        ZipArchive::new(BufReader::with_capacity(BUF, file)),
+    )?;
     let mut report = ExtractReport::default();
+    let mut dirs: HashSet<PathBuf> = HashSet::new();
+    let mut files: Vec<(usize, u64)> = Vec::new();
+    let mut total: u64 = 0;
+
     for i in 0..archive.len() {
-        pump.check()?;
-        let mut entry = zip_err(zip_path, archive.by_index(i))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(OpError::Cancelled);
+        }
+        let entry = zip_err(zip_path, archive.by_index_raw(i))?;
         // `enclosed_name` is None for absolute paths and anything that climbs out with `..`.
         let Some(rel) = entry.enclosed_name() else {
             report.skipped_unsafe += 1;
@@ -328,50 +330,213 @@ fn extract_entries(
         }
         let out = dest.join(&rel);
         if entry.is_dir() {
-            io_err(&out, fs::create_dir_all(&out))?;
+            dirs.insert(out);
             report.dirs += 1;
-            continue;
-        }
-        if let Some(parent) = out.parent() {
-            io_err(parent, fs::create_dir_all(parent))?;
-        }
-        let declared = entry.size();
-        let mut f = io_err(
-            &out,
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&out),
-        )?;
-        let mut buf = vec![0u8; BUF];
-        let mut written: u64 = 0;
-        loop {
-            pump.check()?;
-            let n = io_err(&out, entry.read(&mut buf))?;
-            if n == 0 {
-                break;
+        } else {
+            let sz = entry.size();
+            total = total.saturating_add(sz);
+            if let Some(parent) = out.parent() {
+                dirs.insert(parent.to_path_buf());
             }
-            written += n as u64;
-            if written > declared {
-                return Err(OpError::Invalid(format!(
-                    "`{}` is larger than the archive says it is: refusing to continue",
-                    rel.display()
-                )));
-            }
-            io_err(&out, f.write_all(&buf[..n]))?;
-            pump.advance(n as u64, &out);
+            files.push((i, sz));
         }
-        if let Some(t) = entry.last_modified().and_then(from_zip_time) {
-            let _ = f.set_modified(t);
-        }
-        drop(f);
-        #[cfg(unix)]
-        if let Some(mode) = entry.unix_mode() {
-            use std::os::unix::fs::PermissionsExt;
-            // Permission bits only: setuid, setgid and sticky never come out of an archive.
-            let _ = fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777));
-        }
-        report.files += 1;
     }
+    drop(archive);
+
+    io_err(dest, fs::create_dir(dest))?;
+    let result = extract_entries(zip_path, dest, dirs, files, total, report, cancel, progress);
+    if result.is_err() {
+        let _ = fs::remove_dir_all(dest);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_entries(
+    zip_path: &Path,
+    dest: &Path,
+    dirs: HashSet<PathBuf>,
+    mut files: Vec<(usize, u64)>,
+    total: u64,
+    mut report: ExtractReport,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<ExtractReport, OpError> {
+    for d in dirs {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(OpError::Cancelled);
+        }
+        io_err(&d, fs::create_dir_all(&d))?;
+    }
+
+    // Start the biggest files first so no single large entry dominates the tail.
+    files.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));
+
+    progress(&Progress {
+        bytes_done: 0,
+        bytes_total: total,
+        current: dest.to_path_buf(),
+    });
+
+    if files.is_empty() {
+        return Ok(report);
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8)
+        .min(files.len());
+    let next = AtomicUsize::new(0);
+    let bytes_done = AtomicU64::new(0);
+    let aborted = AtomicBool::new(false);
+    let remaining = AtomicUsize::new(workers);
+    let first_err: Mutex<Option<OpError>> = Mutex::new(None);
+    let current_path: Mutex<PathBuf> = Mutex::new(dest.to_path_buf());
+
+    let record_err = |e: OpError| {
+        aborted.store(true, Ordering::Relaxed);
+        let mut slot = first_err.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(e);
+        }
+    };
+
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            let files = &files;
+            let next = &next;
+            let bytes_done = &bytes_done;
+            let aborted = &aborted;
+            let remaining = &remaining;
+            let current_path = &current_path;
+            let record_err = &record_err;
+            s.spawn(move || {
+                struct Dec<'a>(&'a AtomicUsize);
+                impl Drop for Dec<'_> {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::Release);
+                    }
+                }
+                let _guard = Dec(remaining);
+
+                let file = match io_err(zip_path, fs::File::open(zip_path)) {
+                    Ok(f) => f,
+                    Err(e) => return record_err(e),
+                };
+                let mut local_archive = match zip_err(
+                    zip_path,
+                    ZipArchive::new(BufReader::with_capacity(EXTRACT_BUF, file)),
+                ) {
+                    Ok(a) => a,
+                    Err(e) => return record_err(e),
+                };
+                let mut buf = vec![0u8; EXTRACT_BUF];
+
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        record_err(OpError::Cancelled);
+                        return;
+                    }
+                    if aborted.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    if idx >= files.len() {
+                        return;
+                    }
+                    let entry_index = files[idx].0;
+                    let res = (|| -> Result<(), OpError> {
+                        let mut entry = zip_err(zip_path, local_archive.by_index(entry_index))?;
+                        let Some(rel) = entry.enclosed_name() else {
+                            return Ok(());
+                        };
+                        let out = dest.join(&rel);
+                        let declared = entry.size();
+                        let mut f = io_err(
+                            &out,
+                            fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .open(&out),
+                        )?;
+                        if declared > 0 {
+                            let _ = f.set_len(declared);
+                        }
+                        if let Ok(mut cur) = current_path.try_lock() {
+                            *cur = out.clone();
+                        }
+                        let mut written: u64 = 0;
+                        loop {
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err(OpError::Cancelled);
+                            }
+                            if aborted.load(Ordering::Relaxed) {
+                                return Ok(());
+                            }
+                            let n = io_err(&out, entry.read(&mut buf))?;
+                            if n == 0 {
+                                break;
+                            }
+                            written += n as u64;
+                            if written > declared {
+                                return Err(OpError::Invalid(format!(
+                                    "`{}` is larger than the archive says it is: refusing to continue",
+                                    rel.display()
+                                )));
+                            }
+                            io_err(&out, f.write_all(&buf[..n]))?;
+                            bytes_done.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                        if let Some(t) = entry.last_modified().and_then(from_zip_time) {
+                            let _ = f.set_modified(t);
+                        }
+                        drop(f);
+                        #[cfg(unix)]
+                        if let Some(mode) = entry.unix_mode() {
+                            use std::os::unix::fs::PermissionsExt;
+                            // Permission bits only: setuid, setgid and sticky never come out of an archive.
+                            let _ = fs::set_permissions(
+                                &out,
+                                fs::Permissions::from_mode(mode & 0o777),
+                            );
+                        }
+                        Ok(())
+                    })();
+                    if let Err(e) = res {
+                        record_err(e);
+                        return;
+                    }
+                }
+            });
+        }
+
+        // Report progress solely from the calling thread so `progress` does not need to be `Send`.
+        let mut last_reported = 0u64;
+        while remaining.load(Ordering::Acquire) > 0 {
+            std::thread::sleep(PROGRESS_INTERVAL);
+            let done = bytes_done.load(Ordering::Relaxed);
+            if done > last_reported {
+                last_reported = done;
+                let cur = current_path.lock().unwrap().clone();
+                progress(&Progress {
+                    bytes_done: done,
+                    bytes_total: total,
+                    current: cur,
+                });
+            }
+        }
+    });
+
+    if let Some(e) = first_err.into_inner().unwrap() {
+        return Err(e);
+    }
+
+    progress(&Progress {
+        bytes_done: bytes_done.load(Ordering::Relaxed),
+        bytes_total: total,
+        current: dest.to_path_buf(),
+    });
+    report.files = files.len();
     Ok(report)
 }

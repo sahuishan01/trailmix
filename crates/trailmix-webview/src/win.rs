@@ -22,12 +22,19 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DownloadStartingEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
-    TrySuspendCompletedHandler, take_pwstr,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, TrySuspendCompletedHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::core::{HSTRING, Interface, PCWSTR};
+
+/// Releases the cached shared WebView2 environment when all browser tabs are closed.
+pub fn release_environment() {
+    SHARED_ENV.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
 
 /// Returns Win32 keyboard focus to the host window when the user clicks back on Trailmix UI.
 pub fn focus_owner(hwnd: usize) {
@@ -188,7 +195,9 @@ impl WebView2Adapter {
                 &mut perm_token,
             );
 
-            if let Ok(wv4) = webview.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4>() {
+            if let Ok(wv4) =
+                webview.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4>()
+            {
                 let mut dl_token: i64 = 0;
                 let _ = wv4.add_DownloadStarting(
                     &DownloadStartingEventHandler::create(Box::new(|_sender, args| {
@@ -401,14 +410,11 @@ impl NativeWebView for WebView2Adapter {
                     let _ = ctrl.SetIsVisible(false);
                 }
             }
-            if !audio
-                && let Some(wv) = com.webview.as_ref()
-            {
+            if !audio && let Some(wv) = com.webview.as_ref() {
                 if let Ok(wv19) = wv.cast::<ICoreWebView2_19>() {
                     unsafe {
-                        let _ = wv19.SetMemoryUsageTargetLevel(
-                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-                        );
+                        let _ = wv19
+                            .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
                     }
                 }
                 if let Ok(wv3) = wv.cast::<ICoreWebView2_3>() {
@@ -429,13 +435,12 @@ impl NativeWebView for WebView2Adapter {
     fn resume(&mut self) -> Result<(), String> {
         self.suspended = false;
         if let Some(com) = self.com.as_ref() {
-            if let Some(wv) = com.webview.as_ref() {
-                if let Ok(wv19) = wv.cast::<ICoreWebView2_19>() {
-                    unsafe {
-                        let _ = wv19.SetMemoryUsageTargetLevel(
-                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-                        );
-                    }
+            if let Some(wv) = com.webview.as_ref()
+                && let Ok(wv19) = wv.cast::<ICoreWebView2_19>()
+            {
+                unsafe {
+                    let _ = wv19
+                        .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
                 }
             }
             if let Some(ctrl) = com.controller.as_ref() {
@@ -457,15 +462,15 @@ impl NativeWebView for WebView2Adapter {
 
     fn set_memory_target(&mut self, target: MemoryTarget) -> Result<(), String> {
         self.memory_target = target;
-        if let Some(wv) = self.com.as_ref().and_then(|c| c.webview.as_ref()) {
-            if let Ok(wv19) = wv.cast::<ICoreWebView2_19>() {
-                let level = match target {
-                    MemoryTarget::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-                    MemoryTarget::Low => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-                };
-                unsafe {
-                    let _ = wv19.SetMemoryUsageTargetLevel(level);
-                }
+        if let Some(wv) = self.com.as_ref().and_then(|c| c.webview.as_ref())
+            && let Ok(wv19) = wv.cast::<ICoreWebView2_19>()
+        {
+            let level = match target {
+                MemoryTarget::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                MemoryTarget::Low => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            };
+            unsafe {
+                let _ = wv19.SetMemoryUsageTargetLevel(level);
             }
         }
         Ok(())
@@ -521,9 +526,7 @@ impl NativeWebView for WebView2Adapter {
             ),
             None => String::new(),
         };
-        let js = format!(
-            "setTimeout(function(){{window.scrollTo(0,{scroll_y});}},400);{video_js}"
-        );
+        let js = format!("setTimeout(function(){{window.scrollTo(0,{scroll_y});}},400);{video_js}");
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let wv_cb = wv.clone();
         let mut token: i64 = 0;
@@ -542,11 +545,11 @@ impl NativeWebView for WebView2Adapter {
     }
 
     fn destroy(&mut self) {
-        if let Some(com) = self.com.take() {
-            if let Some(ctrl) = com.controller {
-                unsafe {
-                    let _ = ctrl.Close();
-                }
+        if let Some(com) = self.com.take()
+            && let Some(ctrl) = com.controller
+        {
+            unsafe {
+                let _ = ctrl.Close();
             }
         }
         self.parent_hwnd = 0;

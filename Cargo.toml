@@ -12,6 +12,15 @@ version = "0.0.2"
 [profile.dev]
 debug = "line-tables-only"
 
+[profile.dev.package.trailmix-archive]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

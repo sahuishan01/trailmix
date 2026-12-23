@@ -141,9 +141,11 @@ impl Sampler {
     }
 }
 
+type ProcEntry = (u32, u8, String, u64, f32);
+
 /// Returns `((pid, depth, exe_name, cpu_100ns, private_mb)[], total_private_mb)`.
 #[cfg(windows)]
-fn proc_tree_stats() -> (Vec<(u32, u8, String, u64, f32)>, f32) {
+fn proc_tree_stats() -> (Vec<ProcEntry>, f32) {
     use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -239,12 +241,17 @@ fn proc_tree_stats() -> (Vec<(u32, u8, String, u64, f32)>, f32) {
     let mut out = Vec::with_capacity(tree.len());
     let mut total_mb = 0.0f32;
     for (pid, depth) in tree {
-        let name = names
-            .remove(&pid)
-            .unwrap_or_else(|| if pid == self_pid { "trailmix.exe".into() } else { "child".into() });
+        let name = names.remove(&pid).unwrap_or_else(|| {
+            if pid == self_pid {
+                "trailmix.exe".into()
+            } else {
+                "child".into()
+            }
+        });
         let (cpu, mem) = if pid == self_pid {
             read_handle(unsafe { GetCurrentProcess() })
-        } else if let Ok(h) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        } else if let Ok(h) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        {
             let v = read_handle(h);
             unsafe {
                 let _ = CloseHandle(h);
@@ -280,12 +287,15 @@ fn current_gpu_mb() -> Option<f32> {
 }
 
 #[cfg(not(windows))]
-fn proc_tree_stats() -> (Vec<(u32, u8, String, u64, f32)>, f32) {
+fn proc_tree_stats() -> (Vec<ProcEntry>, f32) {
     let mut mem_mb = 0.0;
     #[cfg(target_os = "linux")]
     {
         if let Ok(s) = std::fs::read_to_string("/proc/self/statm")
-            && let Some(rss_pages) = s.split_whitespace().nth(1).and_then(|p| p.parse::<u64>().ok())
+            && let Some(rss_pages) = s
+                .split_whitespace()
+                .nth(1)
+                .and_then(|p| p.parse::<u64>().ok())
         {
             mem_mb = (rss_pages * 4096) as f32 / (1024.0 * 1024.0);
         }
@@ -304,19 +314,25 @@ fn current_gpu_mb() -> Option<f32> {
 #[cfg(windows)]
 pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
     use std::cell::RefCell;
-    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         BeginPaint, CreateFontW, CreateSolidBrush, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
         DeleteObject, DrawTextW, EndPaint, FONT_CHARSET, FONT_CLIP_PRECISION,
         FONT_OUTPUT_PRECISION, FONT_QUALITY, FillRect, FrameRect, InvalidateRect, PAINTSTRUCT,
         ScreenToClient, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
     };
+    use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, GetClientRect, GetWindowRect,
-        HTCAPTION, HTCLIENT, KillTimer, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer,
-        SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOVING, WM_NCHITTEST, WM_PAINT,
-        WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        CHILDID_SELF, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
+        EVENT_OBJECT_LOCATIONCHANGE, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IsIconic,
+        KillTimer, LWA_ALPHA, OBJID_WINDOW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer,
+        SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOVING,
+        WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::{PCWSTR, w};
 
@@ -328,6 +344,9 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
     struct HudState {
         hwnd: isize,
         owner_hwnd: isize,
+        offset_x: i32,
+        offset_y: i32,
+        hook: isize,
         class_registered: bool,
         expanded: bool,
         text: String,
@@ -341,6 +360,9 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
             RefCell::new(HudState {
                 hwnd: 0,
                 owner_hwnd: 0,
+                offset_x: 0,
+                offset_y: 0,
+                hook: 0,
                 class_registered: false,
                 expanded: false,
                 text: String::new(),
@@ -355,6 +377,70 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
                 sampler: None,
             })
         };
+    }
+
+    fn sync_hud_pos(hud_hwnd: HWND) {
+        let (owner, offset_x, offset_y) = HUD.with(|cell| {
+            let st = cell.borrow();
+            (st.owner_hwnd, st.offset_x, st.offset_y)
+        });
+        if owner == 0 {
+            return;
+        }
+        let owner_h = HWND(owner as _);
+        if unsafe { IsIconic(owner_h) }.as_bool() {
+            return;
+        }
+        let mut owner_rc = RECT::default();
+        let mut hud_rc = RECT::default();
+        if unsafe { GetWindowRect(owner_h, &mut owner_rc) }.is_err()
+            || unsafe { GetWindowRect(hud_hwnd, &mut hud_rc) }.is_err()
+        {
+            return;
+        }
+        let w = hud_rc.right - hud_rc.left;
+        let h = hud_rc.bottom - hud_rc.top;
+        let margin = 8;
+        let min_x = owner_rc.left + margin;
+        let min_y = owner_rc.top + margin;
+        let max_x = (owner_rc.right - margin - w).max(min_x);
+        let max_y = (owner_rc.bottom - margin - h).max(min_y);
+        let new_x = (owner_rc.left + offset_x).clamp(min_x, max_x);
+        let new_y = (owner_rc.top + offset_y).clamp(min_y, max_y);
+        if new_x != hud_rc.left || new_y != hud_rc.top {
+            unsafe {
+                let _ = SetWindowPos(
+                    hud_hwnd,
+                    None,
+                    new_x,
+                    new_y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    unsafe extern "system" fn owner_location_hook(
+        _hook: HWINEVENTHOOK,
+        _event: u32,
+        hwnd: HWND,
+        id_object: i32,
+        id_child: i32,
+        _event_thread: u32,
+        _event_time: u32,
+    ) {
+        if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
+            return;
+        }
+        let (owner, hud) = HUD.with(|cell| {
+            let st = cell.borrow();
+            (st.owner_hwnd, st.hwnd)
+        });
+        if owner != 0 && hud != 0 && hwnd.0 as isize == owner {
+            sync_hud_pos(HWND(hud as _));
+        }
     }
 
     fn refresh_hud(hwnd: HWND) {
@@ -382,6 +468,7 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
                 h_px,
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            sync_hud_pos(hwnd);
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
     }
@@ -425,6 +512,11 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
                         rc.top = rc.top.clamp(min_y, max_y);
                         rc.right = rc.left + w;
                         rc.bottom = rc.top + h;
+                        HUD.with(|cell| {
+                            let mut st = cell.borrow_mut();
+                            st.offset_x = rc.left - owner_rc.left;
+                            st.offset_y = rc.top - owner_rc.top;
+                        });
                     }
                 }
                 LRESULT(1)
@@ -502,9 +594,8 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
                         right: rc.right - 4,
                         bottom: HDR_H,
                     };
-                    let mut arrow: Vec<u16> = (if expanded { "▴" } else { "▾" })
-                        .encode_utf16()
-                        .collect();
+                    let mut arrow: Vec<u16> =
+                        (if expanded { "▴" } else { "▾" }).encode_utf16().collect();
                     let _ = DrawTextW(
                         hdc,
                         &mut arrow,
@@ -557,6 +648,12 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
         st.cfg = cfg;
         st.owner_hwnd = owner_hwnd;
         if !visible {
+            if st.hook != 0 {
+                unsafe {
+                    let _ = UnhookWinEvent(HWINEVENTHOOK(st.hook as _));
+                }
+                st.hook = 0;
+            }
             if st.hwnd != 0 {
                 let h = HWND(st.hwnd as _);
                 unsafe {
@@ -585,7 +682,11 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
         if st.hwnd == 0 {
             let mut owner_rc = RECT::default();
             let (x, y) = if unsafe { GetWindowRect(HWND(owner_hwnd as _), &mut owner_rc) }.is_ok() {
-                (owner_rc.right - 300 - 18, owner_rc.bottom - HDR_H - 40)
+                let x = owner_rc.right - 300 - 18;
+                let y = owner_rc.bottom - HDR_H - 40;
+                st.offset_x = x - owner_rc.left;
+                st.offset_y = y - owner_rc.top;
+                (x, y)
             } else {
                 (100, 100)
             };
@@ -610,6 +711,22 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
                     let _ = SetLayeredWindowAttributes(h, COLORREF(0), 238, LWA_ALPHA);
                 }
                 st.hwnd = h.0 as isize;
+            }
+        }
+        if st.hwnd != 0 && st.hook == 0 {
+            let hook = unsafe {
+                SetWinEventHook(
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    None,
+                    Some(owner_location_hook),
+                    GetCurrentProcessId(),
+                    GetCurrentThreadId(),
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+            if !hook.is_invalid() {
+                st.hook = hook.0 as isize;
             }
         }
         (st.hwnd != 0).then_some(HWND(st.hwnd as _))

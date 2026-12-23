@@ -313,3 +313,58 @@ fn archiving_a_missing_file_fails_cleanly() {
     assert!(r.is_err());
     assert!(!d.join("m.zip").exists() && !d.join(".m.zip.partial").exists());
 }
+
+#[test]
+fn parallel_extraction_preserves_many_files_and_monotonic_progress() {
+    let d = scratch("parallel");
+    let src = d.join("src");
+    let mut expected = Vec::new();
+    for i in 0..24usize {
+        let rel = format!("dir_{}/file_{i:02}.bin", i % 4);
+        let len = (i + 1) * 4096;
+        let data = vec![(i as u8).wrapping_mul(37).wrapping_add(11); len];
+        let p = src.join(&rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, &data).unwrap();
+        expected.push((rel, data));
+    }
+
+    let zip_path = d.join("many.zip");
+    compress(
+        std::slice::from_ref(&src),
+        &zip_path,
+        &no_cancel(),
+        &mut |_| {},
+    )
+    .unwrap();
+
+    let out = d.join("out");
+    let mut last = 0u64;
+    let mut total = 0u64;
+    let mut ticks = 0usize;
+    let report = extract(&zip_path, &out, &no_cancel(), &mut |p| {
+        ticks += 1;
+        assert!(
+            p.bytes_done >= last,
+            "progress went backwards: {} < {last}",
+            p.bytes_done
+        );
+        assert!(
+            p.bytes_done <= p.bytes_total,
+            "progress exceeded total: {} > {}",
+            p.bytes_done,
+            p.bytes_total
+        );
+        last = p.bytes_done;
+        total = p.bytes_total;
+    })
+    .unwrap();
+
+    assert_eq!(report.files, 24);
+    assert!(ticks >= 2, "expected initial and final progress updates");
+    assert_eq!(last, total);
+    for (rel, data) in expected {
+        let got = fs::read(out.join("src").join(&rel)).unwrap();
+        assert_eq!(got, data, "mismatch for {rel}");
+    }
+}

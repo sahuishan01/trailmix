@@ -97,7 +97,7 @@ impl App {
         self.dispatch(Command::NewTab);
         self.dispatch(Command::Navigate(dir));
         self.info = Some(format!(
-            "Browsing a copy of {}. Changes here are not saved into the zip; use Extract to keep files.",
+            "Browsing a copy of {}. Changes here are not saved into the archive; use Extract to keep files.",
             zip.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
