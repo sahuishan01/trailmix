@@ -113,6 +113,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::preview::quick_look(s, cx, window))
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
+        .child(crate::overlays::disk_analyzer(s, window))
         .child(crate::plugininstall::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
         .child(crate::overlays::perf_hud(s, window))
@@ -688,6 +689,31 @@ fn sort_arrow(s: &App, passive: bool, key: SortKey) -> &'static str {
     }
 }
 
+fn col_resize_handle(s: &App, passive: bool, id: String, default_w: f32) -> El {
+    let k = &s.theme.tokens;
+    let id_drag = id.clone();
+    el().key(pk(s, passive, &format!("resize-col-{id}")))
+        .role("separator")
+        .label("Resize column")
+        .w(6.0)
+        .h_full()
+        .cursor(Cursor::ResizeColumn)
+        .center()
+        .on_drag(
+            move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| match d.phase {
+                rune::Phase::Down => d.data = s.col_width(&id_drag, default_w),
+                rune::Phase::Move => {
+                    s.set_col_width(id_drag.clone(), (d.data - d.dx).clamp(56.0, 420.0));
+                }
+                rune::Phase::Up => {
+                    s.set_col_width(id_drag.clone(), (d.data - d.dx).clamp(56.0, 420.0));
+                    s.save_settings();
+                }
+            },
+        )
+        .child(el().w(1.0).h(14.0).fill(c(&k.border_subtle)))
+}
+
 fn header(s: &App, passive: bool) -> El {
     if s.grid_for(tab_for(s, passive).path()) {
         return el();
@@ -718,7 +744,11 @@ fn header(s: &App, passive: bool) -> El {
             e
         };
         match w {
-            Some(w) => e.w(w),
+            Some(default_w) => row()
+                .w(s.col_width(key, default_w))
+                .h_full()
+                .child(col_resize_handle(s, passive, key.to_string(), default_w))
+                .child(e.grow(1.0).min_w(0.0)),
             None => e.grow(1.0),
         }
     };
@@ -732,16 +762,22 @@ fn header(s: &App, passive: bool) -> El {
         .children(s.shown_plugin_columns().into_iter().map(|col| {
             let e = el()
                 .key(pk(s, passive, &format!("col-{}", col.id)))
-                .w(col.width)
+                .grow(1.0)
+                .min_w(0.0)
                 .h_full()
-                .px(8.0)
+                .px(6.0)
                 .items_center()
                 .child(
                     text(col.title.clone())
                         .font(type_::LABEL)
                         .color(c(&k.text_secondary)),
                 );
-            if col.right { e.justify_end() } else { e }
+            let e = if col.right { e.justify_end() } else { e };
+            row()
+                .w(s.col_width(&col.id, col.width))
+                .h_full()
+                .child(col_resize_handle(s, passive, col.id.clone(), col.width))
+                .child(e)
         }))
         .child(cell("size", "Size", SortKey::Size, Some(SIZE_W), true))
         .child(cell(
@@ -988,7 +1024,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
         )
         .children(s.shown_plugin_columns().into_iter().map(|col| {
             let cell = el()
-                .w(col.width)
+                .w(s.col_width(&col.id, col.width))
                 .h_full()
                 .px(8.0)
                 .items_center()
@@ -1000,7 +1036,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
             if col.right { cell.justify_end() } else { cell }
         }))
         .child(
-            el().w(SIZE_W)
+            el().w(s.col_width("size", SIZE_W))
                 .h_full()
                 .pr(SIZE_GAP)
                 .items_center()
@@ -1008,7 +1044,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 .child(crate::ui::mono(size, c(&k.text_secondary), 12.0)),
         )
         .child(
-            el().w(DATE_W)
+            el().w(s.col_width("modified", DATE_W))
                 .h_full()
                 .px(8.0)
                 .items_center()

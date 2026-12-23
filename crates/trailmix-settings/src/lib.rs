@@ -82,6 +82,9 @@ pub struct Settings {
     pub disabled_plugins: Vec<String>,
     /// Plugin columns (ids like `size-tools.ratio`) the user turned on in the file list.
     pub shown_columns: Vec<String>,
+    /// Resized column widths in points (`"size"`, `"modified"`, or plugin column id).
+    #[serde(default)]
+    pub column_widths: BTreeMap<String, f32>,
     /// Shortcut changes: command id -> chords (replaces that command's defaults; empty = none).
     pub keybindings: BTreeMap<String, Vec<String>>,
 }
@@ -123,6 +126,7 @@ impl Default for Settings {
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),
             shown_columns: Vec::new(),
+            column_widths: BTreeMap::new(),
             keybindings: BTreeMap::new(),
         }
     }

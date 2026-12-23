@@ -245,21 +245,10 @@ pub extern "C" fn on_command(ptr: i32, len: i32) -> i64 {
     match field(req, "command") {
         Some(b"disk-analyzer.analyze_folder") => {
             let cwd = field(req, "cwd").unwrap_or(b"");
-            let size = stat_raw(cwd);
             let mut o = Out { at: 0 };
-            if size >= 0 {
-                o.put(b"{\"actions\":[{\"type\":\"notify\",\"text\":\"Disk Analyzer: ");
-                o.put_size(size as u64);
-                o.put(b" in ");
-                o.put(cwd);
-                o.put(b"\"}]}");
-            } else {
-                o.put(
-                    b"{\"actions\":[{\"type\":\"notify\",\"text\":\"Disk Analyzer: could not measure ",
-                );
-                o.put(cwd);
-                o.put(b"\"}]}");
-            }
+            o.put(b"{\"actions\":[{\"type\":\"open_disk_analyzer\",\"path\":\"");
+            o.put(cwd);
+            o.put(b"\"}]}");
             o.finish()
         }
         Some(b"disk-analyzer.analyze_selection") => {

@@ -1,3 +1,7 @@
+## Build 29 — Resizable columns and dedicated Disk & Space Analyzer UI
+- **Resizable list columns.** Drag the divider on the left edge of **Size**, **Modified**, or any plugin column to resize it; widths are saved automatically.
+- **Dedicated Disk & Space Analyzer UI.** Running `Disk Analyzer: analyze current folder` (`Mod+Alt+D`) now opens a full analyzer modal with a proportional stacked space bar, expandable folder tree, inline share bars, drill-down (`↑ Up` or click a folder), rescan, and quick-open buttons.
+
 ## Build 28 — Disk & Space Analyzer plugin and fs_stats API
 - **New `fs_stats` plugin permission.** Plugins can now declare `fs_stats` to query file and folder byte sizes via `host.stat_size` (bounded walk, skips symlinks, never exposes file contents).
 - **Disk & Space Analyzer plugin (`plugins/disk-analyzer`).** Analyzes the current folder (`Mod+Alt+D`), sums selected items, and populates a **Space Share** column with percentage share and formatted size.

@@ -1343,3 +1343,303 @@ pub fn perf_hud(s: &App, window: (f32, f32)) -> El {
         crate::glass::float(s, panel, 8.0, w)
     }
 }
+
+/// Dedicated modal UI for the Disk & Space Analyzer: stacked proportional bar, drill-down,
+/// rescan, and expandable folder tree.
+pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
+    if !s.disk_analyzer.open {
+        return el().key("disk-analyzer-off");
+    }
+    let k = &s.theme.tokens;
+    let w = (window.0 * 0.84).clamp(520.0, 980.0);
+    let h = (window.1 * 0.82).clamp(380.0, 720.0);
+    let root_path = s.disk_analyzer.root.clone();
+    let parent_path = root_path.parent().map(|p| p.to_path_buf());
+    let root_rescan = root_path.clone();
+    let root_open = root_path.clone();
+
+    let bar_palette = [
+        rune::Color::p3(0.31, 0.55, 1.00),
+        rune::Color::p3(0.20, 0.78, 0.54),
+        rune::Color::p3(0.96, 0.65, 0.14),
+        rune::Color::p3(0.91, 0.39, 0.32),
+        rune::Color::p3(0.61, 0.45, 1.00),
+        rune::Color::p3(0.18, 0.77, 0.71),
+        rune::Color::p3(1.00, 0.49, 0.71),
+        rune::Color::p3(0.55, 0.60, 0.68),
+    ];
+
+    let mut header = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text("Disk & Space Analyzer")
+                        .font(type_::TITLE)
+                        .color(c(&k.text_primary)),
+                )
+                .child(
+                    text(root_path.display().to_string())
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted)),
+                ),
+        );
+    if let Some(pp) = parent_path {
+        header = header.child(
+            el().key("da-up")
+                .role("button")
+                .label("Analyze parent folder")
+                .px(10.0)
+                .py(5.0)
+                .radius(6.0)
+                .border(1.0, c(&k.border_subtle))
+                .hover_fill(c(&k.row_hover))
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut App| s.open_disk_analyzer(pp.clone()))
+                .child(text("↑ Up").font(type_::LABEL).color(c(&k.text_primary))),
+        );
+    }
+    header = header
+        .child(
+            el().key("da-rescan")
+                .role("button")
+                .label("Rescan folder")
+                .px(10.0)
+                .py(5.0)
+                .radius(6.0)
+                .border(1.0, c(&k.border_subtle))
+                .hover_fill(c(&k.row_hover))
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut App| s.open_disk_analyzer(root_rescan.clone()))
+                .child(text("Rescan").font(type_::LABEL).color(c(&k.text_primary))),
+        )
+        .child(
+            el().key("da-open")
+                .role("button")
+                .label("Open folder in Trailmix")
+                .px(10.0)
+                .py(5.0)
+                .radius(6.0)
+                .fill(c(&k.accent))
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut App| {
+                    s.close_disk_analyzer();
+                    s.dispatch(trailmix_explorer::Command::Navigate(root_open.clone()));
+                })
+                .child(text("Open").font(type_::LABEL).color(c(&k.accent_text))),
+        )
+        .child(
+            el().key("da-close")
+                .role("button")
+                .label("Close disk analyzer")
+                .size(28.0, 28.0)
+                .radius(6.0)
+                .center()
+                .hover_fill(c(&k.row_hover))
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut App| s.close_disk_analyzer())
+                .child(text("×").color(c(&k.text_secondary))),
+        );
+
+    let mut content = col().grow(1.0).min_h(0.0).w_full();
+    if s.disk_analyzer.scanning {
+        content = content.child(
+            el().grow(1.0)
+                .w_full()
+                .center()
+                .child(text("Scanning folder…").color(c(&k.text_secondary))),
+        );
+    } else if let Some(tree) = &s.disk_analyzer.tree {
+        let total = tree.size.max(1);
+        let summary_text = if s.disk_analyzer.truncated {
+            format!(
+                "{} total · {} files (scan capped at 100,000 entries)",
+                trailmix_core::fmt::human_size(tree.size),
+                tree.files
+            )
+        } else {
+            format!(
+                "{} total · {} files",
+                trailmix_core::fmt::human_size(tree.size),
+                tree.files
+            )
+        };
+        let mut bar = row().w_full().h(12.0).radius(6.0).fill(c(&k.row_hover));
+        let top_n = tree.children.iter().take(8);
+        let mut bar_sum = 0u64;
+        for (idx, child) in top_n.enumerate() {
+            if child.size == 0 {
+                continue;
+            }
+            bar_sum = bar_sum.saturating_add(child.size);
+            let frac = (child.size as f32 / total as f32).max(0.005);
+            bar = bar.child(
+                el().grow(frac)
+                    .h_full()
+                    .fill(bar_palette[idx % bar_palette.len()]),
+            );
+        }
+        if tree.size > bar_sum {
+            let rem = ((tree.size - bar_sum) as f32 / total as f32).max(0.005);
+            bar = bar.child(el().grow(rem).h_full().fill(c(&k.border_subtle)));
+        }
+        content = content.child(
+            col()
+                .w_full()
+                .px(16.0)
+                .py(10.0)
+                .gap(8.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+                .child(
+                    text(summary_text)
+                        .font(type_::LABEL)
+                        .color(c(&k.text_secondary)),
+                )
+                .child(bar),
+        );
+
+        let mut rows: Vec<(usize, &crate::diskanalyzer::DiskNode)> = Vec::new();
+        fn flatten<'a>(
+            node: &'a crate::diskanalyzer::DiskNode,
+            depth: usize,
+            expanded: &std::collections::HashSet<std::path::PathBuf>,
+            out: &mut Vec<(usize, &'a crate::diskanalyzer::DiskNode)>,
+        ) {
+            if out.len() >= 500 {
+                return;
+            }
+            out.push((depth, node));
+            if node.is_dir && expanded.contains(&node.path) {
+                for ch in &node.children {
+                    flatten(ch, depth + 1, expanded, out);
+                    if out.len() >= 500 {
+                        return;
+                    }
+                }
+            }
+        }
+        flatten(tree, 0, &s.disk_analyzer.expanded, &mut rows);
+
+        let mut list = col().w_full().py(4.0).px(8.0).gap(2.0);
+        for (idx, (depth, node)) in rows.into_iter().enumerate() {
+            let is_dir = node.is_dir;
+            let is_exp = s.disk_analyzer.expanded.contains(&node.path);
+            let frac = (node.size as f32 / total as f32).clamp(0.0, 1.0);
+            let pct = (node.size as f64 * 100.0) / total as f64;
+            let p_toggle = node.path.clone();
+            let p_focus = node.path.clone();
+            let p_open = node.path.clone();
+            let bar_col = bar_palette[idx % bar_palette.len()];
+            let chevron = if is_dir {
+                el().key(format!("da-tog-{idx}"))
+                    .role("button")
+                    .label(if is_exp { "Collapse" } else { "Expand" })
+                    .size(18.0, 18.0)
+                    .center()
+                    .radius(4.0)
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.toggle_disk_node(p_toggle.clone()))
+                    .child(text(if is_exp { "▾" } else { "▸" }).color(c(&k.text_secondary)))
+            } else {
+                el().size(18.0, 18.0)
+                    .center()
+                    .child(text("·").color(c(&k.text_muted)))
+            };
+            let name_el = if is_dir {
+                el().grow(1.0)
+                    .min_w(0.0)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.open_disk_analyzer(p_focus.clone()))
+                    .child(text(node.name.clone()).color(c(&k.text_primary)))
+            } else {
+                el().grow(1.0)
+                    .min_w(0.0)
+                    .child(text(node.name.clone()).color(c(&k.text_secondary)))
+            };
+            let mut r = row()
+                .key(format!("da-row-{idx}"))
+                .w_full()
+                .h(28.0)
+                .pl(8.0 + (depth as f32) * 18.0)
+                .pr(8.0)
+                .gap(8.0)
+                .radius(5.0)
+                .items_center()
+                .hover_fill(c(&k.row_hover))
+                .child(chevron)
+                .child(name_el)
+                .child(
+                    row()
+                        .w(110.0)
+                        .h(6.0)
+                        .radius(3.0)
+                        .fill(c(&k.row_hover))
+                        .child(el().grow(frac.max(0.001)).h_full().fill(bar_col))
+                        .child(el().grow((1.0 - frac).max(0.001)).h_full()),
+                )
+                .child(el().w(52.0).justify_end().child(crate::ui::mono(
+                    format!("{pct:.1}%"),
+                    c(&k.text_muted),
+                    11.0,
+                )))
+                .child(el().w(78.0).justify_end().child(crate::ui::mono(
+                    trailmix_core::fmt::human_size(node.size),
+                    c(&k.text_primary),
+                    11.0,
+                )));
+            if is_dir {
+                r = r.child(
+                    el().key(format!("da-go-{idx}"))
+                        .role("button")
+                        .label("Open folder")
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(4.0)
+                        .hover_fill(c(&k.border_subtle))
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut App| {
+                            s.close_disk_analyzer();
+                            s.dispatch(trailmix_explorer::Command::Navigate(p_open.clone()));
+                        })
+                        .child(text("↗").font(type_::LABEL).color(c(&k.text_muted))),
+                );
+            } else {
+                r = r.child(el().w(22.0));
+            }
+            list = list.child(r);
+        }
+        content = content.child(
+            el().grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        );
+    }
+
+    let card = col()
+        .key("disk-analyzer-card")
+        .w(w)
+        .h(h)
+        .radius(12.0)
+        .fill(c(&k.bg_primary))
+        .border(1.0, c(&k.border_subtle))
+        .child(header)
+        .child(content);
+
+    scrim(s, "disk-analyzer-layer", window)
+        .center()
+        .on_press(|s: &mut App| s.close_disk_analyzer())
+        .child(card)
+}

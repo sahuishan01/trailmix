@@ -9,6 +9,7 @@ mod archive;
 mod bulk;
 mod commands;
 mod connect;
+mod diskanalyzer;
 mod dupes;
 mod find;
 mod folder_view;

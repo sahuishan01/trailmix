@@ -616,7 +616,9 @@ fn disk_analyzer_uses_fs_stats_and_refuses_without_permission() {
     .unwrap();
     match next(&rx) {
         Event::Actions { actions, .. } => match &actions[..] {
-            [Action::Notify { text }] => assert!(text.contains("3.9 KiB"), "got: {text}"),
+            [Action::OpenDiskAnalyzer { path }] => {
+                assert_eq!(path, &data.display().to_string());
+            }
             other => panic!("unexpected actions: {other:?}"),
         },
         e => panic!("{e:?}"),

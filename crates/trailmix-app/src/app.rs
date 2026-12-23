@@ -68,6 +68,11 @@ pub enum Msg {
         path: PathBuf,
         size: Option<u64>,
     },
+    DiskScanDone {
+        root: PathBuf,
+        tree: crate::diskanalyzer::DiskNode,
+        truncated: bool,
+    },
     DupesProgress {
         token: u64,
         p: trailmix_core::dupes::Progress,
@@ -270,6 +275,7 @@ pub struct App {
     pub(crate) dupes_token: u64,
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
+    pub disk_analyzer: crate::diskanalyzer::DiskAnalyzerState,
     pub tags: trailmix_settings::tags::Tags,
     /// When the next periodic update check is due (app clock, seconds).
     pub next_update_check: Option<f64>,
@@ -519,6 +525,7 @@ impl App {
             plugin_trigger: Default::default(),
             column_cells: Default::default(),
             column_asked: Default::default(),
+            disk_analyzer: Default::default(),
             plugin_problems: Vec::new(),
             search: None,
             want_focus: None,
@@ -1213,6 +1220,14 @@ impl App {
                     self.on_folder_size(path, size);
                     changed = true;
                 }
+                Msg::DiskScanDone {
+                    root,
+                    tree,
+                    truncated,
+                } => {
+                    self.on_disk_scan_done(root, tree, truncated);
+                    changed = true;
+                }
                 Msg::DupesProgress { token, p } => {
                     self.on_dupes_progress(token, p);
                     changed = true;
@@ -1599,6 +1614,19 @@ impl App {
         }
         self.sync_native_perf_hud();
         self.save_settings();
+    }
+
+    pub fn col_width(&self, id: &str, default: f32) -> f32 {
+        self.settings
+            .column_widths
+            .get(id)
+            .copied()
+            .unwrap_or(default)
+            .clamp(56.0, 420.0)
+    }
+
+    pub fn set_col_width(&mut self, id: String, w: f32) {
+        self.settings.column_widths.insert(id, w.clamp(56.0, 420.0));
     }
 
     pub fn step_perf_interval(&mut self, delta: i32) {

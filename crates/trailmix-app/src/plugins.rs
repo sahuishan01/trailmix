@@ -127,6 +127,7 @@ impl App {
             } => {
                 let mut navigated = false;
                 let mut opened_webview = false;
+                let mut opened_analyzer = false;
                 for a in actions {
                     match &a {
                         Action::Navigate { .. } => {
@@ -140,6 +141,12 @@ impl App {
                                 continue;
                             }
                             opened_webview = true;
+                        }
+                        Action::OpenDiskAnalyzer { .. } => {
+                            if opened_analyzer {
+                                continue;
+                            }
+                            opened_analyzer = true;
                         }
                         _ => {}
                     }
@@ -195,6 +202,17 @@ impl App {
                 self.open_web_tab(&url);
             }
             Action::CloseWebView => self.close_webview(),
+            Action::OpenDiskAnalyzer { path } => {
+                let p = PathBuf::from(path);
+                if p.is_dir() {
+                    self.open_disk_analyzer(p);
+                } else {
+                    self.notice = Some(tidy(&format!(
+                        "A plugin asked to analyze a folder that does not exist: {}",
+                        p.display()
+                    )));
+                }
+            }
         }
     }
 

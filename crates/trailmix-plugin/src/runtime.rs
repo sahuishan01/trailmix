@@ -112,6 +112,10 @@ pub enum Action {
     },
     #[serde(rename = "close_webview")]
     CloseWebView,
+    #[serde(rename = "open_disk_analyzer")]
+    OpenDiskAnalyzer {
+        path: String,
+    },
 }
 
 #[derive(Debug, Default, Deserialize)]
