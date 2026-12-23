@@ -93,6 +93,77 @@ struct Ctx {
     stat_deadline: std::time::Instant,
 }
 
+/// Maximum total declarative UI nodes a plugin may send in a single `OpenUi` action.
+pub const MAX_UI_NODES: usize = 1024;
+/// Maximum nesting depth for declarative plugin UI trees.
+pub const MAX_UI_DEPTH: usize = 16;
+
+/// Declarative UI tree node rendered natively by Trailmix on behalf of a plugin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UiNode {
+    Text {
+        text: String,
+        #[serde(default)]
+        muted: bool,
+        #[serde(default)]
+        mono: bool,
+    },
+    Row {
+        #[serde(default)]
+        gap: u16,
+        #[serde(default)]
+        children: Vec<UiNode>,
+    },
+    Col {
+        #[serde(default)]
+        gap: u16,
+        #[serde(default)]
+        children: Vec<UiNode>,
+    },
+    Button {
+        label: String,
+        action: String,
+        #[serde(default)]
+        primary: bool,
+        #[serde(default)]
+        danger: bool,
+    },
+    Bar {
+        /// 0..=1000 permille fill (0.0% .. 100.0%).
+        permille: u16,
+        #[serde(default)]
+        color_index: u8,
+    },
+    Divider,
+}
+
+impl UiNode {
+    /// Checks that `nodes` stay within `MAX_UI_NODES` and `MAX_UI_DEPTH`.
+    pub fn validate_tree(nodes: &[UiNode]) -> Result<(), String> {
+        fn walk(nodes: &[UiNode], depth: usize, count: &mut usize) -> Result<(), String> {
+            if depth > MAX_UI_DEPTH {
+                return Err(format!("plugin UI exceeds max depth ({MAX_UI_DEPTH})"));
+            }
+            for n in nodes {
+                *count += 1;
+                if *count > MAX_UI_NODES {
+                    return Err(format!("plugin UI exceeds max nodes ({MAX_UI_NODES})"));
+                }
+                match n {
+                    UiNode::Row { children, .. } | UiNode::Col { children, .. } => {
+                        walk(children, depth + 1, count)?;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        let mut count = 0;
+        walk(nodes, 0, &mut count)
+    }
+}
+
 /// What a plugin asks the app to do. The app checks each against the manifest's permissions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -116,6 +187,16 @@ pub enum Action {
     OpenDiskAnalyzer {
         path: String,
     },
+    #[serde(rename = "open_ui")]
+    OpenUi {
+        title: String,
+        #[serde(default)]
+        subtitle: Option<String>,
+        #[serde(default)]
+        body: Vec<UiNode>,
+    },
+    #[serde(rename = "close_ui")]
+    CloseUi,
 }
 
 #[derive(Debug, Default, Deserialize)]

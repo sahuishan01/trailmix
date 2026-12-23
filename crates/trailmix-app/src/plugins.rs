@@ -8,6 +8,16 @@ use trailmix_explorer::Command;
 use trailmix_plugin::{Action, Context, Event, Host};
 
 const MAX_NOTICE_CHARS: usize = 200;
+/// State for a plugin-rendered declarative UI modal (`Action::OpenUi`).
+#[derive(Default)]
+pub struct PluginUiState {
+    pub open: bool,
+    pub plugin_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub body: Vec<trailmix_plugin::UiNode>,
+}
+
 const MAX_COPY_BYTES: usize = 64 * 1024;
 
 /// Plugin text goes in the status bar: one line, bounded, no control characters.
@@ -128,6 +138,7 @@ impl App {
                 let mut navigated = false;
                 let mut opened_webview = false;
                 let mut opened_analyzer = false;
+                let mut opened_ui = false;
                 for a in actions {
                     match &a {
                         Action::Navigate { .. } => {
@@ -148,9 +159,15 @@ impl App {
                             }
                             opened_analyzer = true;
                         }
+                        Action::OpenUi { .. } => {
+                            if opened_ui {
+                                continue;
+                            }
+                            opened_ui = true;
+                        }
                         _ => {}
                     }
-                    self.apply_action(a);
+                    self.apply_action(&plugin, a);
                 }
                 if !denied.is_empty() {
                     self.notice = Some(tidy(&format!(
@@ -177,7 +194,7 @@ impl App {
         }
     }
 
-    fn apply_action(&mut self, a: Action) {
+    fn apply_action(&mut self, plugin_id: &str, a: Action) {
         match a {
             Action::Notify { text } => self.info = Some(tidy(&text)),
             Action::Copy { text } => {
@@ -213,7 +230,40 @@ impl App {
                     )));
                 }
             }
+            Action::OpenUi {
+                title,
+                subtitle,
+                body,
+            } => {
+                if let Err(e) = trailmix_plugin::UiNode::validate_tree(&body) {
+                    self.notice = Some(tidy(&format!("{plugin_id} UI rejected: {e}")));
+                    return;
+                }
+                self.plugin_ui = PluginUiState {
+                    open: true,
+                    plugin_id: plugin_id.to_string(),
+                    title: tidy(&title),
+                    subtitle: subtitle.map(|s| tidy(&s)),
+                    body,
+                };
+            }
+            Action::CloseUi => {
+                self.plugin_ui.open = false;
+            }
         }
+    }
+
+    pub fn close_plugin_ui(&mut self) {
+        self.plugin_ui.open = false;
+    }
+
+    pub fn invoke_plugin_ui_action(&mut self, plugin_id: String, action: String) {
+        let cmd_id = if action.starts_with(&format!("{plugin_id}.")) {
+            action
+        } else {
+            format!("{plugin_id}.{action}")
+        };
+        self.run_plugin_command(&cmd_id);
     }
 
     pub fn set_plugin_enabled(&mut self, id: &str, on: bool) {

@@ -134,6 +134,7 @@ pub fn describe(permission: &str) -> &'static str {
         "columns" => "see the paths of the files in the list, to fill columns",
         "webview" => "open a sandboxed native browser pane",
         "fs_stats" => "read file and folder sizes (no file contents)",
+        "ui" => "render a custom UI modal inside Trailmix",
         _ => "something unknown",
     }
 }

@@ -12,4 +12,4 @@ pub use host::{
     Via,
 };
 pub use manifest::{API_VERSION, Column, Manifest, Permission};
-pub use runtime::{Action, FUEL_PER_CALL, MAX_MEMORY_BYTES};
+pub use runtime::{Action, FUEL_PER_CALL, MAX_MEMORY_BYTES, UiNode};

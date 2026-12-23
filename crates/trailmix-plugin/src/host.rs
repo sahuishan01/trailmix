@@ -543,6 +543,7 @@ fn filter(m: &Manifest, actions: Vec<Action>) -> (Vec<Action>, Vec<String>) {
             Action::Navigate { .. } => (Permission::Navigate, "navigate"),
             Action::OpenWebView { .. } | Action::CloseWebView => (Permission::Webview, "webview"),
             Action::OpenDiskAnalyzer { .. } => (Permission::FsStats, "fs_stats"),
+            Action::OpenUi { .. } | Action::CloseUi => (Permission::Ui, "ui"),
         };
         if m.has(perm) {
             ok.push(a);

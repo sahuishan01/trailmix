@@ -1,3 +1,8 @@
+## Build 32 — Plugin-rendered UI, Disk Analyzer scrolling & update cleanup
+- **Plugin-rendered UI (`ui` permission).** Plugins can now render native interactive modals (`open_ui` / `close_ui` with `Text`, `Row`, `Col`, `Button`, `Bar`, and `Divider` nodes, capped at 1,024 nodes / depth 16) so plugin UIs can evolve independently of Trailmix.
+- **Scrollable Disk Analyzer list.** Fixed scrolling in the Disk & Space Analyzer modal by giving the scroll container a stable key (`da-scroll`) directly on the column.
+- **Auto-clean old update installers.** Downloading a new Trailmix update now automatically removes previous `Trailmix-Setup-*.exe` files from `Temp\trailmix-update`.
+
 ## Build 31 — Live Disk Analyzer scan progress & in-place delete
 - **Live scan updates.** Disk & Space Analyzer now streams live progress while scanning — showing scanned bytes, file/folder counts, and the current folder path in real time.
 - **Delete directly from Disk Analyzer.** Move files or folders to the Trash right from the analyzer (`×` button); only the deleted item's parent chain is updated in the graph without re-scanning.

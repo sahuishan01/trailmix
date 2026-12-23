@@ -1606,7 +1606,17 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
         }
         flatten(graph, focused.id, 0, &s.disk_analyzer.expanded, &mut rows);
 
-        let mut list = col().w_full().py(4.0).px(8.0).gap(2.0);
+        let mut list = col()
+            .key("da-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .py(4.0)
+            .px(8.0)
+            .gap(2.0);
         for (idx, (depth, node_id)) in rows.into_iter().enumerate() {
             let node = graph.node(node_id);
             let is_dir = node.is_dir;
@@ -1714,15 +1724,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
             }
             list = list.child(r);
         }
-        content = content.child(
-            el().grow(1.0)
-                .min_h(0.0)
-                .w_full()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list),
-        );
+        content = content.child(list);
     }
 
     let card = col()
@@ -1739,4 +1741,186 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
         .center()
         .on_press(|s: &mut App| s.close_disk_analyzer())
         .child(card)
+}
+
+/// Declarative UI modal rendered natively on behalf of a plugin (`Action::OpenUi`).
+pub fn plugin_ui(s: &App, window: (f32, f32)) -> El {
+    if !s.plugin_ui.open {
+        return el().key("plugin-ui-off");
+    }
+    let k = &s.theme.tokens;
+    let w = (window.0 * 0.80).clamp(460.0, 920.0);
+    let h = (window.1 * 0.78).clamp(320.0, 680.0);
+    let plugin_id = s.plugin_ui.plugin_id.clone();
+
+    let mut title_col = col().grow(1.0).min_w(0.0).gap(2.0).child(
+        text(s.plugin_ui.title.clone())
+            .font(type_::TITLE)
+            .color(c(&k.text_primary)),
+    );
+    if let Some(sub) = &s.plugin_ui.subtitle {
+        title_col = title_col.child(text(sub.clone()).font(type_::LABEL).color(c(&k.text_muted)));
+    }
+
+    let header = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], c(&k.border_subtle))
+        .child(title_col)
+        .child(
+            el().key("pui-close")
+                .role("button")
+                .label("Close plugin panel")
+                .size(28.0, 28.0)
+                .radius(6.0)
+                .center()
+                .hover_fill(c(&k.row_hover))
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut App| s.close_plugin_ui())
+                .child(text("×").color(c(&k.text_secondary))),
+        );
+
+    let mut body = col()
+        .key("plugin-ui-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0);
+    let mut seq = 0usize;
+    for node in &s.plugin_ui.body {
+        body = body.child(render_plugin_node(node, &plugin_id, k, &mut seq));
+    }
+
+    let card = col()
+        .key("plugin-ui-card")
+        .w(w)
+        .h(h)
+        .radius(12.0)
+        .fill(c(&k.bg_primary))
+        .border(1.0, c(&k.border_subtle))
+        .child(header)
+        .child(body);
+
+    scrim(s, "plugin-ui-layer", window)
+        .center()
+        .on_press(|s: &mut App| s.close_plugin_ui())
+        .child(card)
+}
+
+fn render_plugin_node(
+    node: &trailmix_plugin::UiNode,
+    plugin_id: &str,
+    k: &trailmix_theme::Tokens,
+    seq: &mut usize,
+) -> El {
+    use trailmix_plugin::UiNode;
+    let id = *seq;
+    *seq += 1;
+    let palette = [
+        rune::Color::p3(0.31, 0.55, 1.00),
+        rune::Color::p3(0.20, 0.78, 0.54),
+        rune::Color::p3(0.96, 0.65, 0.14),
+        rune::Color::p3(0.91, 0.39, 0.32),
+        rune::Color::p3(0.61, 0.45, 1.00),
+        rune::Color::p3(0.18, 0.77, 0.71),
+    ];
+    match node {
+        UiNode::Text {
+            text: label,
+            muted,
+            mono,
+        } => {
+            let col_c = if *muted {
+                c(&k.text_muted)
+            } else {
+                c(&k.text_primary)
+            };
+            if *mono {
+                crate::ui::mono(label.clone(), col_c, 11.5)
+            } else {
+                text(label.clone()).color(col_c)
+            }
+        }
+        UiNode::Row { gap, children } => {
+            let mut r = row()
+                .key(format!("pui-r-{id}"))
+                .w_full()
+                .gap((*gap).min(32) as f32)
+                .items_center();
+            for ch in children {
+                r = r.child(render_plugin_node(ch, plugin_id, k, seq));
+            }
+            r
+        }
+        UiNode::Col { gap, children } => {
+            let mut cl = col()
+                .key(format!("pui-c-{id}"))
+                .w_full()
+                .gap((*gap).min(32) as f32);
+            for ch in children {
+                cl = cl.child(render_plugin_node(ch, plugin_id, k, seq));
+            }
+            cl
+        }
+        UiNode::Button {
+            label,
+            action,
+            primary,
+            danger,
+        } => {
+            let pid = plugin_id.to_string();
+            let act = action.clone();
+            let mut btn = el()
+                .key(format!("pui-b-{id}"))
+                .role("button")
+                .px(10.0)
+                .py(5.0)
+                .radius(6.0)
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut App| s.invoke_plugin_ui_action(pid.clone(), act.clone()));
+            let txt_col = if *primary {
+                btn = btn.fill(c(&k.accent));
+                c(&k.accent_text)
+            } else if *danger {
+                btn = btn
+                    .border(1.0, c(&k.border_subtle))
+                    .hover_fill(c(&k.row_hover));
+                rune::Color::p3(0.91, 0.39, 0.32)
+            } else {
+                btn = btn
+                    .border(1.0, c(&k.border_subtle))
+                    .hover_fill(c(&k.row_hover));
+                c(&k.text_primary)
+            };
+            btn.child(text(label.clone()).font(type_::LABEL).color(txt_col))
+        }
+        UiNode::Bar {
+            permille,
+            color_index,
+        } => {
+            let frac = (f32::from((*permille).min(1000)) / 1000.0).clamp(0.0, 1.0);
+            let fill = palette[usize::from(*color_index) % palette.len()];
+            row()
+                .key(format!("pui-bar-{id}"))
+                .grow(1.0)
+                .h(8.0)
+                .radius(4.0)
+                .fill(c(&k.row_hover))
+                .child(el().grow(frac.max(0.001)).h_full().fill(fill))
+                .child(el().grow((1.0 - frac).max(0.001)).h_full())
+        }
+        UiNode::Divider => el()
+            .key(format!("pui-div-{id}"))
+            .w_full()
+            .h(1.0)
+            .fill(c(&k.border_subtle)),
+    }
 }

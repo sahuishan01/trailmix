@@ -27,10 +27,12 @@ pub enum Permission {
     Webview,
     /// Read file and folder sizes (no file contents).
     FsStats,
+    /// Render a declarative custom UI modal inside Trailmix.
+    Ui,
 }
 
 impl Permission {
-    pub const ALL: [(&'static str, Permission); 8] = [
+    pub const ALL: [(&'static str, Permission); 9] = [
         ("notify", Permission::Notify),
         ("clipboard", Permission::Clipboard),
         ("navigate", Permission::Navigate),
@@ -39,6 +41,7 @@ impl Permission {
         ("columns", Permission::Columns),
         ("webview", Permission::Webview),
         ("fs_stats", Permission::FsStats),
+        ("ui", Permission::Ui),
     ];
 
     pub fn parse(s: &str) -> Option<Permission> {

@@ -114,6 +114,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
         .child(crate::overlays::disk_analyzer(s, window))
+        .child(crate::overlays::plugin_ui(s, window))
         .child(crate::plugininstall::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
         .child(crate::overlays::perf_hud(s, window))

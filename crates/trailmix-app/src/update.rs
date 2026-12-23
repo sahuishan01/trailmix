@@ -74,7 +74,11 @@ impl App {
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let _ = rune::task::spawn("trailmix-update-download", move || {
             let dir = std::env::temp_dir().join("trailmix-update");
+            prune_old_updates(&dir, None);
             let res = trailmix_update::download(&rel, &dir);
+            if let Ok(ref path) = res {
+                prune_old_updates(&dir, Some(path));
+            }
             let _ = tx.send(Msg::UpdateDownloaded {
                 release: rel,
                 res,
@@ -238,6 +242,23 @@ impl App {
 }
 
 /// A random number in `0..=max` (no `rand` crate: the standard library's randomly seeded hasher
+fn prune_old_updates(dir: &std::path::Path, keep: Option<&std::path::Path>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if keep.is_some_and(|k| k == p) {
+            continue;
+        }
+        let _ = if p.is_dir() {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p)
+        };
+    }
+}
+
 /// is plenty for spreading out requests).
 pub fn random_below(max: u32) -> u32 {
     use std::hash::{BuildHasher, Hasher};

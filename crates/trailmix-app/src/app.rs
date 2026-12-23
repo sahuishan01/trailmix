@@ -284,6 +284,7 @@ pub struct App {
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
     pub disk_analyzer: crate::diskanalyzer::DiskAnalyzerState,
+    pub plugin_ui: crate::plugins::PluginUiState,
     pub tags: trailmix_settings::tags::Tags,
     /// When the next periodic update check is due (app clock, seconds).
     pub next_update_check: Option<f64>,
@@ -534,6 +535,7 @@ impl App {
             column_cells: Default::default(),
             column_asked: Default::default(),
             disk_analyzer: Default::default(),
+            plugin_ui: Default::default(),
             plugin_problems: Vec::new(),
             search: None,
             want_focus: None,
