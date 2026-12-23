@@ -1752,6 +1752,7 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
         .radius(12.0)
         .fill(c(&k.bg_primary))
         .border(1.0, c(&k.border_subtle))
+        .on_press(|_: &mut App| {})
         .child(header)
         .child(content);
 
@@ -1824,6 +1825,7 @@ pub fn plugin_ui(s: &App, window: (f32, f32)) -> El {
         .radius(12.0)
         .fill(c(&k.bg_primary))
         .border(1.0, c(&k.border_subtle))
+        .on_press(|_: &mut App| {})
         .child(header)
         .child(body);
 

@@ -1,3 +1,6 @@
+## Build 34 — Keep Disk Analyzer & plugin modals open on inner clicks
+- **Modal click handling.** Clicking empty space inside the Disk & Space Analyzer or a plugin UI modal no longer closes it; only clicking outside on the backdrop or pressing `×` dismisses it.
+
 ## Build 33 — Plugin settings cards & up-to-date check
 - **Dedicated plugin settings cards.** Each plugin in **Settings → Plugins** now has its own bordered card with a separate actions row so buttons never overflow the Settings modal.
 - **Skip redundant plugin updates.** Checking for updates when a plugin is already on the latest version now shows an "already up to date" notice instead of prompting to reinstall.
