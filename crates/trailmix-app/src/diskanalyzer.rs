@@ -49,6 +49,60 @@ impl DiskGraph {
     pub fn total_nodes(&self) -> usize {
         self.nodes.len()
     }
+
+    /// Removes `id` and its descendants from the graph and updates only `id`'s ancestor chain
+    /// (size, file count, dir count, and child sort order) without re-scanning anything.
+    /// Returns `Some(parent_id)` on success, or `None` if `id` is the graph root or already detached.
+    pub fn remove_subtree(&mut self, id: NodeId) -> Option<NodeId> {
+        let parent_id = self.nodes.get(id)?.parent?;
+        let delta_size = self.nodes[id].size;
+        let delta_files = self.nodes[id].files;
+        let delta_dirs = self.nodes[id].dirs + u64::from(self.nodes[id].is_dir);
+
+        self.nodes[parent_id].children.retain(|&c| c != id);
+
+        // Detach the deleted subtree and remove its paths from `by_path`.
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            let path = self.nodes[cur].path.clone();
+            self.by_path.remove(&path);
+            let kids = std::mem::take(&mut self.nodes[cur].children);
+            stack.extend(kids);
+            self.nodes[cur].parent = None;
+            self.nodes[cur].size = 0;
+            self.nodes[cur].files = 0;
+            self.nodes[cur].dirs = 0;
+        }
+
+        // Update only the ancestor chain from `parent_id` up to `root`.
+        let mut anc = Some(parent_id);
+        while let Some(pid) = anc {
+            self.nodes[pid].size = self.nodes[pid].size.saturating_sub(delta_size);
+            self.nodes[pid].files = self.nodes[pid].files.saturating_sub(delta_files);
+            self.nodes[pid].dirs = self.nodes[pid].dirs.saturating_sub(delta_dirs);
+            if self.nodes[pid].children.len() > 1 {
+                let mut kids = std::mem::take(&mut self.nodes[pid].children);
+                kids.sort_by(|&a, &b| {
+                    self.nodes[b]
+                        .size
+                        .cmp(&self.nodes[a].size)
+                        .then_with(|| self.nodes[a].name.cmp(&self.nodes[b].name))
+                });
+                self.nodes[pid].children = kids;
+            }
+            anc = self.nodes[pid].parent;
+        }
+
+        Some(parent_id)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DiskScanProgress {
+    pub files: u64,
+    pub dirs: u64,
+    pub bytes: u64,
+    pub current_path: String,
 }
 
 #[derive(Default)]
@@ -56,6 +110,7 @@ pub struct DiskAnalyzerState {
     pub open: bool,
     pub root: PathBuf,
     pub scanning: bool,
+    pub progress: DiskScanProgress,
     pub graph: Option<DiskGraph>,
     pub focused: NodeId,
     pub expanded: HashSet<NodeId>,
@@ -74,7 +129,11 @@ fn display_name(path: &Path) -> String {
 ///
 /// Uses an explicit stack so deeply nested directory trees never overflow the call stack.
 /// Returns `None` if cancelled before completion.
-pub fn build_graph(root: &Path, cancel: &AtomicBool) -> Option<DiskGraph> {
+pub fn build_graph(
+    root: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(DiskScanProgress),
+) -> Option<DiskGraph> {
     let mut nodes: Vec<DiskGraphNode> = Vec::with_capacity(1024);
     let mut by_path: HashMap<PathBuf, NodeId> = HashMap::with_capacity(1024);
 
@@ -98,11 +157,26 @@ pub fn build_graph(root: &Path, cancel: &AtomicBool) -> Option<DiskGraph> {
     let mut queue = std::collections::VecDeque::new();
     queue.push_back(root_id);
 
+    let mut total_files = 0u64;
+    let mut total_dirs = 0u64;
+    let mut total_bytes = 0u64;
+    let mut last_report = std::time::Instant::now();
+    let report_interval = std::time::Duration::from_millis(100);
+
     while let Some(dir_id) = queue.pop_front() {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         let dir_path = nodes[dir_id].path.clone();
+        if last_report.elapsed() >= report_interval {
+            on_progress(DiskScanProgress {
+                files: total_files,
+                dirs: total_dirs,
+                bytes: total_bytes,
+                current_path: dir_path.display().to_string(),
+            });
+            last_report = std::time::Instant::now();
+        }
         let Ok(rd) = std::fs::read_dir(&dir_path) else {
             continue;
         };
@@ -123,13 +197,20 @@ pub fn build_graph(root: &Path, cancel: &AtomicBool) -> Option<DiskGraph> {
             if !is_dir && !is_file {
                 continue;
             }
+            let len = if is_file { meta.len() } else { 0 };
+            if is_file {
+                total_files = total_files.saturating_add(1);
+                total_bytes = total_bytes.saturating_add(len);
+            } else {
+                total_dirs = total_dirs.saturating_add(1);
+            }
             let id = nodes.len();
             nodes.push(DiskGraphNode {
                 id,
                 parent: Some(dir_id),
                 name: display_name(&p),
                 path: p.clone(),
-                size: if is_file { meta.len() } else { 0 },
+                size: len,
                 files: u64::from(is_file),
                 dirs: 0,
                 is_dir,
@@ -203,6 +284,10 @@ impl App {
         self.disk_analyzer.open = true;
         self.disk_analyzer.root = path.clone();
         self.disk_analyzer.scanning = true;
+        self.disk_analyzer.progress = DiskScanProgress {
+            current_path: path.display().to_string(),
+            ..Default::default()
+        };
         self.disk_analyzer.graph = None;
         self.disk_analyzer.focused = 0;
         self.disk_analyzer.cancel = Some(cancel.clone());
@@ -211,7 +296,18 @@ impl App {
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         let _ = rune::task::spawn("trailmix-disk-analyzer", move || {
-            let Some(graph) = build_graph(&path, &cancel) else {
+            let root_for_prog = path.clone();
+            let tx_prog = tx.clone();
+            let waker_prog = waker.clone();
+            let Some(graph) = build_graph(&path, &cancel, |progress| {
+                let _ = tx_prog.send(Msg::DiskScanProgress {
+                    root: root_for_prog.clone(),
+                    progress,
+                });
+                if let Some(w) = &waker_prog {
+                    w();
+                }
+            }) else {
                 return;
             };
             if cancel.load(Ordering::Relaxed) {
@@ -222,6 +318,13 @@ impl App {
                 w();
             }
         });
+    }
+
+    pub fn on_disk_scan_progress(&mut self, root: PathBuf, progress: DiskScanProgress) {
+        if self.disk_analyzer.open && self.disk_analyzer.scanning && self.disk_analyzer.root == root
+        {
+            self.disk_analyzer.progress = progress;
+        }
     }
 
     pub fn on_disk_scan_done(&mut self, root: PathBuf, graph: DiskGraph) {
@@ -265,6 +368,55 @@ impl App {
             self.disk_analyzer.expanded.insert(id);
         }
     }
+
+    pub fn delete_disk_node(&mut self, id: NodeId) {
+        let Some(graph) = &self.disk_analyzer.graph else {
+            return;
+        };
+        if id == graph.root || graph.node(id).parent.is_none() {
+            return;
+        }
+        let path = graph.node(id).path.clone();
+        let root = self.disk_analyzer.root.clone();
+        let trash = self.trash.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        let _ = rune::task::spawn("trailmix-disk-delete", move || {
+            let result = trash.trash(&path).map_err(|e| e.to_string());
+            let _ = tx.send(Msg::DiskDeleteDone {
+                root,
+                node_id: id,
+                result,
+            });
+            if let Some(w) = waker {
+                w();
+            }
+        });
+    }
+
+    pub fn on_disk_delete_done(
+        &mut self,
+        root: PathBuf,
+        node_id: NodeId,
+        result: Result<(), String>,
+    ) {
+        match result {
+            Ok(()) => {
+                if self.disk_analyzer.root == root
+                    && let Some(graph) = &mut self.disk_analyzer.graph
+                    && let Some(parent_id) = graph.remove_subtree(node_id)
+                {
+                    self.disk_analyzer.expanded.remove(&node_id);
+                    if self.disk_analyzer.focused == node_id {
+                        self.disk_analyzer.focused = parent_id;
+                    }
+                }
+            }
+            Err(e) => {
+                self.notice = Some(format!("Could not delete: {e}"));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -283,7 +435,7 @@ mod tests {
         std::fs::write(dir.join("root.txt"), vec![0u8; 50]).unwrap();
 
         let cancel = AtomicBool::new(false);
-        let graph = build_graph(&dir, &cancel).expect("graph built");
+        let graph = build_graph(&dir, &cancel, |_| {}).expect("graph built");
         let root = graph.node(graph.root);
         assert_eq!(root.size, 550);
         assert_eq!(root.files, 3);
@@ -299,6 +451,22 @@ mod tests {
         assert_eq!(chain.len(), 3);
         assert_eq!(chain[0], graph.root);
         assert_eq!(chain[2], nested_id);
+
+        // Delete `alpha/nested` and verify only its ancestors (`alpha` and `root`) are updated.
+        let mut graph = graph;
+        let alpha_id = *graph.by_path.get(&dir.join("alpha")).unwrap();
+        let beta_id = *graph.by_path.get(&dir.join("beta")).unwrap();
+        assert_eq!(graph.remove_subtree(nested_id), Some(alpha_id));
+        assert!(!graph.by_path.contains_key(&dir.join("alpha/nested")));
+        assert_eq!(graph.node(alpha_id).size, 0);
+        assert_eq!(graph.node(alpha_id).files, 0);
+        assert_eq!(graph.node(alpha_id).dirs, 0);
+        assert_eq!(graph.node(beta_id).size, 100);
+        assert_eq!(graph.node(graph.root).size, 150);
+        assert_eq!(graph.node(graph.root).files, 2);
+        assert_eq!(graph.node(graph.root).dirs, 2);
+        // `beta` (100) is now sorted ahead of `root.txt` (50) and `alpha` (0).
+        assert_eq!(graph.node(graph.node(graph.root).children[0]).name, "beta");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,3 +1,7 @@
+## Build 31 — Live Disk Analyzer scan progress & in-place delete
+- **Live scan updates.** Disk & Space Analyzer now streams live progress while scanning — showing scanned bytes, file/folder counts, and the current folder path in real time.
+- **Delete directly from Disk Analyzer.** Move files or folders to the Trash right from the analyzer (`×` button); only the deleted item's parent chain is updated in the graph without re-scanning.
+
 ## Build 30 — Plugin update checks & full-drive Disk Analyzer scan
 - **Plugin updates.** **Settings → Plugins** now has **Check for updates** and a per-plugin **Update** button, remembering each GitHub-installed plugin's source repo.
 - **Full-drive Disk Analyzer graph.** Disk & Space Analyzer now walks every accessible entry without an artificial cap, builds an in-memory parent/child graph (`DiskGraph`), and lets you drill into folders, click bar segments, or jump via breadcrumbs instantly without re-scanning.

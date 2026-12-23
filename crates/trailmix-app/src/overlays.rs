@@ -1478,11 +1478,31 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
 
     let mut content = col().grow(1.0).min_h(0.0).w_full();
     if s.disk_analyzer.scanning {
+        let p = &s.disk_analyzer.progress;
+        let stats = format!(
+            "{} · {} files · {} folders",
+            trailmix_core::fmt::human_size(p.bytes),
+            p.files,
+            p.dirs
+        );
         content = content.child(
-            el().grow(1.0)
+            col()
+                .grow(1.0)
                 .w_full()
+                .px(24.0)
+                .gap(8.0)
                 .center()
-                .child(text("Scanning all entries…").color(c(&k.text_secondary))),
+                .child(
+                    text("Scanning all entries…")
+                        .font(type_::TITLE)
+                        .color(c(&k.text_primary)),
+                )
+                .child(crate::ui::mono(stats, c(&k.text_secondary), 12.0))
+                .child(
+                    text(p.current_path.clone())
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted)),
+                ),
         );
     } else if let Some(graph) = &s.disk_analyzer.graph {
         let focused = graph.node(s.disk_analyzer.focused);
@@ -1668,6 +1688,26 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                             s.dispatch(trailmix_explorer::Command::Navigate(p_open.clone()));
                         })
                         .child(text("↗").font(type_::LABEL).color(c(&k.text_muted))),
+                );
+            } else {
+                r = r.child(el().w(22.0));
+            }
+            if node_id != graph.root {
+                r = r.child(
+                    el().key(format!("da-del-{idx}"))
+                        .role("button")
+                        .label("Move to Trash")
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(4.0)
+                        .hover_fill(c(&k.border_subtle))
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut App| s.delete_disk_node(node_id))
+                        .child(
+                            text("×")
+                                .font(type_::LABEL)
+                                .color(rune::Color::p3(0.91, 0.39, 0.32)),
+                        ),
                 );
             } else {
                 r = r.child(el().w(22.0));

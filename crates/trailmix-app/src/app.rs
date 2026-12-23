@@ -68,9 +68,18 @@ pub enum Msg {
         path: PathBuf,
         size: Option<u64>,
     },
+    DiskScanProgress {
+        root: PathBuf,
+        progress: crate::diskanalyzer::DiskScanProgress,
+    },
     DiskScanDone {
         root: PathBuf,
         graph: crate::diskanalyzer::DiskGraph,
+    },
+    DiskDeleteDone {
+        root: PathBuf,
+        node_id: crate::diskanalyzer::NodeId,
+        result: Result<(), String>,
     },
     DupesProgress {
         token: u64,
@@ -293,7 +302,7 @@ pub struct App {
     pub tab_ghost: Option<(String, f32, f32, bool)>,
     /// Text waiting to be put on the system clipboard by the next `poll`.
     pub(crate) clipboard_out: Option<String>,
-    trash: Trash,
+    pub(crate) trash: Trash,
     watcher: Option<trailmix_watch::DirWatcher>,
     watching: bool,
     watched: std::collections::HashSet<PathBuf>,
@@ -1219,8 +1228,20 @@ impl App {
                     self.on_folder_size(path, size);
                     changed = true;
                 }
+                Msg::DiskScanProgress { root, progress } => {
+                    self.on_disk_scan_progress(root, progress);
+                    changed = true;
+                }
                 Msg::DiskScanDone { root, graph } => {
                     self.on_disk_scan_done(root, graph);
+                    changed = true;
+                }
+                Msg::DiskDeleteDone {
+                    root,
+                    node_id,
+                    result,
+                } => {
+                    self.on_disk_delete_done(root, node_id, result);
                     changed = true;
                 }
                 Msg::DupesProgress { token, p } => {
