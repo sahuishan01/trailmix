@@ -252,23 +252,71 @@ pub extern "C" fn on_command(ptr: i32, len: i32) -> i64 {
             o.finish()
         }
         Some(b"disk-analyzer.analyze_selection") => {
-            let mut count: u64 = 0;
+            let cwd = field(req, "cwd").unwrap_or(b"");
+            let mut count: usize = 0;
             let mut total: u64 = 0;
             if let Some(arr) = array_slice(req, "selection") {
                 for_each_string(arr, |item| {
-                    count += 1;
-                    let s = stat_raw(item);
-                    if s > 0 {
-                        total = total.saturating_add(s as u64);
+                    if count < MAX_COLUMN_PATHS {
+                        let s = stat_raw(item);
+                        let sz = if s > 0 { s as u64 } else { 0 };
+                        unsafe {
+                            SIZES[count] = sz as i64;
+                        }
+                        total = total.saturating_add(sz);
+                        count += 1;
                     }
                 });
             }
             let mut o = Out { at: 0 };
-            o.put(b"{\"actions\":[{\"type\":\"notify\",\"text\":\"Disk Analyzer: ");
-            o.put_u64(count);
-            o.put(b" item(s), total ");
+            o.put(b"{\"actions\":[{\"type\":\"open_ui\",\"title\":\"Selection Space Breakdown\",\"subtitle\":\"");
+            o.put(cwd);
+            o.put(b"\",\"body\":[{\"kind\":\"row\",\"gap\":8,\"children\":[{\"kind\":\"text\",\"text\":\"");
+            o.put_u64(count as u64);
+            o.put(b" selected item(s) - total ");
             o.put_size(total);
-            o.put(b"\"}]}");
+            o.put(b"\",\"mono\":true},{\"kind\":\"button\",\"label\":\"Analyze Full Folder\",\"action\":\"analyze_folder\",\"primary\":true}]},{\"kind\":\"divider\"}");
+
+            if let Some(arr) = array_slice(req, "selection") {
+                let mut idx: usize = 0;
+                for_each_string(arr, |item| {
+                    if idx >= count || idx >= 32 {
+                        return;
+                    }
+                    let sz = unsafe { SIZES[idx].max(0) as u64 };
+                    let permille = if total > 0 {
+                        (sz.saturating_mul(1000) / total).min(1000)
+                    } else {
+                        0
+                    };
+                    // Extract basename after last `/` or `\\` (escaped as `\\\\` in JSON).
+                    let mut name_start = 0usize;
+                    let mut j = 0usize;
+                    while j < item.len() {
+                        if item[j] == b'/' {
+                            name_start = j + 1;
+                        } else if item[j] == b'\\' && j + 1 < item.len() && item[j + 1] == b'\\' {
+                            name_start = j + 2;
+                            j += 1;
+                        }
+                        j += 1;
+                    }
+                    let name = &item[name_start..];
+                    o.put(b",{\"kind\":\"row\",\"gap\":8,\"children\":[{\"kind\":\"text\",\"text\":\"");
+                    o.put(if name.is_empty() { item } else { name });
+                    o.put(b"\"},{\"kind\":\"bar\",\"permille\":");
+                    o.put_u64(permille);
+                    o.put(b",\"color_index\":");
+                    o.put_u64((idx % 6) as u64);
+                    o.put(b"},{\"kind\":\"text\",\"text\":\"");
+                    o.put_percent(sz, total);
+                    o.put(b"  ");
+                    o.put_size(sz);
+                    o.put(b"\",\"mono\":true,\"muted\":true}]}");
+                    idx += 1;
+                });
+            }
+            o.put(b"]}]}");
             o.finish()
         }
         _ => 0,

@@ -214,16 +214,6 @@ impl App {
     }
 
     /// Re-downloads the latest release for a GitHub-installed plugin and stages it for review.
-    pub fn update_plugin(&mut self, id: &str) {
-        let Some(src) = self.settings.plugin_sources.get(id).cloned() else {
-            self.notice = Some(format!(
-                "No GitHub source recorded for {id}. Enter owner/repo below to update it."
-            ));
-            return;
-        };
-        self.begin_github_plugin_install(src);
-    }
-
     /// Checks for updates for GitHub-installed plugins by downloading the latest release for review.
     pub fn check_plugin_updates(&mut self) {
         let installed: std::collections::HashSet<String> = self
@@ -278,7 +268,20 @@ impl App {
 
     pub(crate) fn plugin_staged(&mut self, result: Result<Staged, String>) {
         match result {
-            Ok(s) => self.plugin_install = Some(s),
+            Ok(s) => {
+                let same_version = s.replaces.is_some()
+                    && self
+                        .plugins
+                        .as_ref()
+                        .and_then(|h| h.info().into_iter().find(|p| p.id == s.id))
+                        .is_some_and(|p| p.version == s.version);
+                if same_version {
+                    let _ = std::fs::remove_dir_all(&s.root);
+                    self.info = Some(format!("{} {} is already up to date", s.name, s.version));
+                } else {
+                    self.plugin_install = Some(s);
+                }
+            }
             Err(e) => self.notice = Some(format!("Plugin not installed: {e}")),
         }
     }

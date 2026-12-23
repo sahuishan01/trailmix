@@ -1220,70 +1220,88 @@ fn plugins_section(s: &App, q: &str) -> El {
         };
         let id = p.id.clone();
         let on = p.enabled;
-        sec = sec.child(
+        let mut actions_row =
             row()
-                .key(format!("plugin-{}", p.id))
                 .w_full()
-                .gap(8.0)
+                .gap(6.0)
                 .items_center()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .child(text(format!("{} {}", p.name, p.version)).color(c(&k.text_primary)))
-                        .child(text(format!("{status} · {perms}")).color(c(&k.text_secondary)))
-                        .child(
-                            text(format!("{} command(s)", p.commands))
-                                .font(type_::LABEL)
-                                .color(c(&k.text_muted)),
-                        ),
-                )
                 .children(p.columns.iter().map(|col| {
-                    let (id, shown) = (col.id.clone(), s.settings.shown_columns.contains(&col.id));
+                    let (cid, shown) = (col.id.clone(), s.settings.shown_columns.contains(&col.id));
                     chip(
                         k,
                         format!("plugin-column-{}", col.id),
                         &format!("Column: {}", col.title),
                         shown,
-                        move |s| s.toggle_column(&id),
+                        move |s| s.toggle_column(&cid),
                     )
-                }))
-                .children(s.settings.plugin_sources.contains_key(&p.id).then(|| {
-                    let uid = p.id.clone();
-                    chip(
-                        k,
-                        format!("plugin-update-{}", p.id),
-                        "Update",
-                        false,
-                        move |s| s.update_plugin(&uid),
-                    )
-                }))
-                .child({
-                    let sid = p.id.clone();
-                    chip(
-                        k,
-                        format!("plugin-share-{}", p.id),
-                        "Share",
-                        false,
-                        move |s| s.share_plugin(&sid),
-                    )
-                })
-                .child({
-                    let uid = p.id.clone();
-                    chip(
-                        k,
-                        format!("plugin-remove-{}", p.id),
-                        "Remove",
-                        false,
-                        move |s| s.uninstall_plugin(&uid),
-                    )
-                })
-                .child(chip(
+                }));
+        actions_row = actions_row
+            .child(el().grow(1.0))
+            .child({
+                let sid = p.id.clone();
+                chip(
                     k,
-                    format!("plugin-toggle-{}", p.id),
-                    if on { "On" } else { "Off" },
-                    on,
-                    move |s| s.set_plugin_enabled(&id, !on),
-                )),
+                    format!("plugin-share-{}", p.id),
+                    "Share",
+                    false,
+                    move |s| s.share_plugin(&sid),
+                )
+            })
+            .child({
+                let uid = p.id.clone();
+                chip(
+                    k,
+                    format!("plugin-remove-{}", p.id),
+                    "Remove",
+                    false,
+                    move |s| s.uninstall_plugin(&uid),
+                )
+            });
+
+        sec = sec.child(
+            col()
+                .key(format!("plugin-{}", p.id))
+                .w_full()
+                .px(12.0)
+                .py(10.0)
+                .gap(8.0)
+                .radius(8.0)
+                .fill(c(&k.bg_recessed))
+                .border(1.0, c(&k.border_subtle))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(2.0)
+                                .child(
+                                    text(format!("{} {}", p.name, p.version))
+                                        .color(c(&k.text_primary)),
+                                )
+                                .child(
+                                    text(format!("{status} · {perms}"))
+                                        .font(type_::LABEL)
+                                        .color(c(&k.text_secondary)),
+                                )
+                                .child(
+                                    text(format!("{} command(s)", p.commands))
+                                        .font(type_::LABEL)
+                                        .color(c(&k.text_muted)),
+                                ),
+                        )
+                        .child(chip(
+                            k,
+                            format!("plugin-toggle-{}", p.id),
+                            if on { "On" } else { "Off" },
+                            on,
+                            move |s| s.set_plugin_enabled(&id, !on),
+                        )),
+                )
+                .child(actions_row),
         );
     }
     for e in &s.plugin_problems {

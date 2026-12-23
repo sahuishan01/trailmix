@@ -1,3 +1,7 @@
+## Build 33 — Plugin settings cards & up-to-date check
+- **Dedicated plugin settings cards.** Each plugin in **Settings → Plugins** now has its own bordered card with a separate actions row so buttons never overflow the Settings modal.
+- **Skip redundant plugin updates.** Checking for updates when a plugin is already on the latest version now shows an "already up to date" notice instead of prompting to reinstall.
+
 ## Build 32 — Plugin-rendered UI, Disk Analyzer scrolling & update cleanup
 - **Plugin-rendered UI (`ui` permission).** Plugins can now render native interactive modals (`open_ui` / `close_ui` with `Text`, `Row`, `Col`, `Button`, `Bar`, and `Divider` nodes, capped at 1,024 nodes / depth 16) so plugin UIs can evolve independently of Trailmix.
 - **Scrollable Disk Analyzer list.** Fixed scrolling in the Disk & Space Analyzer modal by giving the scroll container a stable key (`da-scroll`) directly on the column.

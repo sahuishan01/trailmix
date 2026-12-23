@@ -1,9 +1,9 @@
 id = "disk-analyzer"
 name = "Disk & Space Analyzer"
-version = "0.1.1"
+version = "0.1.2"
 api_version = 1
 entry = "plugin.wasm"
-permissions = ["notify", "cwd", "selection", "columns", "fs_stats"]
+permissions = ["notify", "cwd", "selection", "columns", "fs_stats", "ui"]
 
 [[commands]]
 id = "disk-analyzer.analyze_folder"
