@@ -468,11 +468,31 @@ fn system_clipboard_has_files() -> bool {
 }
 
 impl App {
+    #[cfg(test)]
     pub fn new(start: PathBuf, settings: Settings) -> App {
-        App::with_trash(start, settings, Arc::new(trailmix_trash::SystemTrash))
+        App::with_trash_and_os(
+            start,
+            settings,
+            Arc::new(trailmix_trash::SystemTrash),
+            trailmix_material::Os::detect(),
+        )
     }
 
+    pub fn with_os(start: PathBuf, settings: Settings, os: trailmix_material::Os) -> App {
+        App::with_trash_and_os(start, settings, Arc::new(trailmix_trash::SystemTrash), os)
+    }
+
+    #[cfg(test)]
     pub fn with_trash(start: PathBuf, settings: Settings, trash: Trash) -> App {
+        App::with_trash_and_os(start, settings, trash, trailmix_material::Os::detect())
+    }
+
+    fn with_trash_and_os(
+        start: PathBuf,
+        settings: Settings,
+        trash: Trash,
+        os: trailmix_material::Os,
+    ) -> App {
         let interval = settings.update_interval_secs;
         let theme = Theme::find_builtin(&settings.theme).unwrap_or_else(Theme::dark);
         let (explorer, startup) = Explorer::new(start, settings.show_hidden_files);
@@ -539,7 +559,7 @@ impl App {
             preview_token: 0,
             split_ratio: 0.5,
             focused: true,
-            os: trailmix_material::Os::detect(),
+            os,
             accent_on: false,
             startup_polls: 0,
             seen_backdrop: std::cell::Cell::new(rune::WindowBackdrop::None),

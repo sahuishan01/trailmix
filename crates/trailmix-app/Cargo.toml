@@ -30,5 +30,8 @@ trailmix-update.workspace = true
 serde_json.workspace = true
 hayro = "0.9"
 
+[dev-dependencies]
+wasmtime = { version = "51", default-features = false, features = ["wat"] }
+
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

@@ -10,3 +10,6 @@ serde_json.workspace = true
 toml.workspace = true
 wasmtime.workspace = true
 trailmix-commands.workspace = true
+
+[dev-dependencies]
+wasmtime = { version = "51", default-features = false, features = ["wat"] }

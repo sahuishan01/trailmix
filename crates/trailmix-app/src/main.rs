@@ -58,21 +58,26 @@ pub(crate) fn trace_startup(label: &str) {
     }
 }
 
-static STARTUP_ARGS: std::sync::OnceLock<
-    std::sync::Mutex<Option<(Settings, trailmix_material::Os)>>,
-> = std::sync::OnceLock::new();
+type StartupArgs = (
+    Settings,
+    trailmix_material::Os,
+    trailmix_settings::session::Session,
+);
+
+static STARTUP_ARGS: std::sync::OnceLock<std::sync::Mutex<Option<StartupArgs>>> =
+    std::sync::OnceLock::new();
 
 fn init() -> App {
-    let (settings, os) = STARTUP_ARGS
+    let (settings, os, session) = STARTUP_ARGS
         .get()
         .and_then(|m| m.lock().ok().and_then(|mut g| g.take()))
         .unwrap_or_else(|| {
             (
                 Settings::load(&config_path()).settings(),
                 trailmix_material::Os::detect(),
+                trailmix_settings::session::Session::load(&app::session_path()),
             )
         });
-    let session = trailmix_settings::session::Session::load(&app::session_path());
     let cli = cli_path();
     // With a path on the command line that folder is shown; otherwise the last tabs return.
     let restored = cli.is_none() && session.tabs.first().is_some_and(|p| p.is_dir());
@@ -93,8 +98,7 @@ fn init() -> App {
     } else {
         start
     };
-    let mut app = App::new(start, settings);
-    app.os = os;
+    let mut app = App::with_os(start, settings, os);
     app.split_ratio = session.split_ratio;
     if restored {
         app.restore_session(&session);
@@ -105,13 +109,11 @@ fn init() -> App {
     );
     app.load_tags();
     app.load_workspaces();
-    app.load_custom_themes();
-    app.maybe_show_whats_new();
-    std::thread::spawn(archive::sweep);
-    app.sync_views();
-    if app.settings.check_updates {
-        app.check_for_updates(false);
+    if trailmix_theme::Theme::find_builtin(&app.settings.theme).is_none() {
+        app.load_custom_themes();
     }
+    app.maybe_show_whats_new();
+    app.sync_views();
     trace_startup("init_done");
     app
 }
@@ -125,6 +127,15 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // Windows may ignore the material asked for while the window is still opening (it then
     // only appears after a drag), so ask again a few times in the first moments.
     s.startup_polls = s.startup_polls.saturating_add(1);
+    if s.startup_polls == 2 {
+        if trailmix_theme::Theme::find_builtin(&s.settings.theme).is_some() {
+            s.load_custom_themes();
+        }
+        std::thread::spawn(archive::sweep);
+        if s.settings.check_updates {
+            s.check_for_updates(false);
+        }
+    }
     if matches!(s.startup_polls, 3 | 12 | 40 | 120) && s.accent_on {
         trailmix_material::reapply();
         changed = true;
@@ -327,6 +338,8 @@ fn main() {
         }
     }
     let settings = Settings::load(&config_path()).settings();
+    let session = trailmix_settings::session::Session::load(&app::session_path());
+    let win = (session.window[0], session.window[1]);
     let os = trailmix_material::Os::detect();
     // What Rune draws itself (a DWM backdrop on Windows 11, compositor blur on Wayland);
     // Windows' accent blur is applied by `App::refresh_material` once the window exists.
@@ -337,7 +350,7 @@ fn main() {
         trailmix_material::Resolved::Native(kind) => glass::material_of(kind),
         _ => rune::WindowBackdrop::None,
     };
-    let _ = STARTUP_ARGS.set(std::sync::Mutex::new(Some((settings, os))));
+    let _ = STARTUP_ARGS.set(std::sync::Mutex::new(Some((settings, os, session))));
     let mut app = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -546,15 +559,7 @@ fn main() {
                 s.show_sync(app::demo_dir());
             }),
         ],
-        ..AppSpec::new(
-            "Trailmix",
-            {
-                let w = trailmix_settings::session::Session::load(&app::session_path()).window;
-                (w[0], w[1])
-            },
-            init,
-            view::view,
-        )
+        ..AppSpec::new("Trailmix", win, init, view::view)
     });
     app = app.on_focus(|s, focused, _| s.focused = focused);
     // A material shows through a transparent window, and the setting changes live, so the

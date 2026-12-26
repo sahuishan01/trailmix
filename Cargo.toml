@@ -26,12 +26,29 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+[profile.release.package.cranelift-codegen]
+opt-level = "s"
+[profile.release.package.cranelift-assembler-x64]
+opt-level = "s"
+[profile.release.package.wasmtime-environ]
+opt-level = "s"
+[profile.release.package.wasmparser]
+opt-level = "s"
+[profile.release.package.naga]
+opt-level = "s"
+[profile.release.package.hayro]
+opt-level = "s"
+[profile.release.package.hayro-interpret]
+opt-level = "s"
+[profile.release.package.unrar_sys]
+opt-level = "s"
+
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "2a6675fcebe0c83d10af722353d2e229e08b620c", default-features = true }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 serde_json = "1"
-wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "wat", "std"] }
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "std"] }
 trailmix-theme = { path = "crates/trailmix-theme" }
 trailmix-settings = { path = "crates/trailmix-settings" }
 trailmix-core = { path = "crates/trailmix-core" }
