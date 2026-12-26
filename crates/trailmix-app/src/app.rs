@@ -234,6 +234,8 @@ pub struct App {
     pub search: Option<crate::find::SearchUi>,
     /// A control `poll` should focus as soon as it exists in the tree.
     pub want_focus: Option<(String, u8)>,
+    /// Entry selected by type-ahead that should be scrolled into view.
+    pub(crate) pending_scroll: Option<trailmix_core::EntryId>,
     /// The folder row a drag is hovering over (highlighted as a drop target).
     pub drop_over: Option<PathBuf>,
     /// Keeps the command-line endpoint alive (and removes it on exit).
@@ -524,6 +526,7 @@ impl App {
             plugin_problems: Vec::new(),
             search: None,
             want_focus: None,
+            pending_scroll: None,
             drop_over: None,
             instance: None,
             scroll_pos: Default::default(),
@@ -953,6 +956,10 @@ impl App {
     /// Shows a path someone asked for from outside (`tm <path>`): a folder opens in a new tab,
     /// a file shows its folder with the file selected. Nothing is ever run.
     pub fn open_external_path(&mut self, path: &std::path::Path) {
+        if path.as_os_str().is_empty() {
+            raise_window();
+            return;
+        }
         let path = trailmix_core::places::plain(
             &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
         );

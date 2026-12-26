@@ -1,3 +1,7 @@
+## Build 36 — Type-ahead scroll & Ctrl+Alt+E shortcut
+- **Type-ahead keeps the match visible.** Typing letters in a long folder now scrolls the list or grid view so the selected item stays on screen.
+- **Global `Ctrl+Alt+E` shortcut (Windows installer).** The Start Menu shortcut now registers `Ctrl+Alt+E` to launch Trailmix when closed or bring the running window to the front when already open.
+
 ## Build 35 — Reliability & security fixes
 - **Safer bulk renames & undo.** Fixed a rollback bug that could lose a file during a failed batch rename involving a swap, and failed undo restores now put the newer file back instead of leaving it hidden as `.trailmix-undo`.
 - **Conflict queueing & live watching.** Overlapping copy/move conflicts now queue instead of cancelling the second job, navigating up to a parent folder keeps live updates running, and refreshing a deleted folder clears stale rows.

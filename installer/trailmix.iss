@@ -40,7 +40,7 @@ Source: "{#SourceDir}\tm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\cli.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Trailmix"; Filename: "{app}\trailmix.exe"
+Name: "{group}\Trailmix"; Filename: "{app}\trailmix.exe"; HotKey: "ctrl+alt+e"
 Name: "{autodesktop}\Trailmix"; Filename: "{app}\trailmix.exe"; Tasks: desktopicon
 
 [Registry]

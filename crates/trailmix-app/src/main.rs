@@ -153,6 +153,10 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    if let Some((key, y)) = s.take_pending_scroll() {
+        tx.scroll_to_y(key, y);
+        changed = true;
+    }
     // Copy as path: the clipboard is only reachable from a handler or poll, which has a `Tx`.
     match s.take_clipboard() {
         Some(text) => {
@@ -163,8 +167,13 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
 }
 
-fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    handle_key(s, ev)
+fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let handled = handle_key(s, ev);
+    if let Some((key, y)) = s.take_pending_scroll() {
+        tx.scroll_to_y(key, y);
+        return true;
+    }
+    handled
 }
 
 /// All keyboard handling; separate from `on_key` so tests can drive it without a `Tx`.
@@ -300,15 +309,21 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
 
 fn main() {
     trace_startup("main");
-    // Already running? Hand the path over and let that window show it.
-    let new_window = std::env::args_os().any(|a| a == "--new-window");
-    if let Some(path) = cli_path().filter(|_| !new_window) {
-        let path = trailmix_core::places::plain(&std::fs::canonicalize(&path).unwrap_or(path));
+    // Already running? Hand the path over, or just raise the window when launched with no args.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let new_window = args.iter().any(|a| a == "--new-window");
+    if !new_window {
         let cfg = config_path();
-        if let Some(dir) = cfg.parent()
-            && trailmix_instance::send(dir, &path).is_ok()
-        {
-            return;
+        if let Some(dir) = cfg.parent() {
+            if let Some(path) = cli_path() {
+                let path =
+                    trailmix_core::places::plain(&std::fs::canonicalize(&path).unwrap_or(path));
+                if trailmix_instance::send(dir, &path).is_ok() {
+                    return;
+                }
+            } else if args.is_empty() && trailmix_instance::focus(dir).is_ok() {
+                return;
+            }
         }
     }
     let settings = Settings::load(&config_path()).settings();
@@ -875,6 +890,38 @@ mod tests {
             .map(|e| e.name.clone())
             .collect();
         assert_eq!(sel, vec!["b.txt".to_string()]);
+    }
+
+    #[test]
+    fn typing_a_name_far_down_the_list_scrolls_it_into_view() {
+        let (mut rt, work) = ops_runtime();
+        many_files(&mut rt, &work);
+        let [before, max, view_h] = rt.state.scroll_pos[0].get();
+        assert_eq!(before, 0.0);
+        assert!(max > 0.0 && view_h > 0.0);
+        for ch in ["f", "5", "5"] {
+            assert!(rt.state.type_ahead(ch));
+        }
+        let (key, y) = rt
+            .state
+            .take_pending_scroll()
+            .expect("type-ahead should request a scroll");
+        assert_eq!(key, "list-scroll");
+        assert!(y > 0.0 && y <= max, "target {y} out of (0, {max}]");
+        let idx = (0..rt.state.explorer.active().display_len())
+            .find(|&i| {
+                matches!(
+                    rt.state.explorer.active().display_row(i),
+                    Some(trailmix_explorer::Row::Entry(e)) if e.name == "f55.txt"
+                )
+            })
+            .expect("f55.txt present");
+        let top = idx as f32 * view::ROW_H;
+        assert!(
+            top >= y && top + view::ROW_H <= y + view_h,
+            "f55.txt ({top}) outside [{y}, {}]",
+            y + view_h
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const FILE: &str = "instance";
+const FOCUS_CMD: &str = "\x01focus";
 /// Longest path (bytes) a message may carry.
 const MAX_PATH: usize = 4096;
 
@@ -87,6 +88,10 @@ fn handle(conn: TcpStream, secret: &str, on_path: &dyn Fn(PathBuf)) -> io::Resul
     line.clear();
     rd.read_line(&mut line)?;
     let path = line.trim_end_matches(['\r', '\n']);
+    if path == FOCUS_CMD {
+        on_path(PathBuf::new());
+        return out.write_all(b"ok\n");
+    }
     if path.is_empty() || path.len() > MAX_PATH {
         return out.write_all(b"error\n");
     }
@@ -112,9 +117,22 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// Asks a running instance to raise its window without opening a new tab.
+pub fn focus(dir: &Path) -> io::Result<()> {
+    send_raw(dir, FOCUS_CMD)
+}
+
 /// Asks a running instance to show `path`. `Err` means none is running (or it did not answer),
 /// so the caller should start one.
 pub fn send(dir: &Path, path: &Path) -> io::Result<()> {
+    let p = path.to_string_lossy();
+    if p.contains(['\n', '\r']) {
+        return Err(io::Error::other("path contains a line break"));
+    }
+    send_raw(dir, &p)
+}
+
+fn send_raw(dir: &Path, payload: &str) -> io::Result<()> {
     let info = std::fs::read_to_string(endpoint_file(dir))?;
     let (port, secret) = info
         .trim()
@@ -126,11 +144,7 @@ pub fn send(dir: &Path, path: &Path) -> io::Result<()> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut conn = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
     conn.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let p = path.to_string_lossy();
-    if p.contains(['\n', '\r']) {
-        return Err(io::Error::other("path contains a line break"));
-    }
-    conn.write_all(format!("{secret}\n{p}\n").as_bytes())?;
+    conn.write_all(format!("{secret}\n{payload}\n").as_bytes())?;
     let mut reply = String::new();
     BufReader::new(&conn).read_line(&mut reply)?;
     if reply.trim() == "ok" {
@@ -208,6 +222,21 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o077, 0);
+    }
+
+    #[test]
+    fn focus_sends_an_empty_path_to_the_running_instance() {
+        let d = scratch("focus");
+        let (tx, rx) = channel();
+        let _h = start(&d, move |p| {
+            let _ = tx.send(p);
+        })
+        .unwrap();
+        focus(&d).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            PathBuf::new()
+        );
     }
 
     #[test]
