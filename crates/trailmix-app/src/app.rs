@@ -445,20 +445,22 @@ fn parse_uri_list(bytes: &[u8]) -> Vec<PathBuf> {
                 i += 1;
             }
         }
-        let Ok(mut path) = String::from_utf8(decoded) else {
+        let Ok(path) = String::from_utf8(decoded) else {
             continue;
         };
         #[cfg(windows)]
+        let path = if path.len() >= 3
+            && path.starts_with('/')
+            && path.as_bytes()[1].is_ascii_alphabetic()
+            && path.as_bytes()[2] == b':'
         {
-            if path.len() >= 3
-                && path.starts_with('/')
-                && path.as_bytes()[1].is_ascii_alphabetic()
-                && path.as_bytes()[2] == b':'
-            {
-                path.remove(0);
-            }
-        }
-        out.push(trailmix_core::places::plain(std::path::Path::new(&path)));
+            &path[1..]
+        } else {
+            path.as_str()
+        };
+        #[cfg(not(windows))]
+        let path = path.as_str();
+        out.push(trailmix_core::places::plain(std::path::Path::new(path)));
     }
     out
 }

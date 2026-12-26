@@ -286,21 +286,24 @@ fn current_gpu_mb() -> Option<f32> {
     Some(info.CurrentUsage as f32 / (1024.0 * 1024.0))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn proc_tree_stats() -> (Vec<ProcEntry>, f32) {
-    let mut mem_mb = 0.0;
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(s) = std::fs::read_to_string("/proc/self/statm")
-            && let Some(rss_pages) = s
-                .split_whitespace()
+    let mem_mb = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| {
+            s.split_whitespace()
                 .nth(1)
                 .and_then(|p| p.parse::<u64>().ok())
-        {
-            mem_mb = (rss_pages * 4096) as f32 / (1024.0 * 1024.0);
-        }
-    }
+        })
+        .map_or(0.0, |rss_pages| {
+            (rss_pages * 4096) as f32 / (1024.0 * 1024.0)
+        });
     (Vec::new(), mem_mb)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn proc_tree_stats() -> (Vec<ProcEntry>, f32) {
+    (Vec::new(), 0.0)
 }
 
 #[cfg(not(windows))]
