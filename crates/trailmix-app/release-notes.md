@@ -1,3 +1,7 @@
+## Build 38 — Lower plugin & background RAM
+- **Leaner WASM plugin runtime.** Tuned `wasmtime` for low memory (no parallel compilation, lighter compiler, smaller reservations) and made the plugin engine unloadable so hiding all columns of a plugin or entering background mode frees its memory immediately.
+- **Accurate RAM readout.** The performance HUD now reports `WorkingSetSize` (matching Task Manager's Memory column) instead of committed virtual memory, so background trimming shows up accurately.
+
 ## Build 37 — Keep running in background & system tray
 - **Optional background mode.** Turn on **Settings → Keep running in background** so closing the window hides Trailmix to the Windows system tray instead of exiting, making **`Ctrl+Alt+E`** and `tm` reopen instantly.
 - **Minimal background RAM.** While hidden, Trailmix hibernates WebView2 tabs, clears image/preview/analyzer/column caches, pauses folder watching and background polling, and trims its Windows working set.

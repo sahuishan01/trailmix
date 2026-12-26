@@ -1438,6 +1438,9 @@ impl App {
         self.images = None;
         self.watcher = None;
         trailmix_material::perf::set_hud(0, false, trailmix_material::perf::HudConfig::default());
+        if let Some(h) = &self.plugins {
+            h.unload_all();
+        }
         self.in_background = true;
         trailmix_material::trim_working_set();
     }

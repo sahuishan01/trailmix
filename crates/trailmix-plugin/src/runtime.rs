@@ -82,6 +82,10 @@ fn why(e: wasmtime::Error) -> String {
 pub fn engine() -> Result<Engine, String> {
     let mut cfg = Config::new();
     cfg.consume_fuel(true);
+    cfg.cranelift_opt_level(wasmtime::OptLevel::None);
+    cfg.memory_reservation(4 * 1024 * 1024);
+    cfg.memory_guard_size(64 * 1024);
+    cfg.memory_init_cow(false);
     Engine::new(&cfg).map_err(|e| e.to_string())
 }
 

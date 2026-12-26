@@ -231,7 +231,7 @@ fn proc_tree_stats() -> (Vec<ProcEntry>, f32) {
         }
         .as_bool()
         {
-            pmc.PrivateUsage as f32 / (1024.0 * 1024.0)
+            pmc.WorkingSetSize as f32 / (1024.0 * 1024.0)
         } else {
             0.0
         };

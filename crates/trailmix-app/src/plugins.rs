@@ -374,6 +374,9 @@ impl App {
     pub fn toggle_column(&mut self, id: &str) {
         if let Some(i) = self.settings.shown_columns.iter().position(|c| c == id) {
             self.settings.shown_columns.remove(i);
+            if let Some(h) = &self.plugins {
+                h.unload_column_owner(id, &self.settings.shown_columns);
+            }
         } else {
             self.settings.shown_columns.push(id.to_string());
         }

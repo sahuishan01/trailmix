@@ -667,3 +667,17 @@ fn a_plugin_cannot_flood_actions_in_one_reply() {
         e => panic!("{e:?}"),
     }
 }
+
+#[test]
+fn unload_all_drops_workers_and_engine_then_reloads_transparently() {
+    let r = root("unload-reload");
+    let json = r#"{"actions":[{"type":"notify","text":"ok"}]}"#;
+    install(&r, "rel", "\"notify\"", replying(json).as_bytes());
+    let (h, rx, _) = host(&r, &[]);
+    h.run_command("rel.go", &Context::default()).unwrap();
+    assert!(matches!(next(&rx), Event::Actions { .. }));
+    h.unload_all();
+    assert_eq!(h.info()[0].status, Status::Unloaded);
+    h.run_command("rel.go", &Context::default()).unwrap();
+    assert!(matches!(next(&rx), Event::Actions { .. }));
+}

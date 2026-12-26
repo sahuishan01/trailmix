@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use trailmix_commands::ExtraCommand;
 
 /// After this many failures in one session the plugin is switched off until restart.
@@ -126,14 +126,20 @@ enum Done {
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
 struct Shared {
-    engine: OnceLock<Result<wasmtime::Engine, String>>,
+    engine: Mutex<Option<wasmtime::Engine>>,
     sink: Sink,
     theme: Mutex<Option<String>>,
 }
 
 impl Shared {
     fn engine(&self) -> Result<wasmtime::Engine, String> {
-        self.engine.get_or_init(runtime::engine).clone()
+        let mut slot = lock(&self.engine);
+        if let Some(eng) = slot.as_ref() {
+            return Ok(eng.clone());
+        }
+        let eng = runtime::engine()?;
+        *slot = Some(eng.clone());
+        Ok(eng)
     }
 }
 
@@ -167,7 +173,7 @@ impl Host {
     /// user switched off.
     pub fn scan(dir: &Path, disabled: &[String], sink: Sink) -> (Host, Vec<Problem>) {
         let shared = Arc::new(Shared {
-            engine: OnceLock::new(),
+            engine: Mutex::new(None),
             sink,
             theme: Mutex::new(None),
         });
@@ -289,6 +295,45 @@ impl Host {
                 *lock(&p.worker) = None;
                 *lock(&p.status) = Status::Unloaded;
             }
+        }
+    }
+
+    /// Stops every running plugin worker and drops the shared WASM engine to reclaim memory.
+    /// Plugins reload transparently on their next command or column request.
+    pub fn unload_all(&self) {
+        for p in &self.plugins {
+            *lock(&p.worker) = None;
+            let mut st = lock(&p.status);
+            if !matches!(*st, Status::Tripped(_)) {
+                *st = Status::Unloaded;
+            }
+        }
+        *lock(&self.shared.engine) = None;
+    }
+
+    /// Stops the worker for the plugin owning `column` if it has no other active columns.
+    pub fn unload_column_owner(&self, column: &str, still_shown: &[String]) {
+        let mut any_live = false;
+        for p in &self.plugins {
+            let owns = p.manifest.columns.iter().any(|c| c.id == column);
+            let keeps_col = p
+                .manifest
+                .columns
+                .iter()
+                .any(|c| still_shown.iter().any(|s| s == &c.id));
+            if owns && !keeps_col {
+                *lock(&p.worker) = None;
+                let mut st = lock(&p.status);
+                if !matches!(*st, Status::Tripped(_)) {
+                    *st = Status::Unloaded;
+                }
+            }
+            if lock(&p.worker).is_some() {
+                any_live = true;
+            }
+        }
+        if !any_live {
+            *lock(&self.shared.engine) = None;
         }
     }
 
