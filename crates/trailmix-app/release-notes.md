@@ -1,3 +1,9 @@
+## Build 39 — Plugin panes, customizable tab bar & start on login
+- **Dedicated plugin panes.** **Web**, **Disk Analyzer**, and plugin UI panels now open as full-area panes instead of floating modals, with switcher chips in the tab bar so you can jump between them and **Files** without losing state.
+- **Clear Trash icon in Disk Analyzer.** Replaced the bare `×` with a crisp themed Trash icon, truncated long names so action buttons never clip, and added a `"Moved <name> to Trash"` status notice.
+- **Customizable tab bar.** Added a **Tab Bar** card in Settings to configure **Position** (`Top` / `Bottom` / `Left` / `Right`), **Visibility** (`Always` / `Multiple` / `Hidden`), and **Size** (`Compact` / `Normal` / `Large`), plus a `Toggle tab bar visibility` Command Palette entry.
+- **Start on login & startup options.** Added a dedicated **Startup & Background** card in Settings with **Start on login** (Windows per-user Run entry, no admin rights needed, removed automatically on uninstall), **Start hidden in tray** (launches with `--background` straight into the system tray at minimal RAM), **Restore last tabs**, and the existing **Keep running in background** toggle.
+
 ## Build 38 — Lower plugin & background RAM
 - **Leaner WASM plugin runtime.** Tuned `wasmtime` for low memory (no parallel compilation, lighter compiler, smaller reservations) and made the plugin engine unloadable so hiding all columns of a plugin or entering background mode frees its memory immediately.
 - **Accurate RAM readout.** The performance HUD now reports `WorkingSetSize` (matching Task Manager's Memory column) instead of committed virtual memory, so background trimming shows up accurately.

@@ -87,3 +87,28 @@ pub fn icon(k: &Tokens, category: Category) -> El {
             .child(mark),
     )
 }
+
+/// Crisp geometric trash-can icon drawn from plain shapes so it matches every theme.
+pub fn trash_icon(color: Color) -> El {
+    col()
+        .size(14.0, 14.0)
+        .items_center()
+        .justify_center()
+        .gap(1.0)
+        // Top handle.
+        .child(el().size(5.0, 1.5).radius(0.75).fill(color))
+        // Lid bar.
+        .child(el().size(11.0, 1.5).radius(0.75).fill(color))
+        // Bin body with two vertical slits.
+        .child(
+            row()
+                .size(9.0, 8.5)
+                .corners([0.5, 0.5, 2.0, 2.0])
+                .border(1.2, color)
+                .items_center()
+                .justify_center()
+                .gap(2.0)
+                .child(el().size(1.1, 4.5).radius(0.5).fill(color))
+                .child(el().size(1.1, 4.5).radius(0.5).fill(color)),
+        )
+}

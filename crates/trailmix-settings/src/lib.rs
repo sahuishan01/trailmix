@@ -76,6 +76,18 @@ pub struct Settings {
     pub web_persist_history: bool,
     /// Hide to the system tray and trim memory when closing the window instead of quitting.
     pub keep_in_background: bool,
+    /// Start Trailmix automatically when logging into Windows.
+    pub auto_start: bool,
+    /// When auto-started on login (`--background`), start hidden in the tray.
+    pub start_in_background: bool,
+    /// Reopen the previous session's tabs on startup instead of opening Home.
+    pub restore_session: bool,
+    /// Tab bar placement: `"top"`, `"bottom"`, `"left"`, or `"right"`.
+    pub tab_bar_position: String,
+    /// Tab bar visibility: `"always"`, `"multiple"`, or `"hidden"`.
+    pub tab_bar_visibility: String,
+    /// Tab bar thickness: `"compact"`, `"normal"`, or `"large"`.
+    pub tab_bar_size: String,
     /// Folders the user pinned to the sidebar.
     pub favorites: Vec<PathBuf>,
     /// Plugin ids the user has switched off.
@@ -126,6 +138,12 @@ impl Default for Settings {
             web_persist_tabs: true,
             web_persist_history: true,
             keep_in_background: false,
+            auto_start: false,
+            start_in_background: true,
+            restore_session: true,
+            tab_bar_position: "top".into(),
+            tab_bar_visibility: "always".into(),
+            tab_bar_size: "normal".into(),
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),
             shown_columns: Vec::new(),
@@ -280,5 +298,11 @@ mod tests {
         assert_eq!(s.theme, "x");
         assert!(!s.show_hidden_files);
         assert!(!s.keep_in_background);
+        assert!(!s.auto_start);
+        assert!(s.start_in_background);
+        assert!(s.restore_session);
+        assert_eq!(s.tab_bar_position, "top");
+        assert_eq!(s.tab_bar_visibility, "always");
+        assert_eq!(s.tab_bar_size, "normal");
     }
 }

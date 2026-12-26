@@ -265,6 +265,7 @@ impl App {
             && let Some(&id) = graph.by_path.get(&path)
         {
             self.disk_analyzer.open = true;
+            self.show_pane(crate::app::ActivePane::DiskAnalyzer);
             self.focus_disk_node(id);
             return;
         }
@@ -282,6 +283,7 @@ impl App {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.disk_analyzer.open = true;
+        self.show_pane(crate::app::ActivePane::DiskAnalyzer);
         self.disk_analyzer.root = path.clone();
         self.disk_analyzer.scanning = true;
         self.disk_analyzer.progress = DiskScanProgress {
@@ -344,6 +346,10 @@ impl App {
             prev.store(true, Ordering::Relaxed);
         }
         self.disk_analyzer.open = false;
+        self.disk_analyzer.graph = None;
+        if self.active_pane == crate::app::ActivePane::DiskAnalyzer {
+            self.show_pane(crate::app::ActivePane::Files);
+        }
     }
 
     pub fn focus_disk_node(&mut self, id: NodeId) {
@@ -402,14 +408,20 @@ impl App {
     ) {
         match result {
             Ok(()) => {
+                let mut deleted_name = None;
                 if self.disk_analyzer.root == root
                     && let Some(graph) = &mut self.disk_analyzer.graph
-                    && let Some(parent_id) = graph.remove_subtree(node_id)
                 {
-                    self.disk_analyzer.expanded.remove(&node_id);
-                    if self.disk_analyzer.focused == node_id {
-                        self.disk_analyzer.focused = parent_id;
+                    deleted_name = Some(graph.node(node_id).name.clone());
+                    if let Some(parent_id) = graph.remove_subtree(node_id) {
+                        self.disk_analyzer.expanded.remove(&node_id);
+                        if self.disk_analyzer.focused == node_id {
+                            self.disk_analyzer.focused = parent_id;
+                        }
                     }
+                }
+                if let Some(name) = deleted_name {
+                    self.info = Some(format!("Moved {name} to Trash"));
                 }
             }
             Err(e) => {

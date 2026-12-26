@@ -62,13 +62,14 @@ type StartupArgs = (
     Settings,
     trailmix_material::Os,
     trailmix_settings::session::Session,
+    bool,
 );
 
 static STARTUP_ARGS: std::sync::OnceLock<std::sync::Mutex<Option<StartupArgs>>> =
     std::sync::OnceLock::new();
 
 fn init() -> App {
-    let (settings, os, session) = STARTUP_ARGS
+    let (settings, os, session, start_hidden) = STARTUP_ARGS
         .get()
         .and_then(|m| m.lock().ok().and_then(|mut g| g.take()))
         .unwrap_or_else(|| {
@@ -76,11 +77,14 @@ fn init() -> App {
                 Settings::load(&config_path()).settings(),
                 trailmix_material::Os::detect(),
                 trailmix_settings::session::Session::load(&app::session_path()),
+                false,
             )
         });
     let cli = cli_path();
-    // With a path on the command line that folder is shown; otherwise the last tabs return.
-    let restored = cli.is_none() && session.tabs.first().is_some_and(|p| p.is_dir());
+    // With a path on the command line that folder is shown; otherwise the last tabs return (when enabled).
+    let restored = cli.is_none()
+        && settings.restore_session
+        && session.tabs.first().is_some_and(|p| p.is_dir());
     let start = cli
         .filter(|_| !restored)
         .and_then(|p| std::fs::canonicalize(p).ok())
@@ -99,6 +103,7 @@ fn init() -> App {
         start
     };
     let mut app = App::with_os(start, settings, os);
+    app.started_hidden = start_hidden;
     app.split_ratio = session.split_ratio;
     if restored {
         app.restore_session(&session);
@@ -334,7 +339,8 @@ fn main() {
     // Already running? Hand the path over, or just raise the window when launched with no args.
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let new_window = args.iter().any(|a| a == "--new-window");
-    if !new_window {
+    let start_hidden = args.iter().any(|a| a == "--background");
+    if !new_window && !start_hidden {
         let cfg = config_path();
         if let Some(dir) = cfg.parent() {
             if let Some(path) = cli_path() {
@@ -361,7 +367,12 @@ fn main() {
         trailmix_material::Resolved::Native(kind) => glass::material_of(kind),
         _ => rune::WindowBackdrop::None,
     };
-    let _ = STARTUP_ARGS.set(std::sync::Mutex::new(Some((settings, os, session))));
+    let _ = STARTUP_ARGS.set(std::sync::Mutex::new(Some((
+        settings,
+        os,
+        session,
+        start_hidden,
+    ))));
     let mut app = rune::App::new(AppSpec::<App> {
         poll: Some(poll),
         on_key: Some(on_key),
@@ -607,17 +618,19 @@ fn main() {
     // So `tm <path>`, `Ctrl+Alt+E`, and the tray icon can reopen/raise this window.
     let handle = app.handle();
     app::set_raise(move || handle.open());
-    app = app
-        .keep_running()
-        .on_close_request(|s: &mut App, tx: &mut Tx| {
-            if s.settings.keep_in_background && !s.want_quit {
-                s.enter_background();
-                rune::CloseResponse::Close
-            } else {
-                tx.quit();
-                rune::CloseResponse::Close
-            }
-        });
+    let mut app = app.keep_running();
+    if start_hidden {
+        app = app.windowless();
+    }
+    let app = app.on_close_request(|s: &mut App, tx: &mut Tx| {
+        if s.settings.keep_in_background && !s.want_quit {
+            s.enter_background();
+            rune::CloseResponse::Close
+        } else {
+            tx.quit();
+            rune::CloseResponse::Close
+        }
+    });
     app.run();
 }
 
@@ -3693,5 +3706,143 @@ mod tests {
                 rt.state.close_menu();
             }
         }
+    }
+
+    #[test]
+    fn disk_analyzer_opens_as_pane_with_trash_button_and_preserves_state_on_switch() {
+        let (mut rt, work) = ops_runtime();
+        let child_path = work.join("a.txt");
+        let mut by_path = std::collections::HashMap::new();
+        by_path.insert(work.clone(), 0);
+        by_path.insert(child_path.clone(), 1);
+        let graph = diskanalyzer::DiskGraph {
+            nodes: vec![
+                diskanalyzer::DiskGraphNode {
+                    id: 0,
+                    parent: None,
+                    name: "work".into(),
+                    path: work.clone(),
+                    size: 100,
+                    files: 1,
+                    dirs: 0,
+                    is_dir: true,
+                    children: vec![1],
+                },
+                diskanalyzer::DiskGraphNode {
+                    id: 1,
+                    parent: Some(0),
+                    name: "a.txt".into(),
+                    path: child_path,
+                    size: 100,
+                    files: 1,
+                    dirs: 0,
+                    is_dir: false,
+                    children: vec![],
+                },
+            ],
+            root: 0,
+            by_path,
+        };
+        rt.state.disk_analyzer.open = true;
+        rt.state.disk_analyzer.root = work;
+        rt.state.disk_analyzer.graph = Some(graph);
+        rt.state.disk_analyzer.focused = 0;
+        rt.state.disk_analyzer.expanded.insert(0);
+        rt.state.show_pane(app::ActivePane::DiskAnalyzer);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+
+        assert_eq!(rt.state.active_pane, app::ActivePane::DiskAnalyzer);
+        assert!(rt.find("disk-analyzer-pane").is_some());
+        assert!(rt.find("disk-analyzer-layer").is_none());
+        assert!(rt.find("da-del-0").is_none());
+        assert!(rt.find("da-del-1").is_some());
+
+        // Switching back to Files keeps Disk Analyzer open with its graph intact.
+        rt.state.show_pane(app::ActivePane::Files);
+        assert_eq!(rt.state.active_pane, app::ActivePane::Files);
+        assert!(rt.state.disk_analyzer.open);
+        assert!(rt.state.disk_analyzer.graph.is_some());
+
+        // Closing Disk Analyzer clears the graph and returns to Files if active.
+        rt.state.show_pane(app::ActivePane::DiskAnalyzer);
+        rt.state.close_disk_analyzer();
+        assert!(!rt.state.disk_analyzer.open);
+        assert!(rt.state.disk_analyzer.graph.is_none());
+        assert_eq!(rt.state.active_pane, app::ActivePane::Files);
+    }
+
+    #[test]
+    fn plugin_ui_opens_as_pane_and_closes_back_to_files() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.plugin_ui = plugins::PluginUiState {
+            open: true,
+            plugin_id: "demo".into(),
+            title: "Demo Plugin".into(),
+            subtitle: Some("Pane test".into()),
+            body: vec![],
+        };
+        rt.state.show_pane(app::ActivePane::PluginUi);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+
+        assert_eq!(rt.state.active_pane, app::ActivePane::PluginUi);
+        assert!(rt.find("plugin-ui-pane").is_some());
+
+        rt.state.close_plugin_ui();
+        assert!(!rt.state.plugin_ui.open);
+        assert_eq!(rt.state.active_pane, app::ActivePane::Files);
+    }
+
+    #[test]
+    fn tab_bar_visibility_and_webview_bounds() {
+        let (mut rt, _work) = ops_runtime();
+
+        rt.state.settings.tab_bar_visibility = "always".into();
+        assert!(view::tab_bar_shown(&rt.state));
+
+        rt.state.settings.tab_bar_visibility = "hidden".into();
+        assert!(!view::tab_bar_shown(&rt.state));
+
+        rt.state.settings.tab_bar_visibility = "multiple".into();
+        let expected_single = rt.state.explorer.tabs().len() > 1 || rt.state.has_web_plugin();
+        assert_eq!(view::tab_bar_shown(&rt.state), expected_single);
+        rt.state.disk_analyzer.open = true;
+        assert!(view::tab_bar_shown(&rt.state));
+
+        // Toggling via view.tab_bar flips between hidden and always.
+        rt.state.settings.tab_bar_visibility = "always".into();
+        assert!(rt.state.run_command("view.tab_bar"));
+        assert_eq!(rt.state.settings.tab_bar_visibility, "hidden");
+        assert!(rt.state.run_command("view.tab_bar"));
+        assert_eq!(rt.state.settings.tab_bar_visibility, "always");
+
+        let win = (1000.0, 640.0);
+        let top = view::webview_bounds_for(win, "top", true, "normal");
+        assert_eq!((top.x, top.y, top.width, top.height), (0, 78, 1000, 536));
+
+        let bottom = view::webview_bounds_for(win, "bottom", true, "normal");
+        assert_eq!(
+            (bottom.x, bottom.y, bottom.width, bottom.height),
+            (0, 38, 1000, 536)
+        );
+
+        let left = view::webview_bounds_for(win, "left", true, "normal");
+        assert_eq!(
+            (left.x, left.y, left.width, left.height),
+            (184, 38, 816, 576)
+        );
+
+        let right = view::webview_bounds_for(win, "right", true, "normal");
+        assert_eq!(
+            (right.x, right.y, right.width, right.height),
+            (0, 38, 816, 576)
+        );
+
+        let hidden = view::webview_bounds_for(win, "left", false, "normal");
+        assert_eq!(
+            (hidden.x, hidden.y, hidden.width, hidden.height),
+            (0, 38, 1000, 576)
+        );
     }
 }

@@ -223,6 +223,7 @@ cmds! {
     ("view.grid", "Switch between list and thumbnail grid", ["Alt+G"]),
     ("view.preview", "Show or hide the preview pane", ["Alt+P"]),
     ("view.sidebar", "Show or hide the sidebar", ["Mod+B"]),
+    ("view.tab_bar", "Show or hide the tab bar", []),
     ("view.glass", "Glass effect: on or off", []),
     ("view.split", "Split view: toggle second pane", ["F3"]),
     ("pane.swap", "Switch to the other pane", ["F4"]),

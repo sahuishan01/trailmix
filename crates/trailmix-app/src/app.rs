@@ -128,6 +128,16 @@ pub enum Msg {
     Quit,
 }
 
+/// Which primary content pane fills the main window area below/beside the tab bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActivePane {
+    #[default]
+    Files,
+    Web,
+    DiskAnalyzer,
+    PluginUi,
+}
+
 /// The open right-click menu.
 pub struct MenuState {
     pub x: f32,
@@ -246,6 +256,10 @@ pub struct App {
     tray: Option<trailmix_material::TrayHandle>,
     /// True while the window is hidden to the tray with caches shed.
     pub in_background: bool,
+    /// True when launched with `--background` (auto-start on login).
+    pub started_hidden: bool,
+    /// Which dedicated pane currently occupies the main content area.
+    pub active_pane: ActivePane,
     /// Set by `app.quit` or the tray Quit action so `poll()` exits the event loop.
     pub want_quit: bool,
     /// `[offset, max offset, viewport]` of the left and right list, as the lists last reported.
@@ -559,6 +573,8 @@ impl App {
             instance: None,
             tray: None,
             in_background: false,
+            started_hidden: false,
+            active_pane: ActivePane::Files,
             want_quit: false,
             scroll_pos: Default::default(),
             scroll_drawn: Default::default(),
@@ -657,6 +673,9 @@ impl App {
         let dir = self.plugins_dir();
         self.start_plugins(&dir);
         self.sync_tray();
+        if self.started_hidden {
+            self.enter_background();
+        }
         crate::trace_startup("attach_done");
     }
 
@@ -1393,9 +1412,9 @@ impl App {
         }
     }
 
-    /// Starts or removes the system tray icon to match `settings.keep_in_background`.
+    /// Starts or removes the system tray icon to match `settings.keep_in_background` (or `--background`).
     pub fn sync_tray(&mut self) {
-        if !self.settings.keep_in_background {
+        if !self.settings.keep_in_background && !self.started_hidden {
             self.tray = None;
             return;
         }
@@ -1417,6 +1436,28 @@ impl App {
             Ok(h) => self.tray = Some(h),
             Err(e) => self.notice = Some(format!("System tray unavailable: {e}")),
         }
+    }
+
+    /// Turns auto-start on login on or off via the OS per-user Run key.
+    pub fn set_auto_start(&mut self, on: bool) {
+        match trailmix_material::autostart::set_enabled(on, self.settings.start_in_background) {
+            Ok(()) => {
+                self.settings.auto_start = on;
+                self.save_settings();
+            }
+            Err(e) => self.notice = Some(e),
+        }
+    }
+
+    /// Updates whether login auto-start passes `--background` (updating the Run key if active).
+    pub fn set_start_in_background(&mut self, on: bool) {
+        self.settings.start_in_background = on;
+        if self.settings.auto_start
+            && let Err(e) = trailmix_material::autostart::set_enabled(true, on)
+        {
+            self.notice = Some(e);
+        }
+        self.save_settings();
     }
 
     /// Sheds caches, WebView processes, watchers, and OS working-set pages while hidden in tray.
@@ -1567,6 +1608,32 @@ impl App {
         !self.web_tabs.is_empty() || self.plugins.as_ref().is_some_and(|h| h.owns("web.open"))
     }
 
+    /// Switches the active main-window pane, suspending WebView whenever leaving `Web`.
+    pub fn show_pane(&mut self, pane: ActivePane) {
+        if pane == ActivePane::Web {
+            self.active_pane = ActivePane::Web;
+            self.webview_visible = true;
+            self.ensure_active_web_tab_loaded();
+            let b = self.webview_bounds.get();
+            if let Some(tab) = self.web_tabs.get_mut(self.web_active) {
+                tab.last_active_at = std::time::Instant::now();
+                if let Some(host) = tab.host.as_mut() {
+                    let _ = host.resume();
+                    if b.width > 0 && b.height > 0 {
+                        host.set_bounds_if_changed(b);
+                    }
+                }
+                self.webview_url = TextEdit::new(&tab.url);
+            }
+        } else {
+            if self.webview_visible {
+                self.webview_visible = false;
+                self.suspend_web_tab(self.web_active);
+            }
+            self.active_pane = pane;
+        }
+    }
+
     pub fn open_web_tab(&mut self, url: &str) {
         let plugin_dir = self.plugins_dir().join("web");
         let cfg = match trailmix_webview::WebViewConfig::new(&plugin_dir, url) {
@@ -1597,6 +1664,7 @@ impl App {
                     last_active_at: std::time::Instant::now(),
                 });
                 self.web_active = self.web_tabs.len() - 1;
+                self.active_pane = ActivePane::Web;
                 self.webview_visible = true;
                 self.webview_url = TextEdit::new(&current);
                 self.info = Some(format!("WebView opened: {current}"));
@@ -1613,6 +1681,7 @@ impl App {
             self.suspend_web_tab(self.web_active);
         }
         self.web_active = idx;
+        self.active_pane = ActivePane::Web;
         self.webview_visible = true;
         self.ensure_active_web_tab_loaded();
         let b = self.webview_bounds.get();
@@ -1639,6 +1708,9 @@ impl App {
         if self.web_tabs.is_empty() {
             self.web_active = 0;
             self.webview_visible = false;
+            if self.active_pane == ActivePane::Web {
+                self.active_pane = ActivePane::Files;
+            }
             trailmix_webview::release_environment();
             if !self.settings.web_persist_history {
                 trailmix_webview::clear_browsing_data(&self.plugins_dir().join("web"));
@@ -1665,22 +1737,10 @@ impl App {
     }
 
     pub fn toggle_webview(&mut self) {
-        if self.webview_visible {
-            self.webview_visible = false;
-            self.suspend_web_tab(self.web_active);
+        if self.active_pane == ActivePane::Web {
+            self.show_pane(ActivePane::Files);
         } else if !self.web_tabs.is_empty() {
-            self.webview_visible = true;
-            self.ensure_active_web_tab_loaded();
-            let b = self.webview_bounds.get();
-            if let Some(tab) = self.web_tabs.get_mut(self.web_active) {
-                if let Some(host) = tab.host.as_mut() {
-                    let _ = host.resume();
-                    if b.width > 0 && b.height > 0 {
-                        host.set_bounds_if_changed(b);
-                    }
-                }
-                self.webview_url = TextEdit::new(&tab.url);
-            }
+            self.show_pane(ActivePane::Web);
         } else {
             self.run_plugin_command("web.open");
         }

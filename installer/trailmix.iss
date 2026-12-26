@@ -51,6 +51,8 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\Trailmix\command"; ValueTy
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Trailmix"; ValueType: string; ValueData: "Open with Trailmix"; Flags: uninsdeletekey; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Trailmix"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\trailmix.exe"""; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Trailmix\command"; ValueType: string; ValueData: """{app}\trailmix.exe"" ""%V"""; Tasks: contextmenu
+; Remove optional auto-start entry on uninstall if the user enabled it in Settings.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Trailmix"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\trailmix.exe"; Description: "Start Trailmix"; Flags: nowait postinstall skipifsilent

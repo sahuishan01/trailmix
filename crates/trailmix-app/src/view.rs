@@ -52,6 +52,142 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         v if v <= 0.0 => cx.reduced_motion(true),
         v => cx.time_scale(v.clamp(0.25, 10.0)),
     }
+    let pos = s.settings.tab_bar_position.as_str();
+    let show_tb = tab_bar_shown(s);
+    let tb_w = if show_tb && matches!(pos, "left" | "right") {
+        tab_bar_width(&s.settings.tab_bar_size)
+    } else {
+        0.0
+    };
+    let top_drag = !(show_tb && pos == "top");
+    let drag_h = if top_drag
+        && !matches!(
+            s.active_pane,
+            crate::app::ActivePane::Files | crate::app::ActivePane::Web
+        ) {
+        34.0
+    } else {
+        0.0
+    };
+    if s.active_pane == crate::app::ActivePane::Web {
+        s.webview_bounds.set(webview_bounds_for(
+            window,
+            &s.settings.tab_bar_position,
+            show_tb,
+            &s.settings.tab_bar_size,
+        ));
+    }
+
+    let mut content_col = col().grow(1.0).min_w(0.0).min_h(0.0);
+    if drag_h > 0.0 {
+        content_col = content_col.child(top_drag_strip(s, insets));
+    }
+    match s.active_pane {
+        crate::app::ActivePane::Files => {
+            let mut tb = toolbar(s);
+            if top_drag {
+                tb = tb
+                    .pl(8.0
+                        + if pos == "left" && show_tb {
+                            0.0
+                        } else {
+                            insets.leading
+                        })
+                    .pr(8.0
+                        + if pos == "right" && show_tb {
+                            0.0
+                        } else {
+                            insets.trailing
+                        })
+                    .window_drag();
+            }
+            content_col = content_col
+                .child(tb)
+                .child(crate::overlays::search_bar(s))
+                .child(crate::overlays::search_results(s))
+                .child(conflict_banner(s))
+                .child(
+                    row()
+                        .key("main")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .child(crate::sidebar::sidebar(s))
+                        .child(
+                            col()
+                                .key("lists")
+                                .fill(crate::glass::fill(s, &k.bg_primary, Surface::Content))
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .min_h(0.0)
+                                .child(unsplit_header(s))
+                                .child(panes(
+                                    s,
+                                    window.0 - tb_w - s.preview_extent() - s.sidebar_extent(),
+                                )),
+                        )
+                        .child(crate::preview::pane(s, cx)),
+                );
+        }
+        crate::app::ActivePane::Web => {
+            let mut wb = webview_bar(s);
+            if top_drag {
+                wb = wb
+                    .pl(8.0
+                        + if pos == "left" && show_tb {
+                            0.0
+                        } else {
+                            insets.leading
+                        })
+                    .pr(8.0
+                        + if pos == "right" && show_tb {
+                            0.0
+                        } else {
+                            insets.trailing
+                        })
+                    .window_drag();
+            }
+            content_col = content_col
+                .child(wb)
+                .child(el().key("webview-space").w_full().grow(1.0).min_h(0.0));
+        }
+        crate::app::ActivePane::DiskAnalyzer => {
+            content_col = content_col.child(crate::overlays::disk_analyzer_pane(s));
+        }
+        crate::app::ActivePane::PluginUi => {
+            content_col = content_col.child(crate::overlays::plugin_ui_pane(s));
+        }
+    }
+    content_col = content_col.child(job_panel(s)).child(status_bar(s));
+
+    let shell: El = match (show_tb, pos) {
+        (true, "bottom") => col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(content_col)
+            .child(tab_bar(s, insets, true)),
+        (true, "left") => row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(tab_bar_vertical(s, insets, tb_w, false))
+            .child(content_col),
+        (true, "right") => row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(content_col)
+            .child(tab_bar_vertical(s, insets, tb_w, true)),
+        (true, _) => col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(tab_bar(s, insets, false))
+            .child(content_col),
+        (false, _) => content_col,
+    };
+
     col()
         .w_full()
         .h_full()
@@ -61,49 +197,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             crate::glass::root_fill(s, cx.window_backdrop())
         })
         .children(crate::glass::wash(s, window, cx.window_backdrop()))
-        .child(tab_bar(s, insets))
-        .children(if s.webview_visible {
-            let y = 74i32; // tab_bar (36) + webview_bar (38)
-            let h = (window.1 - y as f32 - 26.0).max(0.0) as u32;
-            s.webview_bounds.set(trailmix_webview::Bounds {
-                x: 0,
-                y,
-                width: window.0.max(0.0) as u32,
-                height: h,
-            });
-            vec![
-                webview_bar(s),
-                el().key("webview-space").w_full().grow(1.0).min_h(0.0),
-            ]
-        } else {
-            vec![toolbar(s)]
-        })
-        .child(crate::overlays::search_bar(s))
-        .child(crate::overlays::search_results(s))
-        .child(conflict_banner(s))
-        .child(if s.webview_visible {
-            el().key("main-hidden")
-        } else {
-            row()
-                .key("main")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(crate::sidebar::sidebar(s))
-                .child(
-                    col()
-                        .key("lists")
-                        .fill(crate::glass::fill(s, &k.bg_primary, Surface::Content))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .min_h(0.0)
-                        .child(unsplit_header(s))
-                        .child(panes(s, window.0 - s.preview_extent() - s.sidebar_extent())),
-                )
-                .child(crate::preview::pane(s, cx))
-        })
-        .child(job_panel(s))
-        .child(status_bar(s))
+        .child(shell)
         .child(context_menu(s, window))
         .child(crate::overlays::palette(s, window))
         .child(crate::overlays::settings(s, window))
@@ -113,8 +207,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::preview::quick_look(s, cx, window))
         .child(properties_panel(s, window))
         .child(crate::dupes::dialog(s, window))
-        .child(crate::overlays::disk_analyzer(s, window))
-        .child(crate::overlays::plugin_ui(s, window))
         .child(crate::plugininstall::dialog(s, window))
         .child(crate::whatsnew::dialog(s, window))
         .child(crate::overlays::perf_hud(s, window))
@@ -144,22 +236,366 @@ fn button(k: &Tokens, key: &str, label: &str, enabled: bool, f: impl Fn(&mut App
 /// traffic lights sit in it).
 pub const TAB_H: f32 = 40.0;
 
-fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
+pub(crate) fn tab_bar_height(size: &str) -> f32 {
+    match size {
+        "compact" => 30.0,
+        "large" => 48.0,
+        _ => TAB_H,
+    }
+}
+
+pub(crate) fn tab_bar_width(size: &str) -> f32 {
+    match size {
+        "compact" => 148.0,
+        "large" => 224.0,
+        _ => 184.0,
+    }
+}
+
+pub(crate) fn tab_bar_shown(s: &App) -> bool {
+    match s.settings.tab_bar_visibility.as_str() {
+        "hidden" => false,
+        "multiple" => {
+            s.explorer.tabs().len() > 1
+                || s.has_web_plugin()
+                || s.disk_analyzer.open
+                || s.plugin_ui.open
+                || s.active_pane != crate::app::ActivePane::Files
+        }
+        _ => true,
+    }
+}
+
+pub(crate) fn webview_bounds_for(
+    window: (f32, f32),
+    pos: &str,
+    show_tb: bool,
+    size: &str,
+) -> trailmix_webview::Bounds {
+    let tb_h = if show_tb && matches!(pos, "top" | "bottom") {
+        tab_bar_height(size)
+    } else {
+        0.0
+    };
+    let tb_w = if show_tb && matches!(pos, "left" | "right") {
+        tab_bar_width(size)
+    } else {
+        0.0
+    };
+    let x = if show_tb && pos == "left" { tb_w } else { 0.0 };
+    let y = if show_tb && pos == "top" { tb_h } else { 0.0 } + 38.0; // webview_bar
+    let width = (window.0 - tb_w).max(0.0);
+    let height = (window.1 - tb_h - 38.0 - 26.0).max(0.0); // webview_bar + status_bar
+    trailmix_webview::Bounds {
+        x: x as i32,
+        y: y as i32,
+        width: width as u32,
+        height: height as u32,
+    }
+}
+
+fn top_drag_strip(s: &App, insets: rune::ChromeInsets) -> El {
     let k = &s.theme.tokens;
-    let ex = &s.explorer;
-    let bar = row()
+    row()
+        .key("top-drag-strip")
         .w_full()
-        .h(TAB_H)
+        .h(34.0)
         .pl(8.0 + insets.leading)
         .pr(8.0 + insets.trailing)
-        .gap(4.0)
-        // Empty parts of the bar move the window; the tabs and buttons keep their presses.
+        .gap(6.0)
+        .items_center()
         .window_drag()
+        .fill(crate::glass::fill(s, &k.bg_window, Surface::Chrome))
+        .child(spacer())
+        .child(pane_chips(s, false))
+        .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
+        .child(button(k, "settings-open", "⚙", true, |s| {
+            s.open_settings()
+        }))
+}
+
+/// Switcher chips for Files, Web, Disk Analyzer, and any open declarative plugin UI pane.
+fn pane_chips(s: &App, vertical: bool) -> El {
+    let k = &s.theme.tokens;
+    let mut wrap = if vertical {
+        col().w_full().gap(4.0)
+    } else {
+        row().gap(4.0).items_center()
+    };
+    if s.active_pane != crate::app::ActivePane::Files {
+        wrap = wrap.child(crate::overlays::chip(
+            k,
+            "pane-files".into(),
+            "Files",
+            false,
+            |s| s.show_pane(crate::app::ActivePane::Files),
+        ));
+    }
+    if s.has_web_plugin() {
+        wrap = wrap.child(crate::overlays::chip(
+            k,
+            "webview-toggle".into(),
+            "Web",
+            s.active_pane == crate::app::ActivePane::Web,
+            |s| s.toggle_webview(),
+        ));
+    }
+    if s.disk_analyzer.open {
+        let active = s.active_pane == crate::app::ActivePane::DiskAnalyzer;
+        wrap = wrap.child(
+            row()
+                .key("pane-disk-analyzer")
+                .h(26.0)
+                .px(8.0)
+                .gap(4.0)
+                .radius(6.0)
+                .items_center()
+                .fill(if active {
+                    c(&k.accent).alpha(0.22)
+                } else {
+                    c(&k.bg_recessed)
+                })
+                .border(
+                    1.0,
+                    if active {
+                        c(&k.accent)
+                    } else {
+                        c(&k.border_subtle)
+                    },
+                )
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut App| s.show_pane(crate::app::ActivePane::DiskAnalyzer))
+                .child(
+                    text("Disk Analyzer")
+                        .font(type_::LABEL)
+                        .color(if active {
+                            c(&k.text_primary)
+                        } else {
+                            c(&k.text_secondary)
+                        })
+                        .truncate(),
+                )
+                .child(
+                    el().key("pane-disk-analyzer-close")
+                        .role("button")
+                        .label("Close Disk Analyzer")
+                        .size(16.0, 16.0)
+                        .radius(4.0)
+                        .center()
+                        .hover_fill(c(&k.row_hover))
+                        .on_press(|s: &mut App| s.close_disk_analyzer())
+                        .child(text("×").font(type_::LABEL).color(c(&k.text_muted))),
+                ),
+        );
+    }
+    if s.plugin_ui.open {
+        let active = s.active_pane == crate::app::ActivePane::PluginUi;
+        let label = if s.plugin_ui.title.is_empty() {
+            "Plugin".to_string()
+        } else {
+            s.plugin_ui.title.clone()
+        };
+        wrap = wrap.child(
+            row()
+                .key("pane-plugin-ui")
+                .h(26.0)
+                .px(8.0)
+                .gap(4.0)
+                .radius(6.0)
+                .items_center()
+                .fill(if active {
+                    c(&k.accent).alpha(0.22)
+                } else {
+                    c(&k.bg_recessed)
+                })
+                .border(
+                    1.0,
+                    if active {
+                        c(&k.accent)
+                    } else {
+                        c(&k.border_subtle)
+                    },
+                )
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut App| s.show_pane(crate::app::ActivePane::PluginUi))
+                .child(
+                    text(label)
+                        .font(type_::LABEL)
+                        .color(if active {
+                            c(&k.text_primary)
+                        } else {
+                            c(&k.text_secondary)
+                        })
+                        .truncate(),
+                )
+                .child(
+                    el().key("pane-plugin-ui-close")
+                        .role("button")
+                        .label("Close plugin pane")
+                        .size(16.0, 16.0)
+                        .radius(4.0)
+                        .center()
+                        .hover_fill(c(&k.row_hover))
+                        .on_press(|s: &mut App| s.close_plugin_ui())
+                        .child(text("×").font(type_::LABEL).color(c(&k.text_muted))),
+                ),
+        );
+    }
+    wrap
+}
+
+fn tab_bar_vertical(s: &App, insets: rune::ChromeInsets, width: f32, right: bool) -> El {
+    let k = &s.theme.tokens;
+    let ex = &s.explorer;
+    let row_h = (tab_bar_height(&s.settings.tab_bar_size) - 6.0).max(24.0);
+    let mut tabs = col()
+        .key("tab-strip")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(2.0);
+    if s.active_pane == crate::app::ActivePane::Web {
+        for (i, tab) in s.web_tabs.iter().enumerate() {
+            let active = i == s.web_active;
+            tabs = tabs.child(
+                row()
+                    .key(format!("web-tab-{}", tab.id))
+                    .w_full()
+                    .h(row_h)
+                    .px(8.0)
+                    .gap(6.0)
+                    .radius(6.0)
+                    .items_center()
+                    .fill(if active {
+                        c(&k.bg_secondary)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.activate_web_tab(i))
+                    .child(
+                        text(tab.title.clone())
+                            .color(c(&k.text_primary))
+                            .truncate()
+                            .grow(1.0),
+                    )
+                    .child(
+                        el().key(format!("web-tab-close-{}", tab.id))
+                            .role("button")
+                            .label("Close tab")
+                            .size(16.0, 16.0)
+                            .radius(4.0)
+                            .center()
+                            .hover_fill(c(&k.row_hover))
+                            .on_press(move |s: &mut App| s.close_web_tab(i))
+                            .child(text("×").color(c(&k.text_muted))),
+                    ),
+            );
+        }
+        tabs = tabs.child(button(k, "web-new-tab", "+", true, |s| {
+            s.open_web_tab("https://duckduckgo.com");
+        }));
+    } else {
+        for (i, t) in ex.tabs().iter().enumerate() {
+            let active = i == ex.active_index() && s.active_pane == crate::app::ActivePane::Files;
+            if ex.partner_index() == Some(i) {
+                continue;
+            }
+            let title = if ex.is_pinned(t.id) {
+                format!("◆ {}", pane_title(t))
+            } else {
+                pane_title(t)
+            };
+            let id = t.id;
+            tabs = tabs.child(
+                el().key(format!("tab-{}", id.0))
+                    .role("tab")
+                    .label(title.clone())
+                    .w_full()
+                    .h(row_h)
+                    .px(10.0)
+                    .radius(6.0)
+                    .items_center()
+                    .fill(if active {
+                        c(&k.bg_secondary)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| {
+                        s.show_pane(crate::app::ActivePane::Files);
+                        s.activate_tab(id);
+                    })
+                    .child(
+                        text(title)
+                            .color(if active {
+                                c(&k.text_primary)
+                            } else {
+                                c(&k.text_secondary)
+                            })
+                            .truncate(),
+                    ),
+            );
+        }
+        tabs = tabs.child(button(k, "new-tab", "+", true, |s| {
+            s.show_pane(crate::app::ActivePane::Files);
+            s.dispatch(Command::NewTab);
+        }));
+    }
+    let _ = insets;
+    col()
+        .key("tab-bar-vertical")
+        .w(width)
+        .h_full()
+        .min_h(0.0)
+        .px(6.0)
+        .py(8.0)
+        .gap(8.0)
+        .fill(crate::glass::fill(s, &k.bg_window, Surface::Chrome))
+        .backdrop_blur(crate::glass::blur(s))
+        .border_sides(
+            if right {
+                [0.0, 0.0, 0.0, 1.0]
+            } else {
+                [0.0, 1.0, 0.0, 0.0]
+            },
+            c(&k.border_subtle),
+        )
+        .child(tabs)
+        .child(pane_chips(s, true))
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .child(button(k, "theme", "◐", true, |s| s.toggle_theme()))
+                .child(button(k, "settings-open", "⚙", true, |s| {
+                    s.open_settings()
+                })),
+        )
+}
+
+fn tab_bar(s: &App, insets: rune::ChromeInsets, bottom: bool) -> El {
+    let k = &s.theme.tokens;
+    let ex = &s.explorer;
+    let h = tab_bar_height(&s.settings.tab_bar_size);
+    let mut bar = row()
+        .w_full()
+        .h(h)
+        .pl(8.0 + if bottom { 0.0 } else { insets.leading })
+        .pr(8.0 + if bottom { 0.0 } else { insets.trailing })
+        .gap(4.0)
         .fill(crate::glass::fill(s, &k.bg_window, Surface::Chrome))
         .backdrop_blur(crate::glass::blur(s))
         .items_end();
-    let mid = |e: El| row().h(TAB_H).items_center().child(e);
-    if s.webview_visible {
+    if !bottom {
+        // Empty parts of the top bar move the window; the tabs and buttons keep their presses.
+        bar = bar.window_drag();
+    }
+    let mid = |e: El| row().h(h).items_center().child(e);
+    if s.active_pane == crate::app::ActivePane::Web {
         let mut strip = row()
             .key("web-tab-strip")
             .min_w(0.0)
@@ -218,7 +654,7 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
                             .on_press(move |s: &mut App| {
                                 s.hibernate_web_tab(i);
                                 if i == s.web_active {
-                                    s.webview_visible = false;
+                                    s.show_pane(crate::app::ActivePane::Files);
                                 }
                             })
                             .child(text("💤").color(c(&k.text_muted)))
@@ -243,13 +679,7 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         return bar
             .child(strip)
             .child(spacer())
-            .child(mid(crate::overlays::chip(
-                k,
-                "webview-toggle".into(),
-                "Files",
-                true,
-                |s| s.toggle_webview(),
-            )))
+            .child(mid(pane_chips(s, false)))
             .child(mid(button(k, "theme", "◐", true, |s| s.toggle_theme())))
             .child(mid(button(k, "settings-open", "⚙", true, |s| {
                 s.open_settings()
@@ -324,15 +754,7 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets) -> El {
         s.dispatch(Command::NewTab)
     })));
     bar.child(strip)
-        .children(s.has_web_plugin().then(|| {
-            mid(crate::overlays::chip(
-                k,
-                "webview-toggle".into(),
-                if s.webview_visible { "Files" } else { "Web" },
-                s.webview_visible,
-                |s| s.toggle_webview(),
-            ))
-        }))
+        .child(mid(pane_chips(s, false)))
         .child(mid(crate::overlays::chip(
             k,
             "select-mode".into(),

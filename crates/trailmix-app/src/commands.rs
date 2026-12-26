@@ -146,6 +146,14 @@ impl App {
             }
             "view.preview" => self.set_preview(!self.settings.show_preview),
             "view.sidebar" => self.set_sidebar(!self.settings.show_sidebar),
+            "view.tab_bar" => {
+                self.settings.tab_bar_visibility = if self.settings.tab_bar_visibility == "hidden" {
+                    "always".into()
+                } else {
+                    "hidden".into()
+                };
+                self.save_settings();
+            }
             "view.glass" => self.set_glass(!self.settings.glass),
             "view.perf_overlay" => self.set_perf_overlay(!self.settings.perf_overlay),
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),

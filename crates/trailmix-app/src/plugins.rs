@@ -246,15 +246,19 @@ impl App {
                     subtitle: subtitle.map(|s| tidy(&s)),
                     body,
                 };
+                self.show_pane(crate::app::ActivePane::PluginUi);
             }
             Action::CloseUi => {
-                self.plugin_ui.open = false;
+                self.close_plugin_ui();
             }
         }
     }
 
     pub fn close_plugin_ui(&mut self) {
         self.plugin_ui.open = false;
+        if self.active_pane == crate::app::ActivePane::PluginUi {
+            self.show_pane(crate::app::ActivePane::Files);
+        }
     }
 
     pub fn invoke_plugin_ui_action(&mut self, plugin_id: String, action: String) {

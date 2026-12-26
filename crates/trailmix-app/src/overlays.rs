@@ -248,7 +248,15 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         hit("Version about updates check automatically github releases new prerelease builds");
     let show_fsize = hit("Folder sizes measure size column folders");
     let show_view = hit("View default list grid thumbnails icons folders");
+    let show_autostart = hit("Start on login boot autostart startup windows");
+    let show_start_hidden = hit("Start hidden in tray minimized background login");
+    let show_restore = hit("Restore last tabs session startup reopen");
     let show_bg = hit("Keep running in background tray hide fast open resident memory");
+    let any_startup = show_autostart || show_start_hidden || show_restore || show_bg;
+    let show_tb_pos = hit("Tab bar position top bottom left right vertical side");
+    let show_tb_vis = hit("Tab bar visibility always multiple auto hide hidden");
+    let show_tb_size = hit("Tab bar size height width compact normal large");
+    let any_tabbar = show_tb_pos || show_tb_vis || show_tb_size;
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
@@ -273,8 +281,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         || show_glass
         || show_sort
         || show_group
-        || show_material
-        || show_bg;
+        || show_material;
     if any_appearance {
         appearance = appearance.child(heading("Appearance"));
     }
@@ -569,8 +576,53 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 ),
             ));
     }
+    let mut startup_card = col().w_full().gap(4.0);
+    if any_startup {
+        startup_card = startup_card.child(heading("Startup & Background"));
+    }
+    if show_autostart {
+        startup_card = startup_card.child(form_row(
+            k,
+            "Start on login",
+            onoff(
+                "autostart-on",
+                "autostart-off",
+                s.settings.auto_start,
+                |s, v| {
+                    s.set_auto_start(v);
+                },
+            ),
+        ));
+    }
+    if show_start_hidden {
+        startup_card = startup_card.child(form_row(
+            k,
+            "Start hidden in tray",
+            onoff(
+                "start-hidden-on",
+                "start-hidden-off",
+                s.settings.start_in_background,
+                |s, v| s.set_start_in_background(v),
+            ),
+        ));
+    }
+    if show_restore {
+        startup_card = startup_card.child(form_row(
+            k,
+            "Restore last tabs",
+            onoff(
+                "restore-tabs-on",
+                "restore-tabs-off",
+                s.settings.restore_session,
+                |s, v| {
+                    s.settings.restore_session = v;
+                    s.save_settings();
+                },
+            ),
+        ));
+    }
     if show_bg {
-        appearance = appearance.child(form_row(
+        startup_card = startup_card.child(form_row(
             k,
             "Keep running in background",
             onoff(
@@ -584,6 +636,62 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 },
             ),
         ));
+    }
+    let mut tabbar_card = col().w_full().gap(4.0);
+    if any_tabbar {
+        tabbar_card = tabbar_card.child(heading("Tab Bar"));
+    }
+    if show_tb_pos {
+        let cur = s.settings.tab_bar_position.as_str();
+        let opts = [
+            ("top", "Top"),
+            ("bottom", "Bottom"),
+            ("left", "Left"),
+            ("right", "Right"),
+        ]
+        .into_iter()
+        .map(|(val, label)| {
+            Seg::new(format!("tb-pos-{val}"), label, cur == val, move |s| {
+                s.settings.tab_bar_position = val.into();
+                s.save_settings();
+            })
+        })
+        .collect();
+        tabbar_card = tabbar_card.child(form_row(k, "Position", crate::ui::segmented(k, opts)));
+    }
+    if show_tb_vis {
+        let cur = s.settings.tab_bar_visibility.as_str();
+        let opts = [
+            ("always", "Always"),
+            ("multiple", "Multiple"),
+            ("hidden", "Hidden"),
+        ]
+        .into_iter()
+        .map(|(val, label)| {
+            Seg::new(format!("tb-vis-{val}"), label, cur == val, move |s| {
+                s.settings.tab_bar_visibility = val.into();
+                s.save_settings();
+            })
+        })
+        .collect();
+        tabbar_card = tabbar_card.child(form_row(k, "Visibility", crate::ui::segmented(k, opts)));
+    }
+    if show_tb_size {
+        let cur = s.settings.tab_bar_size.as_str();
+        let opts = [
+            ("compact", "Compact"),
+            ("normal", "Normal"),
+            ("large", "Large"),
+        ]
+        .into_iter()
+        .map(|(val, label)| {
+            Seg::new(format!("tb-size-{val}"), label, cur == val, move |s| {
+                s.settings.tab_bar_size = val.into();
+                s.save_settings();
+            })
+        })
+        .collect();
+        tabbar_card = tabbar_card.child(form_row(k, "Size", crate::ui::segmented(k, opts)));
     }
     if show_sort {
         let cur = s.global_view();
@@ -978,6 +1086,16 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     card(k, appearance)
                 } else {
                     appearance
+                })
+                .child(if any_startup {
+                    card(k, startup_card)
+                } else {
+                    startup_card
+                })
+                .child(if any_tabbar {
+                    card(k, tabbar_card)
+                } else {
+                    tabbar_card
                 })
                 .child(plugins_section(s, &q))
                 .child(if shown_shortcuts > 0 || q.is_empty() {
@@ -1397,15 +1515,13 @@ pub fn perf_hud(s: &App, window: (f32, f32)) -> El {
     }
 }
 
-/// Dedicated modal UI for the Disk & Space Analyzer: stacked proportional bar, drill-down,
-/// rescan, and expandable folder tree.
-pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
+/// Dedicated full-area pane for the Disk & Space Analyzer: stacked proportional bar,
+/// drill-down, rescan, expandable folder tree, and Trash actions.
+pub fn disk_analyzer_pane(s: &App) -> El {
     if !s.disk_analyzer.open {
         return el().key("disk-analyzer-off");
     }
     let k = &s.theme.tokens;
-    let w = (window.0 * 0.84).clamp(520.0, 980.0);
-    let h = (window.1 * 0.82).clamp(380.0, 720.0);
     let focused_path = s
         .disk_analyzer
         .graph
@@ -1682,11 +1798,13 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                     .min_w(0.0)
                     .cursor(Cursor::Pointer)
                     .on_press(move |s: &mut App| s.focus_disk_node(node_id))
-                    .child(text(node.name.clone()).color(c(&k.text_primary)))
+                    .child(text(node.name.clone()).color(c(&k.text_primary)).truncate())
             } else {
-                el().grow(1.0)
-                    .min_w(0.0)
-                    .child(text(node.name.clone()).color(c(&k.text_secondary)))
+                el().grow(1.0).min_w(0.0).child(
+                    text(node.name.clone())
+                        .color(c(&k.text_secondary))
+                        .truncate(),
+                )
             };
             let mut r = row()
                 .key(format!("da-row-{idx}"))
@@ -1730,64 +1848,52 @@ pub fn disk_analyzer(s: &App, window: (f32, f32)) -> El {
                         .hover_fill(c(&k.border_subtle))
                         .cursor(Cursor::Pointer)
                         .on_press(move |s: &mut App| {
-                            s.close_disk_analyzer();
+                            s.show_pane(crate::app::ActivePane::Files);
                             s.dispatch(trailmix_explorer::Command::Navigate(p_open.clone()));
                         })
                         .child(text("↗").font(type_::LABEL).color(c(&k.text_muted))),
                 );
             } else {
-                r = r.child(el().w(22.0));
+                r = r.child(el().w(24.0));
             }
             if node_id != graph.root {
                 r = r.child(
                     el().key(format!("da-del-{idx}"))
                         .role("button")
                         .label("Move to Trash")
-                        .px(6.0)
-                        .py(2.0)
+                        .size(24.0, 22.0)
                         .radius(4.0)
-                        .hover_fill(c(&k.border_subtle))
+                        .center()
+                        .hover_fill(c(&k.danger_hover_bg))
                         .cursor(Cursor::Pointer)
                         .on_press(move |s: &mut App| s.delete_disk_node(node_id))
-                        .child(
-                            text("×")
-                                .font(type_::LABEL)
-                                .color(rune::Color::p3(0.91, 0.39, 0.32)),
-                        ),
+                        .child(crate::icons::trash_icon(c(&k.danger_text))),
                 );
             } else {
-                r = r.child(el().w(22.0));
+                r = r.child(el().w(24.0));
             }
             list = list.child(r);
         }
         content = content.child(list);
     }
 
-    let card = col()
-        .key("disk-analyzer-card")
-        .w(w)
-        .h(h)
-        .radius(12.0)
+    col()
+        .key("disk-analyzer-pane")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .fill(c(&k.bg_primary))
-        .border(1.0, c(&k.border_subtle))
-        .on_press(|_: &mut App| {})
         .child(header)
-        .child(content);
-
-    scrim(s, "disk-analyzer-layer", window)
-        .center()
-        .on_press(|s: &mut App| s.close_disk_analyzer())
-        .child(card)
+        .child(content)
 }
 
-/// Declarative UI modal rendered natively on behalf of a plugin (`Action::OpenUi`).
-pub fn plugin_ui(s: &App, window: (f32, f32)) -> El {
+/// Declarative UI pane rendered natively inside the main window (`Action::OpenUi`).
+pub fn plugin_ui_pane(s: &App) -> El {
     if !s.plugin_ui.open {
         return el().key("plugin-ui-off");
     }
     let k = &s.theme.tokens;
-    let w = (window.0 * 0.80).clamp(460.0, 920.0);
-    let h = (window.1 * 0.78).clamp(320.0, 680.0);
     let plugin_id = s.plugin_ui.plugin_id.clone();
 
     let mut title_col = col().grow(1.0).min_w(0.0).gap(2.0).child(
@@ -1836,21 +1942,15 @@ pub fn plugin_ui(s: &App, window: (f32, f32)) -> El {
         body = body.child(render_plugin_node(node, &plugin_id, k, &mut seq));
     }
 
-    let card = col()
-        .key("plugin-ui-card")
-        .w(w)
-        .h(h)
-        .radius(12.0)
+    col()
+        .key("plugin-ui-pane")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .fill(c(&k.bg_primary))
-        .border(1.0, c(&k.border_subtle))
-        .on_press(|_: &mut App| {})
         .child(header)
-        .child(body);
-
-    scrim(s, "plugin-ui-layer", window)
-        .center()
-        .on_press(|s: &mut App| s.close_plugin_ui())
-        .child(card)
+        .child(body)
 }
 
 fn render_plugin_node(
