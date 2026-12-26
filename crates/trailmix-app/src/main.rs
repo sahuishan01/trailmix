@@ -119,6 +119,17 @@ fn init() -> App {
 }
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    if s.want_quit {
+        tx.quit();
+        return false;
+    }
+    if s.in_background {
+        let _ = s.drain();
+        if s.want_quit {
+            tx.quit();
+        }
+        return false;
+    }
     s.save_session(now);
     s.sync_views();
     s.sync_folder_sizes();
@@ -593,10 +604,20 @@ fn main() {
             trailmix_webview::set_owner_hwnd(hwnd as usize);
         }
     });
-    // So `tm <path>` can bring this window to the front. Everything that uses it runs on this
-    // (the UI) thread, hence a thread-local rather than a shared handle.
+    // So `tm <path>`, `Ctrl+Alt+E`, and the tray icon can reopen/raise this window.
     let handle = app.handle();
-    app::set_raise(move || handle.focus());
+    app::set_raise(move || handle.open());
+    app = app
+        .keep_running()
+        .on_close_request(|s: &mut App, tx: &mut Tx| {
+            if s.settings.keep_in_background && !s.want_quit {
+                s.enter_background();
+                rune::CloseResponse::Close
+            } else {
+                tx.quit();
+                rune::CloseResponse::Close
+            }
+        });
     app.run();
 }
 
@@ -927,6 +948,31 @@ mod tests {
             "f55.txt ({top}) outside [{y}, {}]",
             y + view_h
         );
+    }
+
+    #[test]
+    fn background_mode_sheds_caches_and_wakes_on_empty_path() {
+        let (mut rt, _work) = ops_runtime();
+        rt.state.column_cells.insert(
+            ("col".into(), std::path::PathBuf::from("a")),
+            (None, "v".into()),
+        );
+        rt.state
+            .sizes
+            .done
+            .insert(std::path::PathBuf::from("d"), 42);
+        rt.state.enter_background();
+        assert!(rt.state.in_background);
+        assert!(rt.state.disk_analyzer.graph.is_none());
+        assert!(rt.state.dupes.is_none());
+        assert!(rt.state.preview.is_none());
+        assert!(rt.state.column_cells.is_empty());
+        assert!(rt.state.sizes.done.is_empty());
+        assert!(rt.state.images.is_none());
+        rt.state.open_external_path(std::path::Path::new(""));
+        assert!(!rt.state.in_background);
+        assert!(rt.state.run_command("app.quit"));
+        assert!(rt.state.want_quit);
     }
 
     #[test]

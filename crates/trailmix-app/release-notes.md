@@ -1,3 +1,8 @@
+## Build 37 — Keep running in background & system tray
+- **Optional background mode.** Turn on **Settings → Keep running in background** so closing the window hides Trailmix to the Windows system tray instead of exiting, making **`Ctrl+Alt+E`** and `tm` reopen instantly.
+- **Minimal background RAM.** While hidden, Trailmix hibernates WebView2 tabs, clears image/preview/analyzer/column caches, pauses folder watching and background polling, and trims its Windows working set.
+- **System tray & Quit command.** Left-click the tray icon to open Trailmix, right-click for **Open Trailmix** / **Quit Trailmix**, or run **Quit Trailmix** from the Command Palette.
+
 ## Build 36 — Type-ahead scroll, Ctrl+Alt+E & leaner build
 - **Type-ahead keeps the match visible.** Typing letters in a long folder now scrolls the list or grid view so the selected item stays on screen.
 - **Global `Ctrl+Alt+E` shortcut (Windows installer).** The Start Menu shortcut now registers `Ctrl+Alt+E` to launch Trailmix when closed or bring the running window to the front when already open.

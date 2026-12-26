@@ -240,6 +240,7 @@ cmds! {
     ("search.focus", "Search in this folder", ["Mod+F"]),
     ("palette.open", "Command palette", ["Mod+Shift+P"]),
     ("settings.open", "Settings", ["Mod+,"]),
+    ("app.quit", "Quit Trailmix", []),
 }
 
 /// A command added by something other than the app itself (a plugin).

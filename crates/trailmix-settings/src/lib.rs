@@ -74,6 +74,8 @@ pub struct Settings {
     pub web_persist_tabs: bool,
     /// Keep WebView browsing data/history between sessions (off clears it on close).
     pub web_persist_history: bool,
+    /// Hide to the system tray and trim memory when closing the window instead of quitting.
+    pub keep_in_background: bool,
     /// Folders the user pinned to the sidebar.
     pub favorites: Vec<PathBuf>,
     /// Plugin ids the user has switched off.
@@ -123,6 +125,7 @@ impl Default for Settings {
             perf_interval_ms: 1000,
             web_persist_tabs: true,
             web_persist_history: true,
+            keep_in_background: false,
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),
             shown_columns: Vec::new(),
@@ -276,5 +279,6 @@ mod tests {
         assert_eq!(s.version, CURRENT_VERSION);
         assert_eq!(s.theme, "x");
         assert!(!s.show_hidden_files);
+        assert!(!s.keep_in_background);
     }
 }

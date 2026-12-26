@@ -248,6 +248,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         hit("Version about updates check automatically github releases new prerelease builds");
     let show_fsize = hit("Folder sizes measure size column folders");
     let show_view = hit("View default list grid thumbnails icons folders");
+    let show_bg = hit("Keep running in background tray hide fast open resident memory");
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
@@ -272,7 +273,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         || show_glass
         || show_sort
         || show_group
-        || show_material;
+        || show_material
+        || show_bg;
     if any_appearance {
         appearance = appearance.child(heading("Appearance"));
     }
@@ -566,6 +568,22 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     },
                 ),
             ));
+    }
+    if show_bg {
+        appearance = appearance.child(form_row(
+            k,
+            "Keep running in background",
+            onoff(
+                "bg-keep-on",
+                "bg-keep-off",
+                s.settings.keep_in_background,
+                |s, v| {
+                    s.settings.keep_in_background = v;
+                    s.sync_tray();
+                    s.save_settings();
+                },
+            ),
+        ));
     }
     if show_sort {
         let cur = s.global_view();

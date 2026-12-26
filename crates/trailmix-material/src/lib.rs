@@ -13,8 +13,10 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod perf;
+mod tray;
 mod win;
 
+pub use tray::{TrayAction, TrayHandle, start_tray, trim_working_set};
 pub use win::{attach, reapply, set_accent, status};
 
 /// A choice in the Window setting.

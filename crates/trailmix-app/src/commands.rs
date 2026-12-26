@@ -177,6 +177,7 @@ impl App {
             "search.focus" => self.begin_search(),
             "palette.open" => self.open_palette(),
             "settings.open" => self.open_settings(),
+            "app.quit" => self.want_quit = true,
             other if other.starts_with("workspace.") => return self.run_workspace_command(other),
             other if other.starts_with("tag.") => return self.run_tag_command(other),
             other if other.starts_with("filter.") => return self.run_filter_command(other),

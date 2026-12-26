@@ -124,6 +124,8 @@ pub enum Msg {
         token: u64,
         end: trailmix_core::search::SearchEnd,
     },
+    /// User chose Quit from the system tray menu.
+    Quit,
 }
 
 /// The open right-click menu.
@@ -240,6 +242,12 @@ pub struct App {
     pub drop_over: Option<PathBuf>,
     /// Keeps the command-line endpoint alive (and removes it on exit).
     instance: Option<trailmix_instance::Handle>,
+    /// Keeps the Windows system tray icon alive while background mode is enabled.
+    tray: Option<trailmix_material::TrayHandle>,
+    /// True while the window is hidden to the tray with caches shed.
+    pub in_background: bool,
+    /// Set by `app.quit` or the tray Quit action so `poll()` exits the event loop.
+    pub want_quit: bool,
     /// `[offset, max offset, viewport]` of the left and right list, as the lists last reported.
     pub scroll_pos: [std::rc::Rc<std::cell::Cell<[f32; 3]>>; 2],
     scroll_drawn: [[f32; 3]; 2],
@@ -549,6 +557,9 @@ impl App {
             pending_scroll: None,
             drop_over: None,
             instance: None,
+            tray: None,
+            in_background: false,
+            want_quit: false,
             scroll_pos: Default::default(),
             scroll_drawn: Default::default(),
             keymap: Default::default(),
@@ -645,6 +656,7 @@ impl App {
         // Plugins: manifests only. No plugin code runs until one of its commands does.
         let dir = self.plugins_dir();
         self.start_plugins(&dir);
+        self.sync_tray();
         crate::trace_startup("attach_done");
     }
 
@@ -976,6 +988,7 @@ impl App {
     /// Shows a path someone asked for from outside (`tm <path>`): a folder opens in a new tab,
     /// a file shows its folder with the file selected. Nothing is ever run.
     pub fn open_external_path(&mut self, path: &std::path::Path) {
+        self.leave_background();
         if path.as_os_str().is_empty() {
             raise_window();
             return;
@@ -1336,6 +1349,7 @@ impl App {
                         self.run(fx);
                     }
                 }
+                Msg::Quit => self.want_quit = true,
             }
         }
         self.sync_rename_edit();
@@ -1377,6 +1391,80 @@ impl App {
         } else if let Some(path) = out.select {
             self.dispatch(Command::RevealAndSelect(path));
         }
+    }
+
+    /// Starts or removes the system tray icon to match `settings.keep_in_background`.
+    pub fn sync_tray(&mut self) {
+        if !self.settings.keep_in_background {
+            self.tray = None;
+            return;
+        }
+        if self.tray.is_some() {
+            return;
+        }
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let tx = self.tx.clone();
+        match trailmix_material::start_tray(move |action| {
+            let msg = match action {
+                trailmix_material::TrayAction::Open => Msg::OpenPath(PathBuf::new()),
+                trailmix_material::TrayAction::Quit => Msg::Quit,
+            };
+            let _ = tx.send(msg);
+            waker();
+        }) {
+            Ok(h) => self.tray = Some(h),
+            Err(e) => self.notice = Some(format!("System tray unavailable: {e}")),
+        }
+    }
+
+    /// Sheds caches, WebView processes, watchers, and OS working-set pages while hidden in tray.
+    pub fn enter_background(&mut self) {
+        let snap = self.session_snapshot();
+        let _ = snap.save(&self.session_file());
+        self.last_session = Some(snap);
+        for i in 0..self.web_tabs.len() {
+            self.hibernate_web_tab(i);
+        }
+        self.webview_visible = false;
+        trailmix_webview::release_environment();
+        self.disk_analyzer.graph = None;
+        self.dupes = None;
+        self.preview = None;
+        self.column_cells.clear();
+        self.column_asked.clear();
+        self.sizes.clear();
+        self.images = None;
+        self.watcher = None;
+        trailmix_material::perf::set_hud(0, false, trailmix_material::perf::HudConfig::default());
+        self.in_background = true;
+        trailmix_material::trim_working_set();
+    }
+
+    /// Restores watcher, image cache, HUD, and fresh folder listing when waking from tray.
+    pub fn leave_background(&mut self) {
+        if !self.in_background {
+            return;
+        }
+        self.in_background = false;
+        if let Some(waker) = self.waker.clone() {
+            self.images = Some(rune::ImageCache::new(waker.clone()));
+            if self.watching && self.watcher.is_none() {
+                let tx = self.tx.clone();
+                if let Ok(w) = trailmix_watch::DirWatcher::new(move |dir| {
+                    let _ = tx.send(Msg::DirChanged(dir));
+                    waker();
+                }) {
+                    self.watcher = Some(w);
+                }
+                self.sync_watches();
+            }
+        }
+        if self.settings.perf_overlay {
+            self.sync_native_perf_hud();
+        }
+        self.dispatch(Command::Refresh);
     }
 
     /// Gives the window, taskbar and Dock an icon in the current theme's colours.
