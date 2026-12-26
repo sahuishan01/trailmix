@@ -395,16 +395,13 @@ pub fn run(
                     }
                 }
             }
-            let error = ops::undo_steps(&steps, trash.as_ref(), &cancel)
-                .err()
-                .and_then(fail);
+            let (done, error) = match ops::undo_steps(&steps, trash.as_ref(), &cancel) {
+                Ok(()) => (steps, None),
+                Err((done, e)) => (done, fail(e)),
+            };
             Outcome {
                 // What puts it back again: the other of Undo and Redo replays it.
-                undos: if error.is_none() {
-                    invert(&steps)
-                } else {
-                    vec![]
-                },
+                undos: invert(&done),
                 dirs,
                 reveal: None,
                 error,
@@ -434,4 +431,33 @@ pub fn invert(steps: &[Undo]) -> Undos {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invert_reverses_and_flips_every_undo_variant() {
+        let a = PathBuf::from("/a");
+        let b = PathBuf::from("/b");
+        let steps = vec![
+            Undo::MoveBack {
+                from: a.clone(),
+                to: b.clone(),
+            },
+            Undo::RemoveCreated(a.clone()),
+            Undo::RestoreTrashed(b.clone()),
+            Undo::RenameBack(vec![(a.clone(), b.clone())]),
+        ];
+        assert_eq!(
+            invert(&steps),
+            vec![
+                Undo::RenameBack(vec![(b.clone(), a.clone())]),
+                Undo::RemoveCreated(b.clone()),
+                Undo::RestoreTrashed(a.clone()),
+                Undo::MoveBack { from: b, to: a },
+            ]
+        );
+    }
 }

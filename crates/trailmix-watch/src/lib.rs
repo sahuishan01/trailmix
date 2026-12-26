@@ -120,7 +120,9 @@ impl DirWatcher {
             .filter(|p| !dirs.contains(p))
             .collect();
         for old in self.parents.difference(&want) {
-            let _ = self.watcher.unwatch(old);
+            if !dirs.contains(old) {
+                let _ = self.watcher.unwatch(old);
+            }
         }
         for new in want.difference(&self.parents) {
             // Best effort: without it a deleted folder is only noticed on the next refresh.
@@ -177,5 +179,15 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(600)).is_err());
         std::fs::write(open.join("inside.txt"), "x").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), open);
+    }
+
+    #[test]
+    fn moving_up_to_parent_keeps_watching_it() {
+        let root = scratch("up-parent");
+        let open = root.join("open");
+        let (mut w, rx) = watcher_for(&open);
+        w.set_dirs(&HashSet::from([root.clone()]));
+        std::fs::write(root.join("new.txt"), "x").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), root);
     }
 }

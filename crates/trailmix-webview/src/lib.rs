@@ -162,8 +162,9 @@ impl WebViewHost {
         let owner = owner_hwnd();
         if owner != 0 {
             backend.attach(owner, Bounds::default())?;
+        } else {
+            backend.navigate(&initial_url)?;
         }
-        backend.navigate(&initial_url)?;
         Ok(Self {
             backend,
             config,

@@ -19,7 +19,14 @@ pub struct Tags {
 }
 
 fn key(path: &Path) -> String {
-    let s = path.to_string_lossy().into_owned();
+    let mut s = path.to_string_lossy().into_owned();
+    while s.len() > 1 && (s.ends_with('/') || s.ends_with('\\')) {
+        // Keep drive roots like `C:\` / `C:/` intact.
+        if s.len() == 3 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
     if cfg!(windows) { s.to_lowercase() } else { s }
 }
 
@@ -34,12 +41,7 @@ impl Tags {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self).expect("tags serialize"))?;
-        std::fs::rename(&tmp, path)
+        crate::write_atomic(path, &toml::to_string_pretty(self).expect("tags serialize"))
     }
 
     pub fn get(&self, path: &Path) -> Option<&str> {
@@ -68,9 +70,11 @@ impl Tags {
     /// A renamed or moved item keeps its label (and so does what is inside a moved folder).
     pub fn moved(&mut self, from: &Path, to: &Path) {
         let (f, t) = (key(from), key(to));
+        let f_has_sep = f.ends_with('/') || f.ends_with('\\');
+        let t_has_sep = t.ends_with('/') || t.ends_with('\\');
         let inside = |k: &str| {
             k.strip_prefix(f.as_str())
-                .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+                .is_some_and(|rest| f_has_sep || rest.starts_with('/') || rest.starts_with('\\'))
         };
         let hits: Vec<String> = self
             .labels
@@ -80,7 +84,13 @@ impl Tags {
             .collect();
         for old in hits {
             if let Some(c) = self.labels.remove(&old) {
-                self.labels.insert(format!("{t}{}", &old[f.len()..]), c);
+                let tail = &old[f.len()..];
+                let tail = if t_has_sep {
+                    tail.trim_start_matches(['/', '\\'])
+                } else {
+                    tail
+                };
+                self.labels.insert(format!("{t}{tail}"), c);
             }
         }
     }
@@ -117,6 +127,17 @@ mod tests {
             "a sibling prefix is not moved"
         );
         assert!(t.get(Path::new("/a/dir")).is_none());
+    }
+
+    #[test]
+    fn moved_handles_trailing_slashes() {
+        let mut t = Tags::default();
+        t.set(Path::new("/a/dir"), Some("blue"));
+        t.set(Path::new("/a/dir/x.txt"), Some("green"));
+        t.moved(Path::new("/a/dir/"), Path::new("/b/dir2/"));
+        assert_eq!(t.get(Path::new("/b/dir2")), Some("blue"));
+        assert_eq!(t.get(Path::new("/b/dir2/x.txt")), Some("green"));
+        assert!(t.get(Path::new("/a/dir/x.txt")).is_none());
     }
 
     #[test]

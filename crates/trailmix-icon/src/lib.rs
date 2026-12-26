@@ -68,18 +68,17 @@ fn bezier(t: f32) -> (f32, f32) {
     )
 }
 
-/// Distance to the trail's centre line, by sampling the curve (plenty at icon sizes).
+/// Distance to the trail's centre line, by sampling the cached curve (plenty at icon sizes).
 fn trail_dist(x: f32, y: f32) -> f32 {
+    static SAMPLES: std::sync::OnceLock<[(f32, f32); 49]> = std::sync::OnceLock::new();
     // Far from the curve's control box nothing can touch it: skip the sampling.
     let near = (0.2..=0.8).contains(&x) && (0.3..=0.95).contains(&y);
     if !near {
         return f32::MAX;
     }
-    (0..=48)
-        .map(|i| {
-            let (bx, by) = bezier(i as f32 / 48.0);
-            (x - bx).hypot(y - by)
-        })
+    let pts = SAMPLES.get_or_init(|| std::array::from_fn(|i| bezier(i as f32 / 48.0)));
+    pts.iter()
+        .map(|&(bx, by)| (x - bx).hypot(y - by))
         .fold(f32::MAX, f32::min)
         - TRAIL_W / 2.0
 }
@@ -161,17 +160,23 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 pub fn png(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     assert_eq!(rgba.len(), (w * h * 4) as usize);
     let mut raw = Vec::with_capacity(rgba.len() + h as usize);
-    for row in rgba.chunks((w * 4) as usize) {
-        raw.push(0);
-        raw.extend(row);
+    if w > 0 && h > 0 {
+        for row in rgba.chunks((w * 4) as usize) {
+            raw.push(0);
+            raw.extend(row);
+        }
     }
     let mut z = vec![0x78, 0x01];
-    let mut blocks = raw.chunks(65_535).peekable();
-    while let Some(b) = blocks.next() {
-        z.push(u8::from(blocks.peek().is_none()));
-        z.extend((b.len() as u16).to_le_bytes());
-        z.extend((!(b.len() as u16)).to_le_bytes());
-        z.extend(b);
+    if raw.is_empty() {
+        z.extend([1, 0, 0, 0xff, 0xff]);
+    } else {
+        let mut blocks = raw.chunks(65_535).peekable();
+        while let Some(b) = blocks.next() {
+            z.push(u8::from(blocks.peek().is_none()));
+            z.extend((b.len() as u16).to_le_bytes());
+            z.extend((!(b.len() as u16)).to_le_bytes());
+            z.extend(b);
+        }
     }
     let (mut a, mut s2) = (1u32, 0u32);
     for &b in &raw {
@@ -197,7 +202,13 @@ pub fn icon_png(theme: &Theme, size: u32) -> Vec<u8> {
 
 /// A Windows `.ico` holding PNG images of the given sizes (each at most 256).
 pub fn ico(theme: &Theme, sizes: &[u32]) -> Vec<u8> {
-    let images: Vec<(u32, Vec<u8>)> = sizes.iter().map(|&s| (s, icon_png(theme, s))).collect();
+    let images: Vec<(u32, Vec<u8>)> = sizes
+        .iter()
+        .map(|&s| {
+            assert!((1..=256).contains(&s), "ico size {s} must be in 1..=256");
+            (s, icon_png(theme, s))
+        })
+        .collect();
     let mut out = vec![0, 0, 1, 0];
     out.extend((images.len() as u16).to_le_bytes());
     let mut offset = 6 + 16 * images.len() as u32;
@@ -302,6 +313,8 @@ mod tests {
         assert_eq!(i[6 + 32], 0);
         let off = u32::from_le_bytes(i[6 + 12..6 + 16].try_into().unwrap()) as usize;
         assert_eq!(&i[off..off + 4], b"\x89PNG");
+        let empty = png(&[], 0, 0);
+        assert_eq!(&empty[..8], b"\x89PNG\r\n\x1a\n");
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub struct Group {
 impl Group {
     /// Bytes freed by keeping one copy.
     pub fn wasted(&self) -> u64 {
-        self.size * (self.files.len() as u64 - 1)
+        self.size * (self.files.len() as u64).saturating_sub(1)
     }
 }
 
@@ -186,5 +186,14 @@ mod tests {
         fs::write(d.join("a"), "x").unwrap();
         fs::write(d.join("b"), "x").unwrap();
         assert!(find(&d, &AtomicBool::new(true), &mut |_| {}).is_none());
+    }
+
+    #[test]
+    fn empty_group_wasted_is_zero() {
+        let g = Group {
+            size: 100,
+            files: vec![],
+        };
+        assert_eq!(g.wasted(), 0);
     }
 }

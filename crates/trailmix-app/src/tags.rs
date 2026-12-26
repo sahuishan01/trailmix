@@ -104,3 +104,27 @@ impl App {
         let _ = self.tags.save(&self.tags_file());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follow_moves_updates_tags_for_moves_and_bulk_renames() {
+        let d = std::env::temp_dir().join(format!("trailmix-demo-tags-{}", std::process::id()));
+        let mut app = App::new(d.clone(), trailmix_settings::Settings::default());
+        app.config_path = d.join("settings.toml");
+        let old = d.join("a.txt");
+        let moved = d.join("b.txt");
+        let final_p = d.join("c.txt");
+        app.tags.set(&old, Some("blue"));
+        app.follow_moves(&[Undo::MoveBack {
+            from: moved.clone(),
+            to: old.clone(),
+        }]);
+        assert_eq!(app.tags.get(&moved), Some("blue"));
+        app.follow_moves(&[Undo::RenameBack(vec![(final_p.clone(), moved.clone())])]);
+        assert_eq!(app.tags.get(&final_p), Some("blue"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

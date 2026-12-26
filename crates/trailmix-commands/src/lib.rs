@@ -242,10 +242,6 @@ cmds! {
     ("settings.open", "Settings", ["Mod+,"]),
 }
 
-pub fn info(id: &str) -> Option<&'static CommandInfo> {
-    BUILTIN.iter().find(|c| c.id == id)
-}
-
 /// A command added by something other than the app itself (a plugin).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtraCommand {
@@ -359,6 +355,13 @@ pub fn rebind(
         .lookup(chord)
         .filter(|o| *o != id)
         .map(str::to_string);
+    // Remove the stolen chord from any other overridden command so `Keymap::build`
+    // (which iterates `BUILTIN` order) cannot give it back.
+    for (other_id, chords) in overrides.iter_mut() {
+        if other_id != id {
+            chords.retain(|s| Chord::parse(s).ok().as_ref() != Some(chord));
+        }
+    }
     overrides.insert(id.to_string(), vec![chord.to_config()]);
     taken_from
 }

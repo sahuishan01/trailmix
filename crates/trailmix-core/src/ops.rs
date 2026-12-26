@@ -273,28 +273,48 @@ pub fn undo_steps(
     steps: &[Undo],
     backend: &dyn TrashBackend,
     cancel: &AtomicBool,
-) -> Result<(), OpError> {
+) -> Result<(), (Undos, OpError)> {
     let mut i = steps.len();
     while i > 0 {
         i -= 1;
+        let completed = || steps[i + 1..].to_vec();
         if cancel.load(Ordering::Relaxed) {
-            return Err(OpError::Cancelled);
+            return Err((completed(), OpError::Cancelled));
         }
         if let (Undo::RemoveCreated(p), Some(Undo::RestoreTrashed(q))) =
             (&steps[i], i.checked_sub(1).map(|j| &steps[j]))
             && p == q
         {
-            let parent = p
-                .parent()
-                .ok_or_else(|| OpError::Invalid("cannot undo at a root".into()))?;
+            let Some(parent) = p.parent() else {
+                return Err((
+                    completed(),
+                    OpError::Invalid("cannot undo at a root".into()),
+                ));
+            };
             let aside = unique_path(parent, ".trailmix-undo");
-            io_err(p, fs::rename(p, &aside))?;
-            io_err(p, backend.restore(p))?;
-            io_err(&aside, backend.trash(&aside))?;
+            if let Err(e) = io_err(p, fs::rename(p, &aside)) {
+                return Err((completed(), e));
+            }
+            if let Err(e) = backend.restore(p) {
+                // Put the newer file back so it is not left hidden as `.trailmix-undo`.
+                let _ = fs::rename(&aside, p);
+                return Err((
+                    completed(),
+                    OpError::Io {
+                        path: p.clone(),
+                        source: e,
+                    },
+                ));
+            }
+            if let Err(e) = io_err(&aside, backend.trash(&aside)) {
+                return Err((completed(), e));
+            }
             i -= 1;
             continue;
         }
-        undo(&steps[i], backend)?;
+        if let Err(e) = undo(&steps[i], backend) {
+            return Err((completed(), e));
+        }
     }
     Ok(())
 }

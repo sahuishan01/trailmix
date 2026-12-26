@@ -460,9 +460,6 @@ fn extract_entries(
                                 .create_new(true)
                                 .open(&out),
                         )?;
-                        if declared > 0 {
-                            let _ = f.set_len(declared);
-                        }
                         if let Ok(mut cur) = current_path.try_lock() {
                             *cur = out.clone();
                         }

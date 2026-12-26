@@ -159,11 +159,6 @@ fn lang_of(path: &Path) -> Option<&'static Lang> {
     })
 }
 
-/// Whether `highlight` knows this file's language.
-pub fn supported(path: &Path) -> bool {
-    lang_of(path).is_some()
-}
-
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -275,7 +270,6 @@ mod tests {
         let got = kinds("a.rs", "fn f<'a>(x: &'a str) {}");
         assert!(!got.iter().any(|(_, k)| *k == Kind::Str));
         assert!(highlight(Path::new("notes.txt"), "fn x").is_empty());
-        assert!(!supported(Path::new("notes.txt")) && supported(Path::new("x.py")));
     }
 
     #[test]

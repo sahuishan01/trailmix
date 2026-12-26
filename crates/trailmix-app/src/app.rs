@@ -173,6 +173,7 @@ pub struct App {
     rename_for: Option<trailmix_core::EntryId>,
     pub jobs: Vec<JobState>,
     pub conflict: Option<PendingConflict>,
+    conflict_queue: std::collections::VecDeque<PendingConflict>,
     /// One entry per user action, newest last.
     /// The colour the folder list is narrowed to, if any.
     pub label_filter: Option<String>,
@@ -386,23 +387,6 @@ fn web_tab_title(url: &str) -> String {
 /// Opens a window for a folder (replaced in tests).
 pub type NewWindow = Box<dyn Fn(&std::path::Path)>;
 
-/// Removes Windows `\\?\` / `\\?\UNC\` verbatim prefixes so Shell APIs (`ILCreateFromPathW`)
-/// and external drag targets receive normal Win32 paths.
-pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(s) = p.to_str() {
-            if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-                return PathBuf::from(format!(r"\\{rest}"));
-            }
-            if let Some(rest) = s.strip_prefix(r"\\?\") {
-                return PathBuf::from(rest);
-            }
-        }
-    }
-    p
-}
-
 /// Parses an RFC 2483 `text/uri-list` payload (`file://` URIs) into local paths.
 #[allow(dead_code)]
 fn parse_uri_list(bytes: &[u8]) -> Vec<PathBuf> {
@@ -450,7 +434,7 @@ fn parse_uri_list(bytes: &[u8]) -> Vec<PathBuf> {
                 path.remove(0);
             }
         }
-        out.push(strip_verbatim(PathBuf::from(path)));
+        out.push(trailmix_core::places::plain(std::path::Path::new(&path)));
     }
     out
 }
@@ -502,6 +486,7 @@ impl App {
             rename_for: None,
             jobs: Vec::new(),
             conflict: None,
+            conflict_queue: std::collections::VecDeque::new(),
             label_filter: None,
             type_buf: Default::default(),
             preview_zoom: 1.0,
@@ -1075,6 +1060,16 @@ impl App {
         if let Some(j) = self.jobs.iter().find(|j| j.id == id) {
             j.cancel.store(true, Ordering::Relaxed);
         }
+        let mut i = 0;
+        while i < self.conflict_queue.len() {
+            if self.conflict_queue[i].job == id {
+                if let Some(c) = self.conflict_queue.remove(i) {
+                    let _ = c.reply.send((Resolution::Cancel, false));
+                }
+            } else {
+                i += 1;
+            }
+        }
         if self.conflict.as_ref().is_some_and(|c| c.job == id) {
             self.answer_conflict(Resolution::Cancel, false);
         }
@@ -1083,6 +1078,9 @@ impl App {
     pub fn answer_conflict(&mut self, r: Resolution, all: bool) {
         if let Some(c) = self.conflict.take() {
             let _ = c.reply.send((r, all));
+        }
+        if self.conflict.is_none() {
+            self.conflict = self.conflict_queue.pop_front();
         }
     }
 
@@ -1206,9 +1204,9 @@ impl App {
                     changed = true;
                 }
                 Msg::JobConflict(c) => {
-                    // One question at a time; a second job waits for its turn by queueing here.
+                    // One question at a time; a second job waits for its turn in the queue.
                     if self.conflict.is_some() {
-                        let _ = c.reply.send((Resolution::Cancel, false));
+                        self.conflict_queue.push_back(c);
                     } else {
                         self.conflict = Some(c);
                     }

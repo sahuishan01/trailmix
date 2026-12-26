@@ -26,9 +26,7 @@ fn cache_dir(zip: &Path) -> PathBuf {
         .file_stem()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "archive".into());
-    cache_root()
-        .join(format!("{:08x}", h.finish() as u32))
-        .join(stem)
+    cache_root().join(format!("{:016x}", h.finish())).join(stem)
 }
 
 /// Removes unpacked archives nobody has opened for a few days.
@@ -66,12 +64,26 @@ impl App {
             let (zip, dir) = (zip.clone(), dir.clone());
             move || {
                 let cancel = AtomicBool::new(false);
-                let error = std::fs::create_dir_all(dir.parent().unwrap_or(&dir))
+                let parent = dir.parent().unwrap_or(&dir);
+                let partial = dir.with_file_name(format!(
+                    ".{}.partial",
+                    dir.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "archive".into())
+                ));
+                let _ = std::fs::remove_dir_all(&partial);
+                let error = std::fs::create_dir_all(parent)
                     .map_err(|e| e.to_string())
                     .and_then(|()| {
-                        trailmix_archive::extract(&zip, &dir, &cancel, &mut |_| {})
+                        trailmix_archive::extract(&zip, &partial, &cancel, &mut |_| {})
                             .map(|_| ())
                             .map_err(|e| e.to_string())
+                    })
+                    .and_then(|()| {
+                        std::fs::rename(&partial, &dir).map_err(|e| {
+                            let _ = std::fs::remove_dir_all(&partial);
+                            e.to_string()
+                        })
                     })
                     .err();
                 let _ = tx.send(Msg::Archive { zip, dir, error });

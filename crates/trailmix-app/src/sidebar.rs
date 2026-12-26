@@ -280,10 +280,11 @@ pub fn sidebar(s: &App) -> El {
         }
     }
     body = body.child(head("Places", s.settings.favorites.is_empty()));
+    let home = home_dir();
     let (places, drive): (Vec<&Place>, Vec<&Place>) = s
         .places
         .iter()
-        .partition(|p| p.path.starts_with(home_dir()));
+        .partition(|p| p.path == home || (home.parent().is_some() && p.path.starts_with(&home)));
     for (i, p) in places.iter().enumerate() {
         let g = if p.path == home_dir() {
             Glyph::Home

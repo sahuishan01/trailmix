@@ -29,9 +29,12 @@ static mut REPLY: [u8; 2048] = [0; 2048];
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: i32) -> i32 {
     let len = len.max(0) as usize;
+    if len > HEAP {
+        return -1;
+    }
     // Messages are consumed at once, so wrapping around is safe.
     unsafe {
-        if HEAP_AT + len > HEAP {
+        if HEAP_AT.saturating_add(len) > HEAP {
             HEAP_AT = 0;
         }
         let p = core::ptr::addr_of_mut!(HEAP_BUF).cast::<u8>().add(HEAP_AT);
@@ -64,27 +67,44 @@ fn field<'a>(json: &'a [u8], key: &str) -> Option<&'a [u8]> {
 
 struct Out {
     at: usize,
+    overflow: bool,
 }
 
 impl Out {
     fn put(&mut self, bytes: &[u8]) {
         unsafe {
             let buf = &mut *core::ptr::addr_of_mut!(REPLY);
-            let n = bytes.len().min(buf.len() - self.at);
-            buf[self.at..self.at + n].copy_from_slice(&bytes[..n]);
-            self.at += n;
+            let avail = buf.len().saturating_sub(self.at);
+            if bytes.len() > avail {
+                self.overflow = true;
+                return;
+            }
+            buf[self.at..self.at + bytes.len()].copy_from_slice(bytes);
+            self.at += bytes.len();
         }
     }
 }
 
 fn reply(kind: &str, prefix: &str, raw: &[u8]) -> i64 {
-    let mut o = Out { at: 0 };
+    let mut o = Out {
+        at: 0,
+        overflow: false,
+    };
     o.put(b"{\"actions\":[{\"type\":\"");
     o.put(kind.as_bytes());
     o.put(b"\",\"text\":\"");
     o.put(prefix.as_bytes());
     o.put(raw);
     o.put(b"\"}]}");
+    if o.overflow {
+        const ERR: &[u8] = br#"{"actions":[{"type":"notify","text":"Output too large to display"}]}"#;
+        unsafe {
+            let buf = &mut *core::ptr::addr_of_mut!(REPLY);
+            buf[..ERR.len()].copy_from_slice(ERR);
+        }
+        let ptr = core::ptr::addr_of!(REPLY) as usize as i64;
+        return (ptr << 32) | ERR.len() as i64;
+    }
     let ptr = core::ptr::addr_of!(REPLY) as usize as i64;
     (ptr << 32) | o.at as i64
 }

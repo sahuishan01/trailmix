@@ -91,6 +91,14 @@ pub fn plan(typed: &str, platform: Platform, runtime_dir: Option<&str>) -> Plan 
         }
         (_, Platform::Other) => {
             let user = authority.rsplit_once('@').map(|(u, _)| u);
+            if let Some(u) = user
+                && (u.is_empty()
+                    || !u
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)))
+            {
+                return Plan::Unsupported(format!("“{t}” is not a valid server address"));
+            }
             let mut name = format!("sftp:host={host}");
             if let Some(u) = user {
                 name.push_str(&format!(",user={u}"));
@@ -110,7 +118,15 @@ pub fn plan(typed: &str, platform: Platform, runtime_dir: Option<&str>) -> Plan 
             let Some((user, hostport)) = authority.rsplit_once('@') else {
                 return Plan::Unsupported("Name the user too: sftp://user@server/folder".into());
             };
-            let hostport = hostport.replacen(':', "!", 1);
+            let hostport = if let Some(rest) = hostport.strip_prefix('[') {
+                if let Some((addr, after)) = rest.split_once("]:") {
+                    format!("[{addr}]!{after}")
+                } else {
+                    hostport.to_string()
+                }
+            } else {
+                hostport.replacen(':', "!", 1)
+            };
             if user.is_empty()
                 || !user
                     .chars()
@@ -185,6 +201,14 @@ mod tests {
             plan("sftp://me@box", Platform::Windows, None),
             Plan::Go(PathBuf::from(r"\\sshfs.r\me@box\"))
         );
+        assert_eq!(
+            plan("sftp://alice@[::1]:2222/share", Platform::Windows, None),
+            Plan::Go(PathBuf::from(r"\\sshfs.r\alice@[::1]!2222\share"))
+        );
+        assert!(matches!(
+            plan("sftp://bad,user@box/share", Platform::Other, None),
+            Plan::Unsupported(_)
+        ));
     }
 
     #[test]

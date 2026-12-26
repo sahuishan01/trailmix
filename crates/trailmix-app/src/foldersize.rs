@@ -14,7 +14,7 @@ const MAX_PER_FOLDER: usize = 300;
 #[derive(Default)]
 pub struct Sizes {
     pub done: std::collections::HashMap<PathBuf, u64>,
-    queue: Vec<PathBuf>,
+    queue: std::collections::VecDeque<PathBuf>,
     queued: HashSet<PathBuf>,
     busy: bool,
     /// The folder whose entries are being measured.
@@ -64,12 +64,14 @@ impl App {
             .collect();
         for p in want {
             self.sizes.queued.insert(p.clone());
-            self.sizes.queue.push(p);
+            self.sizes.queue.push_back(p);
         }
         if self.sizes.busy || self.sizes.queue.is_empty() {
             return;
         }
-        let path = self.sizes.queue.remove(0);
+        let Some(path) = self.sizes.queue.pop_front() else {
+            return;
+        };
         let cancel = self
             .sizes
             .cancel
@@ -78,12 +80,17 @@ impl App {
         self.sizes.busy = true;
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let spawned = rune::task::spawn("trailmix-folder-size", move || {
-            let mut size = None;
-            trailmix_core::props::describe(std::slice::from_ref(&path), &cancel, &mut |d| {
-                if d.done {
-                    size = Some(d.size);
-                }
-            });
+            let size = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut measured = None;
+                trailmix_core::props::describe(std::slice::from_ref(&path), &cancel, &mut |d| {
+                    if d.done {
+                        measured = Some(d.size);
+                    }
+                });
+                measured
+            }))
+            .ok()
+            .flatten();
             let _ = tx.send(Msg::FolderSize { path, size });
             if let Some(w) = &waker {
                 w();

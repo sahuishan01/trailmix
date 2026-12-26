@@ -316,6 +316,7 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
         .user_agent("trailmix-updater")
+        .https_only(true)
         .build();
     let (url, file_name) = match source {
         PluginSource::DirectUrl { url, file_name } => (url, file_name),
@@ -344,7 +345,10 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
                         else {
                             continue;
                         };
-                        if !dl.starts_with(&prefix) || name.contains('/') || name.contains("..") {
+                        if !dl.starts_with(&prefix)
+                            || name.contains(['/', '\\'])
+                            || name.contains("..")
+                        {
                             continue;
                         }
                         let lower = name.to_ascii_lowercase();

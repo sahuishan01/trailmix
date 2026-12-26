@@ -1021,7 +1021,17 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 .items_center()
                 .child(marker)
                 .child(name_cell(s, e))
-                .children(crate::tags::dot(s, &e.path, 9.0)),
+                .children(crate::tags::dot(s, &e.path, 9.0))
+                .child(
+                    // Like Explorer: right-click on the name opens the file's menu, on the empty
+                    // part of the row beside it opens the folder menu (New, Paste, …).
+                    el().grow(1.0).h_full().on_secondary_press(
+                        move |s: &mut App, press: PointerPress, _: &mut Tx| {
+                            focus_pane(s, passive);
+                            s.open_menu(press.x, press.y, Target::Background)
+                        },
+                    ),
+                ),
         )
         .children(s.shown_plugin_columns().into_iter().map(|col| {
             let cell = el()
@@ -1094,7 +1104,7 @@ pub(crate) fn entry_events(r: El, passive: bool, id: trailmix_core::EntryId) -> 
                     .collect()
             };
             let item = picked.into_iter().fold(rune::DragItem::new(), |i, p| {
-                i.file(crate::app::strip_verbatim(p))
+                i.file(trailmix_core::places::plain(&p))
             });
             (!item.is_empty()).then(|| item.within_app())
         })

@@ -57,8 +57,6 @@ pub struct Settings {
     /// Seconds between automatic update checks after the first one at start (0 = only at
     /// start). A random extra wait of up to 10% (in milliseconds) is added after each one.
     pub update_interval_secs: u32,
-    /// The newest build whose release notes the user has seen (0 = none yet).
-    pub last_seen_build: u32,
     /// The newest release-notes section the user has seen (sections have their own numbers).
     pub last_seen_notes: u32,
     /// Download and verify a found update in the background, so Install is instant.
@@ -103,7 +101,6 @@ impl Default for Settings {
             check_updates: true,
             update_prereleases: true,
             update_interval_secs: 6 * 3600,
-            last_seen_build: 0,
             last_seen_notes: 0,
             auto_download_updates: false,
             preview_width: 320.0,
@@ -185,16 +182,38 @@ impl Settings {
     /// Writes to a temporary file next to `path`, then renames it over, so a crash
     /// mid-write cannot leave a half-written settings file.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp: PathBuf = path.with_extension("toml.tmp");
-        std::fs::write(
-            &tmp,
-            toml::to_string_pretty(self).expect("settings serialize"),
-        )?;
-        std::fs::rename(&tmp, path)
+        write_atomic(
+            path,
+            &toml::to_string_pretty(self).expect("settings serialize"),
+        )
     }
+}
+
+/// Atomically writes `content` to `path` using a PID- and sequence-unique temp file.
+pub(crate) fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config".into());
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(e) = std::fs::write(&tmp, content) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 #[cfg(test)]

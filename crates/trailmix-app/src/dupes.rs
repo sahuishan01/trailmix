@@ -344,3 +344,31 @@ fn line_view(s: &App, line: Line, gi: usize, fi: usize) -> rune::El {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_dupe_refuses_to_mark_last_remaining_copy() {
+        let a = PathBuf::from("/d/a");
+        let b = PathBuf::from("/d/b");
+        let mut app = App::new(std::env::temp_dir(), trailmix_settings::Settings::default());
+        app.dupes = Some(Dupes {
+            token: 1,
+            root: PathBuf::from("/d"),
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: Progress::default(),
+            groups: Some(vec![Group {
+                size: 10,
+                files: vec![a.clone(), b.clone()],
+            }]),
+            marked: HashSet::new(),
+        });
+        app.toggle_dupe(&a);
+        assert!(app.dupes.as_ref().unwrap().marked.contains(&a));
+        app.toggle_dupe(&b);
+        assert!(!app.dupes.as_ref().unwrap().marked.contains(&b));
+        assert!(app.notice.is_some());
+    }
+}

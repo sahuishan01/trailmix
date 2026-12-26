@@ -240,9 +240,13 @@ pub fn rename_many(renames: &[(PathBuf, String)]) -> Result<Undos, OpError> {
         .collect();
     let mut staged: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new(); // (original, temp, final)
     let rollback = |staged: &[(PathBuf, PathBuf, PathBuf)], finished: usize| {
-        for (i, (orig, tmp, fin)) in staged.iter().enumerate().rev() {
-            let from = if i < finished { fin } else { tmp };
-            let _ = fs::rename(from, orig);
+        // Phase 1: free every final name before restoring any original name (handles swaps).
+        for (_, tmp, fin) in &staged[..finished] {
+            let _ = fs::rename(fin, tmp);
+        }
+        // Phase 2: move every staged item back from its unique temp path.
+        for (orig, tmp, _) in staged.iter().rev() {
+            let _ = fs::rename(tmp, orig);
         }
     };
     for (n, (path, new)) in todo.iter().map(|t| (&t.0, &t.1)).enumerate() {
@@ -454,6 +458,26 @@ mod tests {
         assert!(!d.join("x.txt").exists());
         let leftovers: Vec<_> = fs::read_dir(&d).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 3, "no temp files are left behind");
+    }
+
+    #[test]
+    fn rename_many_rolls_back_swap_when_later_item_clashes() {
+        let d = scratch("swap-clash");
+        fs::write(d.join("a.txt"), "A").unwrap();
+        fs::write(d.join("b.txt"), "B").unwrap();
+        fs::write(d.join("c.txt"), "C").unwrap();
+        fs::write(d.join("keep.txt"), "K").unwrap();
+        let err = rename_many(&[
+            (d.join("a.txt"), "b.txt".into()),
+            (d.join("b.txt"), "a.txt".into()),
+            (d.join("c.txt"), "keep.txt".into()),
+        ]);
+        assert!(err.is_err());
+        assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "A");
+        assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "B");
+        assert_eq!(fs::read_to_string(d.join("c.txt")).unwrap(), "C");
+        assert_eq!(fs::read_to_string(d.join("keep.txt")).unwrap(), "K");
+        assert_eq!(fs::read_dir(&d).unwrap().flatten().count(), 4);
     }
 
     #[test]

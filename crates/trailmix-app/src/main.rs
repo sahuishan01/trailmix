@@ -3059,12 +3059,40 @@ mod tests {
         rt.state.confirm_plugin_install();
         assert!(rt.state.plugin_install.is_none());
         assert!(rt.state.extra_commands.iter().any(|c| c.id == "flowy.go"));
-        // Saying no installs nothing.
-        pick(&mut rt, &["flowy.tmplugin"]);
+        // Saying no to an update installs nothing and keeps version 1.
+        let src2 = work.join("flowy-v2");
+        std::fs::create_dir_all(&src2).unwrap();
+        std::fs::write(
+            src2.join("plugin.toml"),
+            "id = \"flowy\"\nname = \"Flowy\"\nversion = \"2\"\napi_version = 1\nentry = \"p.wasm\"\n[[commands]]\nid = \"flowy.go\"\ntitle = \"Go\"\n",
+        )
+        .unwrap();
+        std::fs::write(src2.join("p.wasm"), "(module)").unwrap();
+        let pkg2 = work.join("flowy-v2.tmplugin");
+        trailmix_archive::compress(
+            &[src2],
+            &pkg2,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        rt.state.show_sync(work.clone());
+        pick(&mut rt, &["flowy-v2.tmplugin"]);
         rt.state.begin_plugin_install();
         wait_for(&mut rt, "the confirmation", |s| s.plugin_install.is_some());
+        assert_eq!(
+            rt.state
+                .plugin_install
+                .as_ref()
+                .unwrap()
+                .replaces
+                .as_deref(),
+            Some("flowy")
+        );
         rt.state.cancel_plugin_install();
         assert!(rt.state.plugin_install.is_none());
+        let installed = rt.state.plugins.as_ref().unwrap().info();
+        assert_eq!(installed[0].version, "1");
     }
 
     #[test]

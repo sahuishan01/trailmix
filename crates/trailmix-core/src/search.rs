@@ -99,8 +99,20 @@ fn glob(p: &[char], n: &[char]) -> bool {
     pi == p.len()
 }
 
-fn hidden(name: &str) -> bool {
-    name.starts_with('.')
+fn is_hidden(name: &str, entry: &fs::DirEntry) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        fs::symlink_metadata(entry.path()).is_ok_and(|m| m.file_attributes() & 0x2 != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = entry;
+        false
+    }
 }
 
 /// The first line of a small text file containing `needle` (already lowercase).
@@ -155,7 +167,7 @@ pub fn search(
             }
             end.scanned += 1;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !opts.show_hidden && hidden(&name) {
+            if !opts.show_hidden && is_hidden(&name, &entry) {
                 continue;
             }
             // `file_type` does not follow links, so a link to a folder is a hit but not descended.

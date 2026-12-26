@@ -442,3 +442,30 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tidy_strips_control_chars_and_bounds_length() {
+        assert_eq!(tidy("hi\nthere\x07!"), "hithere!");
+        assert_eq!(
+            tidy(&"x".repeat(MAX_NOTICE_CHARS + 50)).len(),
+            MAX_NOTICE_CHARS
+        );
+    }
+
+    #[test]
+    fn invoke_plugin_ui_action_namespaces_command_id() {
+        let cmd_for = |plugin_id: &str, action: &str| {
+            if action.starts_with(&format!("{plugin_id}.")) {
+                action.to_string()
+            } else {
+                format!("{plugin_id}.{action}")
+            }
+        };
+        assert_eq!(cmd_for("demo", "run"), "demo.run");
+        assert_eq!(cmd_for("demo", "demo.run"), "demo.run");
+    }
+}

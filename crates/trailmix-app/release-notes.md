@@ -1,3 +1,10 @@
+## Build 35 — Reliability & security fixes
+- **Safer bulk renames & undo.** Fixed a rollback bug that could lose a file during a failed batch rename involving a swap, and failed undo restores now put the newer file back instead of leaving it hidden as `.trailmix-undo`.
+- **Conflict queueing & live watching.** Overlapping copy/move conflicts now queue instead of cancelling the second job, navigating up to a parent folder keeps live updates running, and refreshing a deleted folder clears stale rows.
+- **Shortcuts, CLI & themes.** Stealing a shortcut from an already-customized command now sticks, `tm -- -name` properly treats names after `--` as paths, theme imports reject path-traversal IDs, and grouped sorting keeps shared keys together.
+- **Hardened archives, PDFs, WebView & plugins.** Removed untrusted zip pre-allocation and huge-PDF upscale floor, tightened WebView URL and GitHub plugin download checks, added buffer guards in the bundled plugins, and fixed the Windows uninstaller `PATH` cleanup.
+- **Additional polish & edge-case fixes.** Preserved completed inverse steps on partial undo failure, restored right-clicking blank row space for the folder menu, honored Windows hidden attributes in search, fixed IPv6 SSHFS-Win ports and `Alt+Shift` shortcuts, validated glass theme tokens and non-finite plugin column widths, clamped session tab indices and folder-view stamps, made archive cache extraction atomic with a 64-bit key, fixed `HOME=/` drive grouping, guarded folder-size worker panics, and handled `.ICO`, large folder previews, empty duplicate groups, and icon edge cases.
+
 ## Build 34 — Keep Disk Analyzer & plugin modals open on inner clicks
 - **Modal click handling.** Clicking empty space inside the Disk & Space Analyzer or a plugin UI modal no longer closes it; only clicking outside on the backdrop or pressing `×` dismisses it.
 

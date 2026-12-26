@@ -37,8 +37,11 @@ static mut SIZES: [i64; MAX_COLUMN_PATHS] = [0; MAX_COLUMN_PATHS];
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: i32) -> i32 {
     let len = len.max(0) as usize;
+    if len > HEAP {
+        return -1;
+    }
     unsafe {
-        if HEAP_AT + len > HEAP {
+        if HEAP_AT.saturating_add(len) > HEAP {
             HEAP_AT = 0;
         }
         let p = core::ptr::addr_of_mut!(HEAP_BUF).cast::<u8>().add(HEAP_AT);
@@ -172,15 +175,20 @@ fn stat_raw(raw_json_str: &[u8]) -> i64 {
 
 struct Out {
     at: usize,
+    overflow: bool,
 }
 
 impl Out {
     fn put(&mut self, bytes: &[u8]) {
         unsafe {
             let buf = &mut *core::ptr::addr_of_mut!(REPLY);
-            let n = bytes.len().min(buf.len() - self.at);
-            buf[self.at..self.at + n].copy_from_slice(&bytes[..n]);
-            self.at += n;
+            let avail = buf.len().saturating_sub(self.at);
+            if bytes.len() > avail {
+                self.overflow = true;
+                return;
+            }
+            buf[self.at..self.at + bytes.len()].copy_from_slice(bytes);
+            self.at += bytes.len();
         }
     }
 
@@ -234,6 +242,16 @@ impl Out {
     }
 
     fn finish(self) -> i64 {
+        if self.overflow {
+            const ERR: &[u8] =
+                br#"{"actions":[{"type":"notify","text":"Output too large to display"}]}"#;
+            unsafe {
+                let buf = &mut *core::ptr::addr_of_mut!(REPLY);
+                buf[..ERR.len()].copy_from_slice(ERR);
+            }
+            let ptr = core::ptr::addr_of!(REPLY) as usize as i64;
+            return (ptr << 32) | ERR.len() as i64;
+        }
         let ptr = core::ptr::addr_of!(REPLY) as usize as i64;
         (ptr << 32) | self.at as i64
     }
@@ -245,7 +263,10 @@ pub extern "C" fn on_command(ptr: i32, len: i32) -> i64 {
     match field(req, "command") {
         Some(b"disk-analyzer.analyze_folder") => {
             let cwd = field(req, "cwd").unwrap_or(b"");
-            let mut o = Out { at: 0 };
+            let mut o = Out {
+                at: 0,
+                overflow: false,
+            };
             o.put(b"{\"actions\":[{\"type\":\"open_disk_analyzer\",\"path\":\"");
             o.put(cwd);
             o.put(b"\"}]}");
@@ -268,7 +289,10 @@ pub extern "C" fn on_command(ptr: i32, len: i32) -> i64 {
                     }
                 });
             }
-            let mut o = Out { at: 0 };
+            let mut o = Out {
+                at: 0,
+                overflow: false,
+            };
             o.put(b"{\"actions\":[{\"type\":\"open_ui\",\"title\":\"Selection Space Breakdown\",\"subtitle\":\"");
             o.put(cwd);
             o.put(b"\",\"body\":[{\"kind\":\"row\",\"gap\":8,\"children\":[{\"kind\":\"text\",\"text\":\"");
@@ -343,7 +367,10 @@ pub extern "C" fn on_columns(ptr: i32, len: i32) -> i64 {
                 n += 1;
             });
         }
-        let mut o = Out { at: 0 };
+        let mut o = Out {
+            at: 0,
+            overflow: false,
+        };
         o.put(b"{\"values\":[");
         for (i, &s) in sizes[..n].iter().enumerate() {
             if i > 0 {

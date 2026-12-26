@@ -59,8 +59,11 @@ pub fn validate_url(raw: &str) -> Result<String, PolicyError> {
     if url.len() > MAX_URL_BYTES {
         return Err(PolicyError::TooLong);
     }
-    if url.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return Err(PolicyError::ControlChars);
+    }
+    if url.contains('\\') {
+        return Err(PolicyError::InvalidHost);
     }
     let Some(rest) = url.strip_prefix("https://").or_else(|| {
         url.get(..8)
@@ -73,12 +76,8 @@ pub fn validate_url(raw: &str) -> Result<String, PolicyError> {
             .unwrap_or_else(|| "<none>".to_string());
         return Err(PolicyError::InvalidScheme(scheme));
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority
-        .rsplit_once('@')
-        .map(|(_, h)| h)
-        .unwrap_or(authority);
-    if host.is_empty() || host.starts_with(':') {
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') || authority.is_empty() || authority.starts_with(':') {
         return Err(PolicyError::InvalidHost);
     }
     Ok(format!("https://{rest}"))
@@ -88,12 +87,8 @@ pub fn validate_url(raw: &str) -> Result<String, PolicyError> {
 pub fn origin_of(url: &str) -> Option<String> {
     let valid = validate_url(url).ok()?;
     let rest = valid.strip_prefix("https://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host_port = authority
-        .rsplit_once('@')
-        .map(|(_, h)| h)
-        .unwrap_or(authority);
-    Some(format!("https://{}", host_port.to_ascii_lowercase()))
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    Some(format!("https://{}", authority.to_ascii_lowercase()))
 }
 
 /// Allowlisted messages permitted to cross the JS → Native → Host boundary.
@@ -168,6 +163,9 @@ mod tests {
             "https://",
             "https:///path",
             "https://example.com/\nfoo",
+            "https://example.com /foo",
+            "https://evil.com\\@duckduckgo.com",
+            "https://user:pass@duckduckgo.com",
         ] {
             assert!(validate_url(bad).is_err(), "expected block for {bad}");
         }

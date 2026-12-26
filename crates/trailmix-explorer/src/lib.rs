@@ -365,9 +365,10 @@ impl Tab {
                     (o, l, i)
                 })
                 .collect();
-            // Groups in their own order; inside a group, the user's sort.
+            // Groups in their own order; tie-break by label so shared keys (e.g. `S` / `SS`) stay contiguous.
             keyed.sort_by(|a, b| {
                 a.0.cmp(&b.0)
+                    .then_with(|| a.1.cmp(&b.1))
                     .then_with(|| compare_entries(&entries[a.2], &entries[b.2], spec))
             });
             let mut shown: Vec<usize> = Vec::with_capacity(keyed.len());
@@ -1047,6 +1048,10 @@ impl Explorer {
         }
         t.loading = false;
         t.error = Some(message);
+        t.entries.clear();
+        t.selection.clear();
+        t.focus = None;
+        t.anchor = None;
         t.rebuild_view();
     }
 }

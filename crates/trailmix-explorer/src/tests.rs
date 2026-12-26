@@ -866,4 +866,32 @@ mod split_tests {
             "same folder in both panes"
         );
     }
+
+    #[test]
+    fn apply_error_after_refresh_clears_stale_entries() {
+        let mut ex = loaded(vec![file("a.txt"), file("b.txt")]);
+        let tab = ex.active().id;
+        let generation = ex.active().generation;
+        ex.apply_error(tab, generation, "folder removed".into());
+        assert_eq!(ex.active().error.as_deref(), Some("folder removed"));
+        assert_eq!(ex.active().visible().len(), 0);
+        assert!(ex.active().selected_paths().is_empty());
+    }
+
+    #[test]
+    fn grouping_by_name_keeps_shared_order_key_labels_contiguous() {
+        let mut a = file("a_ß");
+        a.name = "ß_one".into();
+        a.size = 10;
+        let mut b = file("s_two");
+        b.size = 20;
+        let mut c = file("ß_three");
+        c.size = 30;
+        let mut ex = loaded(vec![a, b, c]);
+        ex.update(Command::SortBy(SortKey::Size));
+        ex.update(Command::SetGroup(GroupBy::Name));
+        let labels = ex.active().group_headings_labels();
+        let unique: std::collections::HashSet<&str> = labels.iter().map(String::as_str).collect();
+        assert_eq!(labels.len(), unique.len(), "duplicate headers: {labels:?}");
+    }
 }

@@ -34,15 +34,10 @@ impl Workspaces {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(
-            &tmp,
-            toml::to_string_pretty(self).expect("workspaces serialize"),
-        )?;
-        std::fs::rename(&tmp, path)
+        crate::write_atomic(
+            path,
+            &toml::to_string_pretty(self).expect("workspaces serialize"),
+        )
     }
 
     /// Adds a workspace under `name`, made unique (`name (2)`); the oldest go past the limit.

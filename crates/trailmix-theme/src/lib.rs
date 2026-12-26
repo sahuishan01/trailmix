@@ -86,7 +86,7 @@ pub struct Tokens {
 
 impl Tokens {
     /// Every token with its name, for validation and tooling.
-    pub fn all(&self) -> [(&'static str, &Hex); 22] {
+    pub fn all(&self) -> [(&'static str, &Hex); 25] {
         [
             ("bg_window", &self.bg_window),
             ("bg_primary", &self.bg_primary),
@@ -110,6 +110,9 @@ impl Tokens {
             ("drive_critical", &self.drive_critical),
             ("danger_text", &self.danger_text),
             ("danger_hover_bg", &self.danger_hover_bg),
+            ("glass_border_outer", &self.glass_border_outer),
+            ("glass_specular_top", &self.glass_specular_top),
+            ("glass_tint", &self.glass_tint),
         ]
     }
 
@@ -138,6 +141,9 @@ impl Tokens {
             "drive_critical" => &mut self.drive_critical,
             "danger_text" => &mut self.danger_text,
             "danger_hover_bg" => &mut self.danger_hover_bg,
+            "glass_border_outer" => &mut self.glass_border_outer,
+            "glass_specular_top" => &mut self.glass_specular_top,
+            "glass_tint" => &mut self.glass_tint,
             _ => return false,
         };
         *slot = value;
@@ -247,6 +253,7 @@ pub enum ThemeError {
     Parse(String),
     BadColor(&'static str),
     EmptyId,
+    InvalidId,
 }
 
 impl std::fmt::Display for ThemeError {
@@ -255,6 +262,7 @@ impl std::fmt::Display for ThemeError {
             ThemeError::Parse(e) => write!(f, "theme parse error: {e}"),
             ThemeError::BadColor(t) => write!(f, "token `{t}` is not a #rrggbb[aa] colour"),
             ThemeError::EmptyId => write!(f, "theme id is empty"),
+            ThemeError::InvalidId => write!(f, "theme id cannot contain path separators or '..'"),
         }
     }
 }
@@ -274,6 +282,13 @@ impl Theme {
     pub fn validate(&self) -> Result<(), ThemeError> {
         if self.id.trim().is_empty() {
             return Err(ThemeError::EmptyId);
+        }
+        if self.id == "."
+            || self.id.contains("..")
+            || self.id.contains(['/', '\\'])
+            || self.id.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
+            return Err(ThemeError::InvalidId);
         }
         for (name, v) in self.tokens.all() {
             if !v.is_valid() {
@@ -740,9 +755,17 @@ mod tests {
         let mut t = Theme::light();
         t.tokens.accent = Hex("blue".into());
         assert_eq!(t.validate(), Err(ThemeError::BadColor("accent")));
+        let mut g = Theme::light();
+        assert!(g.tokens.set("glass_tint", Hex("nope".into())));
+        assert_eq!(g.validate(), Err(ThemeError::BadColor("glass_tint")));
         let mut t = Theme::light();
         t.id = " ".into();
         assert_eq!(t.validate(), Err(ThemeError::EmptyId));
+        for bad in ["../settings", "a/b", "a\\b", ".", "bad\nid"] {
+            let mut t = Theme::light();
+            t.id = bad.into();
+            assert_eq!(t.validate(), Err(ThemeError::InvalidId), "for {bad:?}");
+        }
         assert!(matches!(
             Theme::from_toml("nope"),
             Err(ThemeError::Parse(_))

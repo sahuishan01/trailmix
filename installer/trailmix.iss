@@ -94,7 +94,7 @@ begin
     App := ExpandConstant('{app}');
     if RegQueryStringValue(HKCU, EnvKey, 'Path', Path) then
     begin
-      P := Pos(';' + Uppercase(App), ';' + Uppercase(Path));
+      P := Pos(';' + Uppercase(App) + ';', ';' + Uppercase(Path) + ';');
       if P > 0 then
       begin
         Delete(Path, P, Length(App) + 1);

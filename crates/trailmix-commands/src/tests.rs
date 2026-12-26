@@ -112,3 +112,14 @@ fn fuzzy_matches_subsequences_and_ranks_word_starts() {
     assert!(tight.score > loose.score);
     assert_eq!(fuzzy("NF", "New folder").unwrap().at, vec![0, 4]);
 }
+
+#[test]
+fn rebind_stealing_from_later_overridden_command_sticks() {
+    let mut overrides = BTreeMap::new();
+    let chord = Chord::parse("Mod+X").unwrap();
+    rebind(&mut overrides, &[], "file.paste", &chord);
+    let stolen = rebind(&mut overrides, &[], "file.copy", &chord);
+    assert_eq!(stolen.as_deref(), Some("file.paste"));
+    let km = Keymap::build(&overrides, &[]);
+    assert_eq!(km.lookup(&chord), Some("file.copy"));
+}

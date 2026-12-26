@@ -179,6 +179,12 @@ impl App {
     }
 
     fn store_theme(&mut self, t: &Theme) -> std::io::Result<()> {
+        if let Err(e) = t.validate() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                e.to_string(),
+            ));
+        }
         let dir = self.themes_dir();
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join(format!("{}.toml", t.id)), t.to_toml())?;
@@ -392,4 +398,27 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
     scrim(s, "theme-editor-layer", window)
         .modal(true, |s: &mut App| s.cancel_theme_editor())
         .child(panel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_theme_rejects_path_traversal_id() {
+        let d = std::env::temp_dir().join(format!("trailmix-demo-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut t = Theme::dark();
+        t.id = "../settings".into();
+        let bad = d.join("bad.toml");
+        std::fs::write(&bad, t.to_toml()).unwrap();
+        let mut app = App::new(d.clone(), trailmix_settings::Settings::default());
+        app.config_path = d.join("cfg").join("settings.toml");
+        std::fs::create_dir_all(app.config_path.parent().unwrap()).unwrap();
+        app.import_theme_file(&bad);
+        assert!(!app.config_path.exists());
+        assert!(app.notice.is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -39,22 +39,33 @@ fn key(path: &Path) -> String {
 
 impl FolderViews {
     pub fn load(path: &Path) -> FolderViews {
-        std::fs::read_to_string(path)
+        let mut fv: FolderViews = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| toml::from_str::<FolderViews>(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let max_stamp = fv.folders.values().map(|v| v.stamp).max().unwrap_or(0);
+        if fv.next_stamp < max_stamp {
+            fv.next_stamp = max_stamp;
+        }
+        while fv.folders.len() > MAX_FOLDERS {
+            let Some(oldest) = fv
+                .folders
+                .iter()
+                .min_by_key(|(_, v)| v.stamp)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            fv.folders.remove(&oldest);
+        }
+        fv
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(
-            &tmp,
-            toml::to_string_pretty(self).expect("folder views serialize"),
-        )?;
-        std::fs::rename(&tmp, path)
+        crate::write_atomic(
+            path,
+            &toml::to_string_pretty(self).expect("folder views serialize"),
+        )
     }
 
     pub fn get(&self, folder: &Path) -> Option<&FolderView> {
@@ -175,6 +186,22 @@ mod tests {
         assert_eq!(FolderViews::load(&f), v);
         std::fs::write(&f, "not toml {{{").unwrap();
         assert!(FolderViews::load(&f).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn load_raises_next_stamp_above_existing_entries() {
+        let dir = std::env::temp_dir().join(format!("tm-views-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("folder_views.toml");
+        std::fs::write(
+            &f,
+            "next_stamp = 0\n[folders.\"/old\"]\ngroup = \"kind\"\nstamp = 500\n",
+        )
+        .unwrap();
+        let mut v = FolderViews::load(&f);
+        v.set_group(Path::new("/new"), Some("name".into()));
+        assert!(v.get(Path::new("/new")).unwrap().stamp > 500);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

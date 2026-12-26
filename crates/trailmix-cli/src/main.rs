@@ -62,16 +62,26 @@ enum Plan {
 }
 
 fn plan(args: &[String], cwd: &Path) -> Plan {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        return Plan::Help;
+    let mut paths = Vec::new();
+    let mut after_sep = false;
+    for a in args {
+        if !after_sep {
+            if a == "--" {
+                after_sep = true;
+                continue;
+            }
+            if a == "-h" || a == "--help" {
+                return Plan::Help;
+            }
+            if a == "-V" || a == "--version" {
+                return Plan::Version;
+            }
+            if a.starts_with('-') {
+                return Plan::Error(format!("unknown option `{a}` (try `tm --help`)"));
+            }
+        }
+        paths.push(a);
     }
-    if args.iter().any(|a| a == "-V" || a == "--version") {
-        return Plan::Version;
-    }
-    if let Some(flag) = args.iter().find(|a| a.starts_with('-') && *a != "--") {
-        return Plan::Error(format!("unknown option `{flag}` (try `tm --help`)"));
-    }
-    let paths: Vec<&String> = args.iter().filter(|a| *a != "--").collect();
     if paths.is_empty() {
         return Plan::Open(vec![cwd.to_path_buf()]);
     }
@@ -187,7 +197,10 @@ mod tests {
         let cwd = std::env::temp_dir();
         assert!(matches!(plan(&s(&["--wat"]), &cwd), Plan::Error(_)));
         assert!(
-            matches!(plan(&s(&["--", "-odd-name-that-does-not-exist"]), &cwd), Plan::Error(e) if e.contains("-odd-name"))
+            matches!(plan(&s(&["--", "-odd-name-that-does-not-exist"]), &cwd), Plan::Error(e) if e.contains("no such file or folder"))
+        );
+        assert!(
+            matches!(plan(&s(&["--", "--help"]), &cwd), Plan::Error(e) if e.contains("no such file or folder"))
         );
     }
 }

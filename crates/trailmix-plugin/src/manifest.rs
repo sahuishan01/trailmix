@@ -299,9 +299,36 @@ fn parse_columns(
         out.push(Column {
             id: c.id,
             title: c.title,
-            width: c.width.unwrap_or(110.0).clamp(48.0, 400.0),
+            width: c
+                .width
+                .filter(|w| w.is_finite())
+                .unwrap_or(110.0)
+                .clamp(48.0, 400.0),
             right: c.right,
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_column_width_falls_back_to_default() {
+        let src = r#"
+id = "demo"
+name = "Demo"
+version = "1.0"
+api_version = 1
+entry = "p.wasm"
+permissions = ["columns"]
+[[columns]]
+id = "demo.c"
+title = "Col"
+width = nan
+"#;
+        let m = Manifest::parse(src).unwrap();
+        assert_eq!(m.columns[0].width, 110.0);
+    }
 }

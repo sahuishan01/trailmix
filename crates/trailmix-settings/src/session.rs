@@ -62,20 +62,27 @@ impl Session {
         }
         self.split_ratio = self.split_ratio.clamp(0.15, 0.85);
         self.tabs.truncate(64);
+        if self.tabs.is_empty() {
+            self.active = 0;
+            self.partner = None;
+        } else {
+            self.active = self.active.min(self.tabs.len() - 1);
+            self.partner = self.partner.filter(|&p| p < self.tabs.len());
+        }
+        if self.web_tabs.is_empty() {
+            self.web_active = 0;
+        } else {
+            self.web_active = self.web_active.min(self.web_tabs.len() - 1);
+        }
         self.pinned.retain(|&i| i < self.tabs.len());
         self
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(
-            &tmp,
-            toml::to_string_pretty(self).expect("session serializes"),
-        )?;
-        std::fs::rename(&tmp, path)
+        crate::write_atomic(
+            path,
+            &toml::to_string_pretty(self).expect("session serializes"),
+        )
     }
 }
 
@@ -106,5 +113,17 @@ mod tests {
         std::fs::write(&p, "not toml {{").unwrap();
         assert_eq!(Session::load(&p), Session::default());
         assert_eq!(Session::load(&d.join("missing")), Session::default());
+        let oob = Session {
+            tabs: vec!["/a".into()],
+            active: 9,
+            partner: Some(5),
+            web_tabs: vec![],
+            web_active: 3,
+            ..Default::default()
+        }
+        .sane();
+        assert_eq!(oob.active, 0);
+        assert_eq!(oob.partner, None);
+        assert_eq!(oob.web_active, 0);
     }
 }

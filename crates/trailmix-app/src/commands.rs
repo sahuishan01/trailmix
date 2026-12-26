@@ -59,7 +59,7 @@ pub fn chord_of(ev: &KeyEvent) -> Option<Chord> {
         Key::Text(t) if t == " " && (primary || m.alt) => name("space"),
         // Plain typing is never a shortcut; Alt+letter can be.
         Key::Text(t) if m.alt && t.chars().count() == 1 => {
-            Some(Chord::new(primary, false, true, t))
+            Some(Chord::new(primary, m.shift, true, t))
         }
         Key::Enter => name("enter"),
         Key::Backspace => name("backspace"),
@@ -507,4 +507,38 @@ impl App {
 
 fn is_function_like(key: &str) -> bool {
     key.starts_with('f') && key.len() > 1 || matches!(key, "contextmenu" | "delete" | "insert")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chord_of_ignores_plain_typing_and_captures_shortcuts() {
+        let plain = KeyEvent {
+            key: Key::Text("a".into()),
+            mods: Default::default(),
+        };
+        assert_eq!(chord_of(&plain), None);
+        let alt_x = KeyEvent {
+            key: Key::Text("x".into()),
+            mods: rune::Mods {
+                alt: true,
+                ..Default::default()
+            },
+        };
+        assert_eq!(chord_of(&alt_x), Some(Chord::new(false, false, true, "x")));
+        let alt_shift_x = KeyEvent {
+            key: Key::Text("x".into()),
+            mods: rune::Mods {
+                alt: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            chord_of(&alt_shift_x),
+            Some(Chord::new(false, true, true, "x"))
+        );
+    }
 }

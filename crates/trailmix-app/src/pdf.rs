@@ -23,6 +23,14 @@ pub fn is_pdf(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
+fn scale_for(w: f32, hgt: f32) -> Option<f32> {
+    if !w.is_finite() || !hgt.is_finite() {
+        return None;
+    }
+    let scale = (MAX_SIDE / w.max(hgt).max(1.0)).min(3.0);
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
 fn nothing(why: impl Into<String>, size: u64) -> Preview {
     Preview::Nothing {
         why: why.into(),
@@ -81,7 +89,9 @@ fn render_page(
         return shown(png);
     }
     let (w, hgt) = pages[page].render_dimensions();
-    let scale = (MAX_SIDE / w.max(hgt).max(1.0)).clamp(0.1, 3.0);
+    let Some(scale) = scale_for(w, hgt) else {
+        return nothing("This PDF page has invalid dimensions", size);
+    };
     let rendered = render(
         &pages[page],
         &RenderCache::new(),
@@ -164,5 +174,13 @@ mod tests {
             preview(&f, 0, &d.join("cache")),
             Preview::Nothing { .. }
         ));
+    }
+
+    #[test]
+    fn huge_pdf_page_stays_within_max_side() {
+        let s = scale_for(100_000.0, 100_000.0).unwrap();
+        assert!(100_000.0 * s <= MAX_SIDE + 0.01);
+        assert_eq!(scale_for(100.0, 100.0), Some(3.0));
+        assert_eq!(scale_for(f32::NAN, 100.0), None);
     }
 }

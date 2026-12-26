@@ -63,7 +63,12 @@ pub fn preview(path: &Path) -> Preview {
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
-    if category_of_name(&name) == Category::Image && name.rsplit('.').next() != Some("ico") {
+    if category_of_name(&name) == Category::Image
+        && !name
+            .rsplit('.')
+            .next()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
+    {
         return if size > IMAGE_LIMIT {
             Preview::Nothing {
                 why: "Image is too large to preview".into(),
@@ -124,23 +129,28 @@ fn as_text(buf: &[u8], truncated: bool) -> Option<String> {
     }
 }
 
+fn trim_folder(names: &mut Vec<(String, bool)>) {
+    names.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    names.truncate(FOLDER_LIMIT);
+}
+
 fn folder(path: &Path) -> Preview {
     let mut names: Vec<(String, bool)> = Vec::new();
     let mut total = 0;
     if let Ok(rd) = std::fs::read_dir(path) {
         for e in rd.flatten() {
             total += 1;
-            if names.len() < FOLDER_LIMIT * 4 {
-                let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                names.push((e.file_name().to_string_lossy().into_owned(), is_dir));
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            names.push((e.file_name().to_string_lossy().into_owned(), is_dir));
+            if names.len() >= FOLDER_LIMIT * 4 {
+                trim_folder(&mut names);
             }
         }
     }
-    names.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
-    names.truncate(FOLDER_LIMIT);
+    trim_folder(&mut names);
     Preview::Folder { names, total }
 }
 
@@ -204,6 +214,26 @@ mod tests {
             Preview::Folder { names, total } => {
                 assert_eq!(total, 3);
                 assert_eq!(names[0], ("zdir".to_string(), true));
+            }
+            p => panic!("{p:?}"),
+        }
+        std::fs::write(d.join("icon.ICO"), [0u8; 10]).unwrap();
+        assert!(!matches!(
+            preview(&d.join("icon.ICO")),
+            Preview::Image { .. }
+        ));
+    }
+
+    #[test]
+    fn large_folder_keeps_first_alphabetical_entries() {
+        let d = dir("many");
+        for i in (0..900).rev() {
+            std::fs::write(d.join(format!("f_{i:04}.txt")), "").unwrap();
+        }
+        match preview(&d) {
+            Preview::Folder { names, total } => {
+                assert_eq!(total, 900);
+                assert_eq!(names[0].0, "f_0000.txt");
             }
             p => panic!("{p:?}"),
         }

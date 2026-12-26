@@ -572,3 +572,29 @@ fn copy_and_move_progress_is_monotonic_and_never_exceeds_total() {
     run_checked(false, src.clone(), d.join("copy_out"));
     run_checked(true, d.join("copy_out/big.bin"), d.join("move_out"));
 }
+
+#[test]
+fn failed_restore_during_undo_keeps_newer_file_in_place() {
+    struct FailRestore;
+    impl TrashBackend for FailRestore {
+        fn trash(&self, _: &Path) -> io::Result<()> {
+            Ok(())
+        }
+        fn restore(&self, _: &Path) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::NotFound, "trash emptied"))
+        }
+    }
+    let d = std::env::temp_dir().join(format!("trailmix-demo-ops-undo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    let p = d.join("file.txt");
+    fs::write(&p, "new").unwrap();
+    let steps = vec![
+        Undo::RestoreTrashed(p.clone()),
+        Undo::RemoveCreated(p.clone()),
+    ];
+    assert!(undo_steps(&steps, &FailRestore, &AtomicBool::new(false)).is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+    assert!(!d.join(".trailmix-undo").exists());
+    let _ = fs::remove_dir_all(&d);
+}
