@@ -775,6 +775,7 @@ impl App {
     }
 
     /// Runs `work` off the UI thread; an `Err` becomes a status-bar message.
+    #[cfg(not(test))]
     fn background(
         &mut self,
         name: &str,
@@ -1083,6 +1084,7 @@ impl App {
         } else {
             "Opening the app chooser…".into()
         });
+        #[cfg(not(test))]
         self.background("trailmix-open-with", move || {
             let r = match &app_id {
                 Some(id) => trailmix_open::open_with(&path, id),
@@ -1090,6 +1092,8 @@ impl App {
             };
             r.map_err(|e| format!("Could not open {}: {e}", path.display()))
         });
+        #[cfg(test)]
+        let _ = path;
     }
 
     fn start_job(&mut self, kind: JobKind) {
@@ -1206,10 +1210,13 @@ impl App {
                 {
                     self.record_recent(parent);
                 }
+                #[cfg(not(test))]
                 self.background("trailmix-open", move || {
                     trailmix_open::open_default(&path)
                         .map_err(|e| format!("Could not open {}: {e}", path.display()))
                 });
+                #[cfg(test)]
+                let _ = path;
             }
             Effect::CopyText(text) => {
                 let n = text.lines().count();
