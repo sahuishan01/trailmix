@@ -757,13 +757,6 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets, bottom: bool) -> El {
         .child(mid(pane_chips(s, false)))
         .child(mid(crate::overlays::chip(
             k,
-            "select-mode".into(),
-            "Select",
-            s.select_mode,
-            |s| s.select_mode = !s.select_mode,
-        )))
-        .child(mid(crate::overlays::chip(
-            k,
             "group".into(),
             &format!("Group: {}", ex.active().group.label()),
             ex.active().group != trailmix_core::group::GroupBy::None,
@@ -1446,11 +1439,18 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 .children(crate::tags::dot(s, &e.path, 9.0))
                 .child(
                     // Like Explorer: right-click on the name opens the file's menu, on the empty
-                    // part of the row beside it opens the folder menu (New, Paste, …).
+                    // part of an unselected row opens the folder menu (New, Paste, …). When the
+                    // row is already selected (e.g. left-click then right-click in the same spot),
+                    // keep it selected and open its own menu.
                     el().grow(1.0).h_full().on_secondary_press(
                         move |s: &mut App, press: PointerPress, _: &mut Tx| {
                             focus_pane(s, passive);
-                            s.open_menu(press.x, press.y, Target::Background)
+                            let target = if tab_for(s, passive).selection.contains(&id) {
+                                Target::Entry(id)
+                            } else {
+                                Target::Background
+                            };
+                            s.open_menu(press.x, press.y, target)
                         },
                     ),
                 ),
@@ -1499,12 +1499,11 @@ pub(crate) fn entry_events(r: El, passive: bool, id: trailmix_core::EntryId) -> 
     r.focusable(true)
         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             focus_pane(s, passive);
-            // Ctrl/Cmd-click toggles a row, Shift-click extends from the anchor, and in
-            // select mode every plain click toggles, so a selection needs no keyboard.
+            // Ctrl/Cmd-click toggles a row, Shift-click extends from the anchor.
             let m = tx.mods();
             s.dispatch(Command::Select(if m.shift {
                 Select::RangeTo(id)
-            } else if m.ctrl || m.cmd || s.select_mode {
+            } else if m.ctrl || m.cmd {
                 Select::Toggle(id)
             } else {
                 Select::Only(id)
@@ -1827,6 +1826,7 @@ fn menu_row(
     enabled: bool,
     danger: bool,
     submenu: bool,
+    label_scroll: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     f: impl Fn(&mut App) + 'static,
 ) -> El {
     let fg = if !enabled {
@@ -1836,6 +1836,8 @@ fn menu_row(
     } else {
         c(&k.text_primary)
     };
+    let scroll_key = format!("{key}-label");
+    let watch_key = scroll_key.clone();
     let mut r = row()
         .key(key)
         .role("menuitem")
@@ -1852,7 +1854,25 @@ fn menu_row(
         } else {
             c(&k.row_hover)
         })
-        .child(text(label.to_string()).color(fg).grow(1.0));
+        .child(
+            row()
+                .key(scroll_key)
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .items_center()
+                .scroll_x()
+                .scroll_edge_fade(10.0)
+                .on_scroll_offset(move |at| {
+                    let mut map = label_scroll.borrow_mut();
+                    if at.max[0] > 1.0 {
+                        map.insert(watch_key.clone(), at.max[0]);
+                    } else {
+                        map.remove(&watch_key);
+                    }
+                })
+                .child(text(label.to_string()).color(fg)),
+        );
     if !shortcut.is_empty() {
         r = r.child(crate::ui::mono(shortcut, c(&k.text_muted), 11.0));
     }
@@ -1931,6 +1951,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                     *enabled,
                     *danger,
                     a == MenuAction::OpenWith,
+                    m.label_scroll.clone(),
                     on,
                 );
                 if m.hot == Some(i) {
@@ -1961,6 +1982,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                 true,
                 false,
                 false,
+                m.label_scroll.clone(),
                 move |s: &mut App| s.menu_open_with(Some(id.clone())),
             ));
         }
@@ -1973,6 +1995,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                 true,
                 false,
                 false,
+                m.label_scroll.clone(),
                 |s: &mut App| s.menu_open_with(None),
             ));
         }
@@ -1985,6 +2008,7 @@ fn context_menu(s: &App, window: (f32, f32)) -> El {
                 false,
                 false,
                 false,
+                m.label_scroll.clone(),
                 |_| {},
             ));
         }

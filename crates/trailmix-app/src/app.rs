@@ -151,6 +151,10 @@ pub struct MenuState {
     pub target: Option<PathBuf>,
     /// Keyboard highlight: index into `items`.
     pub hot: Option<usize>,
+    /// When the menu opened, used to animate marquee scrolling for long labels.
+    pub opened_at: std::time::Instant,
+    /// Overflowing menu label scroll keys -> max horizontal scroll extent (`at.max[0]`).
+    pub label_scroll: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
 }
 
 /// The Properties panel.
@@ -313,8 +317,6 @@ pub struct App {
     pub tags: trailmix_settings::tags::Tags,
     /// When the next periodic update check is due (app clock, seconds).
     pub next_update_check: Option<f64>,
-    /// Plain clicks toggle rows (multi-select without the keyboard).
-    pub select_mode: bool,
     /// The tab strip's scroll offset and its maximum.
     pub tab_scroll: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     /// The update interval box in Settings (whole seconds as typed).
@@ -613,7 +615,6 @@ impl App {
             sizes: Default::default(),
             tags: Default::default(),
             next_update_check: None,
-            select_mode: false,
             tab_scroll: Default::default(),
             interval_edit: rune::TextEdit::new(interval.to_string()),
             whats_new: None,
@@ -918,6 +919,8 @@ impl App {
             sub_open: false,
             target: single_file,
             hot: None,
+            opened_at: std::time::Instant::now(),
+            label_scroll: Default::default(),
         });
     }
 

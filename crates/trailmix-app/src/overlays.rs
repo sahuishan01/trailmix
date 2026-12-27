@@ -222,8 +222,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     };
     let k = &s.theme.tokens;
     let (w, h) = (
-        (window.0 - 32.0).clamp(320.0, 720.0),
-        (window.1 - 48.0).clamp(240.0, 600.0),
+        (window.0 - 32.0).clamp(320.0, 860.0),
+        (window.1 - 48.0).clamp(240.0, 620.0),
     );
     let (x, y) = crate::ui::dialog_origin(
         s,
@@ -236,6 +236,11 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let heading = |t: &str| crate::ui::section_label(k, t);
     let q = ui.query.text.trim().to_string();
     let hit = |label: &str| q.is_empty() || fuzzy(&q, label).is_some();
+    let searching = !q.is_empty();
+    let active_sec = ui.section;
+    let in_sec = |sec: crate::commands::SettingsSection| {
+        searching || active_sec == crate::commands::SettingsSection::All || active_sec == sec
+    };
     let show_theme = hit("Theme appearance colors");
     let show_hidden = hit("Hidden files show hide dotfiles");
     let show_prev = hit("Preview pane show hide side panel");
@@ -262,6 +267,9 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let any_recents = show_recents_limit || show_recents_clear;
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
+    let any_appearance = show_theme || show_glass || show_material || show_anim || show_tint;
+    let any_files =
+        show_hidden || show_view || show_sort || show_group || show_fsize || show_side || show_prev;
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
         crate::ui::segmented(
             k,
@@ -272,21 +280,18 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         )
     };
     let mut appearance = col().w_full().gap(4.0);
-    let any_appearance = show_theme
-        || show_hidden
-        || show_prev
-        || show_view
-        || show_fsize
-        || show_update
-        || show_anim
-        || show_side
-        || show_tint
-        || show_glass
-        || show_sort
-        || show_group
-        || show_material;
     if any_appearance {
         appearance = appearance.child(heading("Appearance"));
+    }
+    let mut files_card = col().w_full().gap(4.0);
+    if any_files {
+        files_card = files_card.child(heading("Files & Layout"));
+    }
+    let mut perf_card = col().w_full().gap(4.0);
+    let mut web_card = col().w_full().gap(4.0);
+    let mut updates_card = col().w_full().gap(4.0);
+    if show_update {
+        updates_card = updates_card.child(heading("Updates & About"));
     }
     if show_theme {
         // Every theme is a swatch painted in its own colours, wrapped over as many rows as fit.
@@ -299,8 +304,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 el().key(format!("theme-{}", t.id))
                     .role("button")
                     .label(t.name.clone())
-                    .w(156.0)
-                    .h(48.0)
+                    .w(148.0)
+                    .h(42.0)
                     .px(10.0)
                     .gap(8.0)
                     .radius(10.0)
@@ -356,7 +361,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         );
     }
     if show_hidden {
-        appearance = appearance.child(form_row(
+        files_card = files_card.child(form_row(
             k,
             "Hidden files",
             crate::ui::segmented(
@@ -484,7 +489,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     }
     let show_perf = hit("Performance overlay cpu gpu memory ram hud interval stats");
     if show_perf {
-        appearance = appearance
+        perf_card = perf_card
+            .child(heading("Performance HUD"))
             .child(form_row(
                 k,
                 "Performance HUD",
@@ -548,10 +554,11 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     }
     let show_web = hit("Web browser persist tabs history session");
     if show_web {
-        appearance = appearance
+        web_card = web_card
+            .child(heading("Web Browser"))
             .child(form_row(
                 k,
-                "Web: Persist tabs",
+                "Persist tabs",
                 onoff(
                     "web-persist-on",
                     "web-persist-off",
@@ -564,7 +571,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             ))
             .child(form_row(
                 k,
-                "Web: Keep history",
+                "Keep history",
                 onoff(
                     "web-history-on",
                     "web-history-off",
@@ -749,7 +756,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         })
         .collect();
         let key = cur.0.key;
-        appearance = appearance
+        files_card = files_card
             .child(form_row(
                 k,
                 "Sort folders by",
@@ -790,7 +797,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 )
             })
             .collect();
-        appearance = appearance
+        files_card = files_card
             .child(form_row(k, "Group folders by", crate::ui::segmented(k, opts)))
             .child(
                 row().w_full().child(el().w(162.0)).child(
@@ -812,7 +819,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         ));
     }
     if show_side {
-        appearance = appearance.child(form_row(
+        files_card = files_card.child(form_row(
             k,
             "Sidebar",
             onoff(
@@ -824,7 +831,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         ));
     }
     if show_fsize {
-        appearance = appearance.child(form_row(
+        files_card = files_card.child(form_row(
             k,
             "Folder sizes",
             onoff(
@@ -836,7 +843,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         ));
     }
     if show_view {
-        appearance = appearance.child(form_row(
+        files_card = files_card.child(form_row(
             k,
             "Default folder view",
             crate::ui::segmented(
@@ -859,7 +866,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         ));
     }
     if show_update {
-        appearance = appearance
+        updates_card = updates_card
             .child(form_row(
                 k,
                 "Version",
@@ -955,7 +962,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             ));
     }
     if show_prev {
-        appearance = appearance.child(form_row(
+        files_card = files_card.child(form_row(
             k,
             "Preview pane",
             onoff(
@@ -1085,18 +1092,87 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 )),
             "settings",
         ))
-        .child(
-            col()
-                .key("settings-scroll")
-                .w_full()
-                .grow(1.0)
+        .child({
+            use crate::commands::SettingsSection as Sec;
+            let nav_items = [
+                (Sec::All, "all", "All"),
+                (Sec::Appearance, "appearance", "Appearance"),
+                (Sec::Files, "files", "Files & Layout"),
+                (Sec::TabBar, "tabbar", "Tab Bar"),
+                (Sec::Recents, "recents", "Recents"),
+                (Sec::Startup, "startup", "Startup"),
+                (Sec::Web, "web", "Web Browser"),
+                (Sec::Performance, "perf", "Performance"),
+                (Sec::Plugins, "plugins", "Plugins"),
+                (Sec::Shortcuts, "shortcuts", "Shortcuts"),
+                (Sec::Updates, "updates", "Updates"),
+            ];
+            let mut nav = col()
+                .key("settings-nav")
+                .w(152.0)
+                .h_full()
                 .min_h(0.0)
+                .px(10.0)
+                .py(12.0)
+                .gap(2.0)
+                .border_sides([0.0, 1.0, 0.0, 0.0], c(&k.border_subtle))
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                });
+            for (sec, id, label) in nav_items {
+                let selected = !searching && active_sec == sec;
+                nav = nav.child(
+                    row()
+                        .key(format!("settings-sec-{id}"))
+                        .role("button")
+                        .label(label)
+                        .w_full()
+                        .h(30.0)
+                        .px(10.0)
+                        .radius(6.0)
+                        .items_center()
+                        .fill(if selected {
+                            c(&k.row_selected_bg)
+                        } else {
+                            rune::color::Color::TRANSPARENT
+                        })
+                        .hover_fill(if selected {
+                            c(&k.row_selected_bg)
+                        } else {
+                            c(&k.row_hover)
+                        })
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut App| {
+                            if let Some(st) = s.overlays.settings.as_mut() {
+                                st.section = sec;
+                                st.query = rune::TextEdit::new("");
+                            }
+                        })
+                        .child(
+                            text(label)
+                                .font(type_::LABEL)
+                                .color(if selected {
+                                    c(&k.text_primary)
+                                } else {
+                                    c(&k.text_secondary)
+                                })
+                                .truncate(),
+                        ),
+                );
+            }
+
+            let mut content = col()
+                .key("settings-scroll")
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(0.0)
+                .h_full()
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
                 .px(20.0)
                 .py(16.0)
-                .gap(20.0)
+                .gap(16.0)
                 .child(
                     // Not focused on open: a bare caret under the title looked like a stray bar.
                     row()
@@ -1117,45 +1193,68 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                                     &mut s.overlays.settings.as_mut().expect("settings open").query
                                 }),
                         ),
-                )
-                .child(if any_appearance {
-                    card(k, appearance)
-                } else {
-                    appearance
-                })
-                .child(if any_startup {
-                    card(k, startup_card)
-                } else {
-                    startup_card
-                })
-                .child(if any_tabbar {
-                    card(k, tabbar_card)
-                } else {
-                    tabbar_card
-                })
-                .child(if any_recents {
-                    card(k, recents_card)
-                } else {
-                    recents_card
-                })
-                .child(plugins_section(s, &q))
-                .child(if shown_shortcuts > 0 || q.is_empty() {
-                    card(
-                        k,
-                        col()
-                            .w_full()
-                            .gap(6.0)
-                            .child(heading("Shortcuts"))
-                            .child(rows),
-                    )
-                } else {
-                    col().child(
-                        text("No setting matches your search".to_string())
-                            .color(c(&k.text_secondary)),
-                    )
-                })
-                .child(problems),
-        );
+                );
+
+            let mut any_shown = false;
+            let show_app = any_appearance && in_sec(Sec::Appearance);
+            let show_fil = any_files && in_sec(Sec::Files);
+            let show_tab = any_tabbar && in_sec(Sec::TabBar);
+            let show_rec = any_recents && in_sec(Sec::Recents);
+            let show_sta = any_startup && in_sec(Sec::Startup);
+            let show_web_c = show_web && in_sec(Sec::Web);
+            let show_perf_c = show_perf && in_sec(Sec::Performance);
+            let show_plu =
+                in_sec(Sec::Plugins) && (!searching || hit("Plugins install update extension"));
+            let show_sho = (shown_shortcuts > 0 || !searching) && in_sec(Sec::Shortcuts);
+            let show_upd = show_update && in_sec(Sec::Updates);
+
+            for (on, body) in [
+                (show_app, appearance),
+                (show_fil, files_card),
+                (show_tab, tabbar_card),
+                (show_rec, recents_card),
+                (show_sta, startup_card),
+                (show_web_c, web_card),
+                (show_perf_c, perf_card),
+            ] {
+                if on {
+                    any_shown = true;
+                    content = content.child(card(k, body));
+                }
+            }
+            if show_plu {
+                any_shown = true;
+                content = content.child(plugins_section(s, &q));
+            }
+            if show_sho {
+                any_shown = true;
+                content = content.child(card(
+                    k,
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(heading("Shortcuts"))
+                        .child(rows),
+                ));
+            }
+            if show_upd {
+                any_shown = true;
+                content = content.child(card(k, updates_card));
+            }
+            if !any_shown && searching {
+                content = content.child(
+                    text("No setting matches your search".to_string()).color(c(&k.text_secondary)),
+                );
+            }
+            content = content.child(problems);
+
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(nav)
+                .child(content)
+        });
     let panel = crate::glass::float(s, panel, 14.0, w);
     scrim(s, "settings-layer", window)
         .modal(true, |s: &mut App| s.close_settings())

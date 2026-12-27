@@ -186,6 +186,20 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         tx.scroll_to_y(key, y);
         changed = true;
     }
+    if let Some(m) = &s.menu {
+        let elapsed = m.opened_at.elapsed().as_secs_f32();
+        let overflows: Vec<(String, f32)> = m
+            .label_scroll
+            .borrow()
+            .iter()
+            .filter(|(_, max_x)| **max_x > 1.0)
+            .map(|(k, max_x)| (k.clone(), *max_x))
+            .collect();
+        for (key, max_x) in overflows {
+            tx.scroll_to_x(key, menu_marquee_offset(elapsed, max_x));
+            changed = true;
+        }
+    }
     // Copy as path: the clipboard is only reachable from a handler or poll, which has a `Tx`.
     match s.take_clipboard() {
         Some(text) => {
@@ -193,6 +207,24 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             true
         }
         None => changed,
+    }
+}
+
+/// Smooth ping-pong marquee offset: pause at start, scroll at 36 px/s, pause at end, scroll back.
+fn menu_marquee_offset(elapsed: f32, max_x: f32) -> f32 {
+    const SPEED: f32 = 36.0;
+    const PAUSE: f32 = 0.9;
+    let travel = (max_x / SPEED).max(0.1);
+    let cycle = 2.0 * (PAUSE + travel);
+    let t = elapsed.rem_euclid(cycle);
+    if t < PAUSE {
+        0.0
+    } else if t < PAUSE + travel {
+        (t - PAUSE) * SPEED
+    } else if t < 2.0 * PAUSE + travel {
+        max_x
+    } else {
+        max_x - (t - (2.0 * PAUSE + travel)) * SPEED
     }
 }
 
@@ -1460,6 +1492,24 @@ mod tests {
         rt.state.close_menu();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
+        // Selecting the row first, then right-clicking the same blank gap, keeps it selected
+        // and opens its own menu instead of clearing the selection.
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(1.0 / 60.0);
+        let id = entry_id(&rt, "f03.txt");
+        assert!(rt.state.explorer.active().selection.contains(&id));
+        rt.secondary_down(cx, cy);
+        rt.secondary_up(cx, cy);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.explorer.active().selection.contains(&id));
+        assert!(
+            rt.find("menu-newfile").is_none(),
+            "selected row gap keeps its own menu"
+        );
+        rt.state.close_menu();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
         // On the name itself: the file's own menu.
         rt.secondary_down(60.0 + sidebar::WIDTH, cy);
         rt.secondary_up(60.0 + sidebar::WIDTH, cy);
@@ -2347,18 +2397,29 @@ mod tests {
     }
 
     #[test]
-    fn select_mode_makes_every_click_toggle_a_row() {
+    fn top_bar_has_no_select_button_and_settings_sections_filter_cleanly() {
         let (mut rt, _w) = ops_runtime();
         rt.frame(1.0 / 60.0);
-        click(&mut rt, "select-mode");
-        assert!(rt.state.select_mode);
-        let d = rt.state.explorer.active().path().to_path_buf();
-        let a = trailmix_core::EntryId::of(&d.join("a.txt"));
-        let b = trailmix_core::EntryId::of(&d.join("b.txt"));
-        click(&mut rt, &format!("{:x}", a.0));
-        click(&mut rt, &format!("{:x}", b.0));
-        let sel = &rt.state.explorer.active().selection;
-        assert!(sel.contains(&a) && sel.contains(&b), "{sel:?}");
+        assert!(rt.find("select-mode").is_none());
+
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("settings-nav").is_some());
+        assert!(rt.find("theme-trailmix-midnight").is_some());
+        assert!(rt.find("recents-limit-inc").is_some());
+
+        click(&mut rt, "settings-sec-recents");
+        assert!(rt.find("recents-limit-inc").is_some());
+        assert!(rt.find("theme-trailmix-midnight").is_none());
+
+        click(&mut rt, "settings-sec-updates");
+        assert!(rt.find("app-version").is_some());
+        assert!(rt.find("recents-limit-inc").is_none());
+
+        click(&mut rt, "settings-sec-all");
+        assert!(rt.find("theme-trailmix-midnight").is_some());
+        assert!(rt.find("app-version").is_some());
     }
 
     #[test]

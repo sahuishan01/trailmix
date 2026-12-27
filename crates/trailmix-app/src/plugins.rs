@@ -111,15 +111,20 @@ impl App {
                 return false;
             }
         }
+        let sel = t.selected_paths();
+        if id == "disk-analyzer.analyze_selection"
+            && let [one] = sel.as_slice()
+            && one.is_dir()
+        {
+            let dir = one.clone();
+            self.open_disk_analyzer(dir);
+            return true;
+        }
         let ctx = Context {
             via,
             chord,
             cwd: t.path().display().to_string(),
-            selection: t
-                .selected_paths()
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect(),
+            selection: sel.iter().map(|p| p.display().to_string()).collect(),
         };
         if let Err(e) = host.run_command(id, &ctx) {
             self.notice = Some(tidy(&e));

@@ -1,3 +1,9 @@
+## Build 41 — Right-click fix, cleaner top bar & organized Settings
+- **Keep selection on right-click.** Left-clicking a file or folder and then right-clicking the same spot (including the blank space to the right of its name) now keeps it selected and opens its context menu; right-clicking an unselected blank area still clears selection and opens the folder menu.
+- **Cleaner top bar.** Removed the **Select** toggle button — use **Ctrl** / **Cmd** and **Shift** clicks for multi-selection.
+- **Organized Settings.** Split Settings into clear cards (**Appearance**, **Files & Layout**, **Tab Bar**, **Recents**, **Startup & Background**, **Web Browser**, **Performance HUD**, **Plugins**, **Shortcuts**, and **Updates & About**) with a left-hand section sidebar and live search across all sections.
+- **Scrolling menu labels & full folder analysis.** Long context-menu labels now clip and auto-scroll smoothly inside the menu, and right-clicking a folder → **Disk Analyzer: analyze selected items** now scans that folder and all contents inside it in the Disk Analyzer pane.
+
 ## Build 40 — Recent folders with pinning
 - **Recents in the sidebar.** Shows only the final folders where you stopped to perform a file operation (opening files, creating, renaming, pasting, deleting, compressing, extracting, or inspecting file properties) — never folders you merely browsed through or opened as directories.
 - **Pin, remove & clear.** Pin any recent folder straight into **Pinned** (no duplicates), remove individual entries with `×`, or clear all from **Settings → Recents** or the **Clear recent folders** command.

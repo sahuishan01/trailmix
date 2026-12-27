@@ -28,6 +28,22 @@ pub struct Palette {
     pub shown_query: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsSection {
+    #[default]
+    All,
+    Appearance,
+    Files,
+    TabBar,
+    Recents,
+    Startup,
+    Web,
+    Performance,
+    Plugins,
+    Shortcuts,
+    Updates,
+}
+
 pub struct SettingsUi {
     /// What the search box at the top of Settings holds.
     pub query: TextEdit,
@@ -35,6 +51,8 @@ pub struct SettingsUi {
     pub recording: Option<String>,
     /// GitHub repo or `.tmplugin` release URL for installing a plugin in Settings.
     pub plugin_url: TextEdit,
+    /// Active section filter in the Settings sidebar (`All` shows every section).
+    pub section: SettingsSection,
 }
 
 #[derive(Default)]
@@ -347,6 +365,7 @@ impl App {
             query: TextEdit::new(""),
             recording: None,
             plugin_url: TextEdit::new(""),
+            section: SettingsSection::All,
         });
     }
 
