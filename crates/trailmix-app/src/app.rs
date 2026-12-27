@@ -260,6 +260,9 @@ pub struct App {
     instance: Option<trailmix_instance::Handle>,
     /// Keeps the Windows system tray icon alive while background mode is enabled.
     tray: Option<trailmix_material::TrayHandle>,
+    /// Native global `Ctrl+Alt+E` hotkey handle (stays active while minimized or in tray).
+    #[cfg_attr(test, allow(dead_code))]
+    hotkey: Option<trailmix_material::HotkeyHandle>,
     /// True while the window is hidden to the tray with caches shed.
     pub in_background: bool,
     /// True when launched with `--background` (auto-start on login).
@@ -585,6 +588,7 @@ impl App {
             drop_over: None,
             instance: None,
             tray: None,
+            hotkey: None,
             in_background: false,
             started_hidden: false,
             active_pane: ActivePane::Files,
@@ -694,6 +698,22 @@ impl App {
                 waker();
             })
             .ok();
+        }
+        // Native global Ctrl+Alt+E hotkey: stays active while minimized or hidden in tray.
+        #[cfg(not(test))]
+        if self.hotkey.is_none() {
+            let (tx, waker) = (self.tx.clone(), waker.clone());
+            match trailmix_material::register_open_hotkey(move || {
+                let _ = tx.send(Msg::OpenPath(PathBuf::new()));
+                waker();
+            }) {
+                Ok(h) => self.hotkey = Some(h),
+                Err(e) => {
+                    if self.notice.is_none() {
+                        self.notice = Some(e);
+                    }
+                }
+            }
         }
         // Plugins: manifests only. No plugin code runs until one of its commands does.
         let dir = self.plugins_dir();

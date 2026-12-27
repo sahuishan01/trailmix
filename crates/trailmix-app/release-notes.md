@@ -1,3 +1,6 @@
+## Build 43 — Instant native Ctrl+Alt+E global hotkey
+- **Reliable `Ctrl+Alt+E` hotkey.** Switched from the flaky Windows Start Menu shortcut hotkey to a native Win32 `RegisterHotKey`, so `Ctrl+Alt+E` opens or raises Trailmix instantly whenever it is running — minimized, behind other apps, or hidden in the background tray (and works for portable/dev builds too). Pair with **Start on login** + **Start hidden in tray** so it's always ready.
+
 ## Build 42 — Live drive space refresh & system-file watch filter
 - **Auto-refreshing drive sizes.** Drive free space in the sidebar now refreshes automatically every 10 seconds while focused, after file operations finish, after Disk Analyzer deletes, on directory changes (debounced), and on **Refresh** (`Ctrl+R` / `F5`).
 - **Manual drive refresh button.** Added a `↻` button beside the **DRIVES** heading in the sidebar to refresh drives and free space immediately.

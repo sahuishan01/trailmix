@@ -13,10 +13,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod autostart;
+mod hotkey;
 pub mod perf;
 mod tray;
 mod win;
 
+pub use hotkey::{HotkeyHandle, register_open_hotkey};
 pub use tray::{TrayAction, TrayHandle, start_tray, trim_working_set};
 pub use win::{attach, reapply, set_accent, status};
 
