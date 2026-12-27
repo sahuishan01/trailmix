@@ -1,3 +1,6 @@
+## Build 44 — Customizable global open hotkey
+- **Change the global open hotkey in Settings.** Go to **Settings → Startup & Background → Global open hotkey** to record any `Ctrl`/`Alt`/`Shift` shortcut (default `Ctrl+Alt+E`), reset to default, or clear it to turn off — handy whenever another app or Windows Explorer already holds `Ctrl+Alt+E`. Registration errors now show right under the setting as well.
+
 ## Build 43 — Instant native Ctrl+Alt+E global hotkey
 - **Reliable `Ctrl+Alt+E` hotkey.** Switched from the flaky Windows Start Menu shortcut hotkey to a native Win32 `RegisterHotKey`, so `Ctrl+Alt+E` opens or raises Trailmix instantly whenever it is running — minimized, behind other apps, or hidden in the background tray (and works for portable/dev builds too). Pair with **Start on login** + **Start hidden in tray** so it's always ready.
 

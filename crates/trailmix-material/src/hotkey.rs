@@ -1,23 +1,58 @@
-//! Global `Ctrl+Alt+E` hotkey backed by Win32 `RegisterHotKey` on a dedicated message thread.
+//! Global open/raise hotkey backed by Win32 `RegisterHotKey` on a dedicated message thread.
 //!
 //! Dropping [`HotkeyHandle`] unregisters the hotkey and stops the thread cleanly. Non-Windows
 //! platforms get a safe no-op stub.
 
+/// Maps a lowercase key name (from `trailmix_commands::Chord::key`) to a Win32 virtual-key code.
+pub fn parse_vk(key: &str) -> Option<u32> {
+    let lower = key.to_ascii_lowercase();
+    if lower.len() == 1 {
+        let b = lower.as_bytes()[0];
+        if b.is_ascii_lowercase() {
+            return Some(b.to_ascii_uppercase() as u32);
+        }
+        if b.is_ascii_digit() {
+            return Some(b as u32);
+        }
+    }
+    if let Some(rest) = lower.strip_prefix('f')
+        && let Ok(n) = rest.parse::<u32>()
+        && (1..=12).contains(&n)
+    {
+        return Some(0x6F + n); // VK_F1 = 0x70
+    }
+    match lower.as_str() {
+        "space" => Some(0x20),
+        "enter" => Some(0x0D),
+        "tab" => Some(0x09),
+        "escape" => Some(0x1B),
+        "backspace" => Some(0x08),
+        "delete" => Some(0x2E),
+        "insert" => Some(0x2D),
+        "home" => Some(0x24),
+        "end" => Some(0x23),
+        "pageup" => Some(0x21),
+        "pagedown" => Some(0x22),
+        _ => None,
+    }
+}
+
 #[cfg(windows)]
 mod imp {
+    use super::parse_vk;
     use std::sync::mpsc;
     use std::thread::JoinHandle;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+        UnregisterHotKey,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_HOTKEY, WM_QUIT,
     };
 
     const HOTKEY_ID: i32 = 1;
-    const VK_E: u32 = b'E' as u32;
 
     pub struct HotkeyHandle {
         thread_id: u32,
@@ -38,23 +73,41 @@ mod imp {
         }
     }
 
-    pub fn register_open_hotkey(
+    pub fn register_hotkey(
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        key: &str,
+        display: String,
         on_press: impl Fn() + Send + 'static,
     ) -> Result<HotkeyHandle, String> {
+        if !(ctrl || alt || shift) {
+            return Err("Global hotkey needs at least one modifier (Ctrl, Alt, or Shift)".into());
+        }
+        let Some(vk) = parse_vk(key) else {
+            return Err(format!("Unsupported global hotkey key: `{key}`"));
+        };
+        let mut mods: HOT_KEY_MODIFIERS = MOD_NOREPEAT;
+        if ctrl {
+            mods |= MOD_CONTROL;
+        }
+        if alt {
+            mods |= MOD_ALT;
+        }
+        if shift {
+            mods |= MOD_SHIFT;
+        }
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
         let join = std::thread::Builder::new()
             .name("trailmix-hotkey".into())
             .spawn(move || {
-                // Ensure the thread message queue exists before returning `tid`.
                 let mut msg = MSG::default();
                 // SAFETY: thread-local queue init with valid `msg` pointer.
                 unsafe {
                     let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-                    if let Err(e) =
-                        RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_E)
-                    {
+                    if let Err(e) = RegisterHotKey(None, HOTKEY_ID, mods, vk) {
                         let _ = ready_tx.send(Err(format!(
-                            "Global shortcut Ctrl+Alt+E is already in use ({e})"
+                            "Global shortcut {display} is already in use ({e})"
                         )));
                         return;
                     }
@@ -90,11 +143,33 @@ mod imp {
 mod imp {
     pub struct HotkeyHandle;
 
-    pub fn register_open_hotkey(
+    pub fn register_hotkey(
+        _ctrl: bool,
+        _alt: bool,
+        _shift: bool,
+        _key: &str,
+        _display: String,
         _on_press: impl Fn() + Send + 'static,
     ) -> Result<HotkeyHandle, String> {
         Ok(HotkeyHandle)
     }
 }
 
-pub use imp::{HotkeyHandle, register_open_hotkey};
+pub use imp::{HotkeyHandle, register_hotkey};
+
+#[cfg(test)]
+mod tests {
+    use super::parse_vk;
+
+    #[test]
+    fn parses_letters_digits_function_and_named_keys() {
+        assert_eq!(parse_vk("e"), Some(b'E' as u32));
+        assert_eq!(parse_vk("E"), Some(b'E' as u32));
+        assert_eq!(parse_vk("5"), Some(b'5' as u32));
+        assert_eq!(parse_vk("f1"), Some(0x70));
+        assert_eq!(parse_vk("f12"), Some(0x7B));
+        assert_eq!(parse_vk("space"), Some(0x20));
+        assert_eq!(parse_vk("f13"), None);
+        assert_eq!(parse_vk(""), None);
+    }
+}

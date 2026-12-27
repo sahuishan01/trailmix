@@ -257,7 +257,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_start_hidden = hit("Start hidden in tray minimized background login");
     let show_restore = hit("Restore last tabs session startup reopen");
     let show_bg = hit("Keep running in background tray hide fast open resident memory");
-    let any_startup = show_autostart || show_start_hidden || show_restore || show_bg;
+    let show_ghk = hit("Global hotkey open shortcut wake tray ctrl alt");
+    let any_startup = show_autostart || show_start_hidden || show_restore || show_bg || show_ghk;
     let show_tb_pos = hit("Tab bar position top bottom left right vertical side");
     let show_tb_vis = hit("Tab bar visibility always multiple auto hide hidden");
     let show_tb_size = hit("Tab bar size height width compact normal large");
@@ -650,6 +651,58 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 },
             ),
         ));
+    }
+    if show_ghk {
+        let recording = ui.recording.as_deref() == Some(crate::commands::GLOBAL_HOTKEY_ID);
+        let label_el = if recording {
+            text("Press a shortcut… (Esc cancels)").color(c(&k.accent))
+        } else if s.settings.global_hotkey.trim().is_empty() {
+            text("Off").color(c(&k.text_muted))
+        } else if let Ok(ch) = trailmix_commands::Chord::parse(&s.settings.global_hotkey) {
+            crate::ui::keycap(k, &ch.display(is_mac()))
+        } else {
+            text(s.settings.global_hotkey.clone()).color(c(&k.text_primary))
+        };
+        startup_card = startup_card.child(form_row(
+            k,
+            "Global open hotkey",
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(label_el)
+                .child(small_chip(
+                    k,
+                    "global-hotkey-record".into(),
+                    if recording { "Listening…" } else { "Change" },
+                    recording,
+                    |s| s.start_recording(crate::commands::GLOBAL_HOTKEY_ID),
+                ))
+                .child(small_chip(
+                    k,
+                    "global-hotkey-reset".into(),
+                    "Reset",
+                    false,
+                    |s| s.reset_shortcut(crate::commands::GLOBAL_HOTKEY_ID),
+                ))
+                .child(small_chip(
+                    k,
+                    "global-hotkey-clear".into(),
+                    "Clear",
+                    false,
+                    |s| s.clear_shortcut(crate::commands::GLOBAL_HOTKEY_ID),
+                )),
+        ));
+        if let Some(err) = &s.hotkey_error {
+            startup_card = startup_card.child(
+                row().w_full().child(el().w(162.0)).child(
+                    text(err.clone())
+                        .font(type_::LABEL)
+                        .color(c(&k.danger_text))
+                        .wrap()
+                        .grow(1.0),
+                ),
+            );
+        }
     }
     let mut tabbar_card = col().w_full().gap(4.0);
     if any_tabbar {

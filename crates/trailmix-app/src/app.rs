@@ -260,9 +260,11 @@ pub struct App {
     instance: Option<trailmix_instance::Handle>,
     /// Keeps the Windows system tray icon alive while background mode is enabled.
     tray: Option<trailmix_material::TrayHandle>,
-    /// Native global `Ctrl+Alt+E` hotkey handle (stays active while minimized or in tray).
+    /// Native global open hotkey handle (stays active while minimized or in tray).
     #[cfg_attr(test, allow(dead_code))]
     hotkey: Option<trailmix_material::HotkeyHandle>,
+    /// Error from the last global hotkey registration attempt, shown in Settings.
+    pub hotkey_error: Option<String>,
     /// True while the window is hidden to the tray with caches shed.
     pub in_background: bool,
     /// True when launched with `--background` (auto-start on login).
@@ -589,6 +591,7 @@ impl App {
             instance: None,
             tray: None,
             hotkey: None,
+            hotkey_error: None,
             in_background: false,
             started_hidden: false,
             active_pane: ActivePane::Files,
@@ -699,22 +702,9 @@ impl App {
             })
             .ok();
         }
-        // Native global Ctrl+Alt+E hotkey: stays active while minimized or hidden in tray.
+        // Native global open hotkey: stays active while minimized or hidden in tray.
         #[cfg(not(test))]
-        if self.hotkey.is_none() {
-            let (tx, waker) = (self.tx.clone(), waker.clone());
-            match trailmix_material::register_open_hotkey(move || {
-                let _ = tx.send(Msg::OpenPath(PathBuf::new()));
-                waker();
-            }) {
-                Ok(h) => self.hotkey = Some(h),
-                Err(e) => {
-                    if self.notice.is_none() {
-                        self.notice = Some(e);
-                    }
-                }
-            }
-        }
+        self.sync_global_hotkey();
         // Plugins: manifests only. No plugin code runs until one of its commands does.
         let dir = self.plugins_dir();
         self.start_plugins(&dir);
@@ -1611,6 +1601,49 @@ impl App {
             }
             Err(e) => self.notice = Some(e),
         }
+    }
+
+    /// Re-registers the native global open hotkey to match `settings.global_hotkey`.
+    pub fn sync_global_hotkey(&mut self) {
+        self.hotkey = None;
+        self.hotkey_error = None;
+        let raw = self.settings.global_hotkey.trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let chord = match trailmix_commands::Chord::parse(&raw) {
+            Ok(c) => c,
+            Err(e) => {
+                self.hotkey_error = Some(e);
+                return;
+            }
+        };
+        #[cfg(not(test))]
+        if let Some(waker) = self.waker.clone() {
+            let tx = self.tx.clone();
+            let display = chord.display(crate::commands::is_mac());
+            match trailmix_material::register_hotkey(
+                chord.primary,
+                chord.alt,
+                chord.shift,
+                &chord.key,
+                display,
+                move || {
+                    let _ = tx.send(Msg::OpenPath(PathBuf::new()));
+                    waker();
+                },
+            ) {
+                Ok(h) => self.hotkey = Some(h),
+                Err(e) => {
+                    self.hotkey_error = Some(e.clone());
+                    if self.notice.is_none() {
+                        self.notice = Some(e);
+                    }
+                }
+            }
+        }
+        #[cfg(test)]
+        let _ = chord;
     }
 
     /// Updates whether login auto-start passes `--background` (updating the Run key if active).

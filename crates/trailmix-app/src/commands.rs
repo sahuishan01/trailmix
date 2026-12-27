@@ -28,6 +28,8 @@ pub struct Palette {
     pub shown_query: String,
 }
 
+pub const GLOBAL_HOTKEY_ID: &str = "app.global_hotkey";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsSection {
     #[default]
@@ -493,6 +495,26 @@ impl App {
                 self.notice =
                     Some("Use a modifier (Ctrl, Alt) or a function key for shortcuts".into());
             }
+            Some(ch) if id == GLOBAL_HOTKEY_ID => {
+                if !(ch.primary || ch.alt || ch.shift) {
+                    self.notice = Some(
+                        "Global hotkey needs at least one modifier (Ctrl, Alt, or Shift)".into(),
+                    );
+                    self.stop_recording();
+                    return true;
+                }
+                self.settings.global_hotkey = ch.to_config();
+                self.notice = None;
+                self.sync_global_hotkey();
+                self.save_settings();
+                if self.hotkey_error.is_none() {
+                    self.info = Some(format!(
+                        "Global open hotkey set to {}",
+                        ch.display(is_mac())
+                    ));
+                }
+                self.stop_recording();
+            }
             Some(ch) => {
                 let taken = trailmix_commands::rebind(
                     &mut self.settings.keybindings,
@@ -523,12 +545,26 @@ impl App {
     }
 
     pub fn reset_shortcut(&mut self, id: &str) {
+        if id == GLOBAL_HOTKEY_ID {
+            self.settings.global_hotkey = "Ctrl+Alt+E".into();
+            self.notice = None;
+            self.sync_global_hotkey();
+            self.save_settings();
+            return;
+        }
         trailmix_commands::reset(&mut self.settings.keybindings, id);
         self.rebuild_keymap();
         self.save_settings();
     }
 
     pub fn clear_shortcut(&mut self, id: &str) {
+        if id == GLOBAL_HOTKEY_ID {
+            self.settings.global_hotkey.clear();
+            self.notice = None;
+            self.sync_global_hotkey();
+            self.save_settings();
+            return;
+        }
         trailmix_commands::unbind(&mut self.settings.keybindings, id);
         self.rebuild_keymap();
         self.save_settings();

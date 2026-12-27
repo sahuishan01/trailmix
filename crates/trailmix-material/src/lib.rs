@@ -18,7 +18,7 @@ pub mod perf;
 mod tray;
 mod win;
 
-pub use hotkey::{HotkeyHandle, register_open_hotkey};
+pub use hotkey::{HotkeyHandle, parse_vk, register_hotkey};
 pub use tray::{TrayAction, TrayHandle, start_tray, trim_working_set};
 pub use win::{attach, reapply, set_accent, status};
 

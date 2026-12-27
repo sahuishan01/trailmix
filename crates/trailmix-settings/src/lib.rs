@@ -82,6 +82,8 @@ pub struct Settings {
     pub start_in_background: bool,
     /// Reopen the previous session's tabs on startup instead of opening Home.
     pub restore_session: bool,
+    /// Global shortcut that opens or raises Trailmix (e.g. `"Ctrl+Alt+E"`, or `""` to disable).
+    pub global_hotkey: String,
     /// Tab bar placement: `"top"`, `"bottom"`, `"left"`, or `"right"`.
     pub tab_bar_position: String,
     /// Tab bar visibility: `"always"`, `"multiple"`, or `"hidden"`.
@@ -147,6 +149,7 @@ impl Default for Settings {
             auto_start: false,
             start_in_background: true,
             restore_session: true,
+            global_hotkey: "Ctrl+Alt+E".into(),
             tab_bar_position: "top".into(),
             tab_bar_visibility: "always".into(),
             tab_bar_size: "normal".into(),
@@ -310,6 +313,7 @@ mod tests {
         assert!(!s.auto_start);
         assert!(s.start_in_background);
         assert!(s.restore_session);
+        assert_eq!(s.global_hotkey, "Ctrl+Alt+E");
         assert_eq!(s.tab_bar_position, "top");
         assert_eq!(s.tab_bar_visibility, "always");
         assert_eq!(s.tab_bar_size, "normal");

@@ -4009,4 +4009,32 @@ mod tests {
         rt.state.toggle_watch_folder(work);
         assert!(rt.state.settings.watch_folders.is_empty());
     }
+
+    #[test]
+    fn global_hotkey_records_resets_and_clears_in_settings() {
+        let (mut rt, _w) = ops_runtime();
+        assert_eq!(rt.state.settings.global_hotkey, "Ctrl+Alt+E");
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "settings-sec-startup");
+        assert!(rt.find("global-hotkey-record").is_some());
+
+        click(&mut rt, "global-hotkey-record");
+        assert!(rt.state.record_key(&KeyEvent {
+            key: Key::Text("t".into()),
+            mods: rune::Mods {
+                ctrl: true,
+                alt: true,
+                ..Default::default()
+            },
+        }));
+        assert_eq!(rt.state.settings.global_hotkey, "Mod+Alt+T");
+
+        click(&mut rt, "global-hotkey-clear");
+        assert!(rt.state.settings.global_hotkey.is_empty());
+
+        click(&mut rt, "global-hotkey-reset");
+        assert_eq!(rt.state.settings.global_hotkey, "Ctrl+Alt+E");
+    }
 }
