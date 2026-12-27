@@ -57,6 +57,20 @@ pub struct DirWatcher {
     parents: HashSet<PathBuf>,
 }
 
+fn has_segment(path: &Path, targets: &[&str]) -> bool {
+    let raw = path.to_string_lossy();
+    raw.split(['/', '\\'])
+        .any(|seg| targets.contains(&seg.to_ascii_lowercase().as_str()))
+}
+
+fn file_name_lower(path: &Path) -> Option<String> {
+    path.to_string_lossy()
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+}
+
 /// Returns `true` for OS/system paths whose background writes should not trigger refreshes or
 /// file-modification notifications (Windows system folders, paging/hive files, shell metadata).
 pub fn is_system_path(path: &Path) -> bool {
@@ -69,24 +83,18 @@ pub fn is_system_path(path: &Path) -> bool {
         "config.msi",
         "perflogs",
     ];
-    for comp in path.components() {
-        let name = comp.as_os_str().to_string_lossy();
-        let lower = name.to_ascii_lowercase();
-        if SYS_DIRS.contains(&lower.as_str()) {
-            return true;
-        }
+    if has_segment(path, SYS_DIRS) {
+        return true;
     }
-    if let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) {
-        let lower = file_name.to_ascii_lowercase();
-        if matches!(
+    if let Some(lower) = file_name_lower(path)
+        && (matches!(
             lower.as_str(),
             "pagefile.sys" | "hiberfil.sys" | "swapfile.sys" | "desktop.ini" | "thumbs.db"
         ) || lower.starts_with("dumpstack.log")
             || lower.starts_with("ntuser.dat")
-            || lower.starts_with("usrclass.dat")
-        {
-            return true;
-        }
+            || lower.starts_with("usrclass.dat"))
+    {
+        return true;
     }
     false
 }
@@ -98,23 +106,17 @@ pub fn is_noisy_path(path: &Path) -> bool {
         return true;
     }
     const NOISE_DIRS: &[&str] = &["node_modules", ".git", "target", "__pycache__", ".cache"];
-    for comp in path.components() {
-        let name = comp.as_os_str().to_string_lossy();
-        let lower = name.to_ascii_lowercase();
-        if NOISE_DIRS.contains(&lower.as_str()) {
-            return true;
-        }
+    if has_segment(path, NOISE_DIRS) {
+        return true;
     }
-    if let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) {
-        let lower = file_name.to_ascii_lowercase();
-        if lower.starts_with("~$")
+    if let Some(lower) = file_name_lower(path)
+        && (lower.starts_with("~$")
             || lower.ends_with(".tmp")
             || lower.ends_with(".part")
             || lower.ends_with(".crdownload")
-            || lower.ends_with(".swp")
-        {
-            return true;
-        }
+            || lower.ends_with(".swp"))
+    {
+        return true;
     }
     false
 }
@@ -384,8 +386,20 @@ mod tests {
         )
         .unwrap();
         w.set_recursive_dirs(&HashSet::from([open.clone()]));
-        std::fs::write(open.join("report.txt"), "hi").unwrap();
-        let got = rx.recv_timeout(Duration::from_secs(3)).expect("file event");
-        assert_eq!(got.path, open.join("report.txt"));
+        let want = open.join("report.txt");
+        std::fs::write(&want, "hi").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_file = false;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(ev) if ev.path == want => {
+                    saw_file = true;
+                    break;
+                }
+                Ok(_) => continue, // macOS FSEvents may report the directory creation first.
+                Err(_) => break,
+            }
+        }
+        assert!(saw_file, "expected file event for {}", want.display());
     }
 }
