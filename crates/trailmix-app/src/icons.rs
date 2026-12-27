@@ -112,3 +112,23 @@ pub fn trash_icon(color: Color) -> El {
                 .child(el().size(1.1, 4.5).radius(0.5).fill(color)),
         )
 }
+
+/// Crisp geometric push-pin icon drawn from plain shapes so it matches every theme.
+pub fn pin_icon(color: Color) -> El {
+    col()
+        .size(13.0, 13.0)
+        .items_center()
+        .justify_center()
+        // Flat top head.
+        .child(el().size(7.0, 2.0).radius(1.0).fill(color))
+        // Neck/body.
+        .child(
+            el().size(4.5, 4.5)
+                .corners([0.0, 0.0, 1.0, 1.0])
+                .fill(color),
+        )
+        // Collar.
+        .child(el().size(9.0, 1.6).radius(0.8).fill(color))
+        // Needle.
+        .child(el().size(1.4, 3.5).radius(0.7).fill(color))
+}

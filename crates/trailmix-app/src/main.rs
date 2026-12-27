@@ -105,6 +105,8 @@ fn init() -> App {
     let mut app = App::with_os(start, settings, os);
     app.started_hidden = start_hidden;
     app.split_ratio = session.split_ratio;
+    app.recents = session.recents.clone();
+    app.recents.truncate(app.settings.recents_limit.min(50));
     if restored {
         app.restore_session(&session);
     }
@@ -3844,5 +3846,69 @@ mod tests {
             (hidden.x, hidden.y, hidden.width, hidden.height),
             (0, 38, 1000, 576)
         );
+    }
+
+    #[test]
+    fn recents_record_only_final_operation_folder_respect_limit_and_pin() {
+        let (mut rt, work) = ops_runtime();
+        let nested = work.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("doc.txt");
+        std::fs::write(&file, "hello").unwrap();
+
+        // Navigating through folders never records Recents.
+        rt.state.dispatch(Command::Navigate(nested.clone()));
+        assert!(rt.state.recents.is_empty());
+
+        // Opening a directory never records Recents.
+        rt.state
+            .run(trailmix_explorer::Effect::Open(nested.clone()));
+        assert!(rt.state.recents.is_empty());
+
+        // Properties on a directory alone never records Recents.
+        rt.state
+            .run(trailmix_explorer::Effect::Properties(vec![nested.clone()]));
+        rt.state.props = None;
+        assert!(rt.state.recents.is_empty());
+
+        // Stopping to perform an operation on a file records its containing folder.
+        rt.state.run(trailmix_explorer::Effect::Rename {
+            path: file,
+            new_name: "doc2.txt".into(),
+        });
+        assert_eq!(rt.state.recents, vec![nested.clone()]);
+
+        // Custom entry count limits and truncates Recents; 0 turns recording off.
+        let other = work.join("dst");
+        rt.state.record_recent(&other);
+        assert_eq!(rt.state.recents, vec![other.clone(), nested.clone()]);
+        rt.state.step_recents_limit(-7); // 8 -> 1
+        assert_eq!(rt.state.settings.recents_limit, 1);
+        assert_eq!(rt.state.recents, vec![other.clone()]);
+        rt.state.step_recents_limit(-1); // 1 -> 0 (Off)
+        assert!(rt.state.recents.is_empty());
+        rt.state.record_recent(&nested);
+        assert!(rt.state.recents.is_empty());
+
+        // Re-enable, render in sidebar, and pin from Recents into Pinned without duplication.
+        rt.state.step_recents_limit(5);
+        rt.state.record_recent(&nested);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("recent-0").is_some());
+        click(&mut rt, "recent-0-pin");
+        assert!(rt.state.settings.favorites.contains(&nested));
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("recent-0").is_none());
+        assert!(rt.find("pin-0").is_some());
+
+        // Unpin brings it back to Recents; remove and clear persist to session.toml.
+        rt.state.unpin(&nested);
+        rt.state.remove_recent(&nested);
+        assert!(rt.state.recents.is_empty());
+        rt.state.record_recent(&nested);
+        assert!(rt.state.run_command("recents.clear"));
+        assert!(rt.state.recents.is_empty());
     }
 }

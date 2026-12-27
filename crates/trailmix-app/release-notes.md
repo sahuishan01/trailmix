@@ -1,3 +1,8 @@
+## Build 40 — Recent folders with pinning
+- **Recents in the sidebar.** Shows only the final folders where you stopped to perform a file operation (opening files, creating, renaming, pasting, deleting, compressing, extracting, or inspecting file properties) — never folders you merely browsed through or opened as directories.
+- **Pin, remove & clear.** Pin any recent folder straight into **Pinned** (no duplicates), remove individual entries with `×`, or clear all from **Settings → Recents** or the **Clear recent folders** command.
+- **Customizable entry count.** Adjust **Max entries** in **Settings → Recents** (`0` to `50`, default `8`; `Off` disables tracking).
+
 ## Build 39 — Plugin panes, customizable tab bar & start on login
 - **Dedicated plugin panes.** **Web**, **Disk Analyzer**, and plugin UI panels now open as full-area panes instead of floating modals, with switcher chips in the tab bar so you can jump between them and **Files** without losing state.
 - **Clear Trash icon in Disk Analyzer.** Replaced the bare `×` with a crisp themed Trash icon, truncated long names so action buttons never clip, and added a `"Moved <name> to Trash"` status notice.

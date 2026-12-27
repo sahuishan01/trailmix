@@ -21,6 +21,8 @@ pub struct Session {
     /// Saved WebView browser tab URLs (restored hibernated).
     pub web_tabs: Vec<String>,
     pub web_active: usize,
+    /// Recent folders where the user stopped to perform an operation (newest first).
+    pub recents: Vec<PathBuf>,
 }
 
 impl Default for Session {
@@ -34,6 +36,7 @@ impl Default for Session {
             split_ratio: 0.5,
             web_tabs: Vec::new(),
             web_active: 0,
+            recents: Vec::new(),
         }
     }
 }
@@ -75,6 +78,7 @@ impl Session {
             self.web_active = self.web_active.min(self.web_tabs.len() - 1);
         }
         self.pinned.retain(|&i| i < self.tabs.len());
+        self.recents.truncate(50);
         self
     }
 
@@ -103,6 +107,7 @@ mod tests {
             split_ratio: 0.3,
             web_tabs: vec!["https://duckduckgo.com".into()],
             web_active: 0,
+            recents: vec!["/work".into()],
         };
         s.save(&p).unwrap();
         assert_eq!(Session::load(&p), s);

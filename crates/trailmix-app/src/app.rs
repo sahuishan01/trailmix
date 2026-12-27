@@ -322,6 +322,8 @@ pub struct App {
     pub whats_new: Option<crate::whatsnew::WhatsNew>,
     /// Folders of recently closed tabs, newest last, for Reopen closed tab.
     pub closed_tabs: Vec<PathBuf>,
+    /// Final folders where the user stopped to perform an operation (newest first).
+    pub recents: Vec<PathBuf>,
     /// Where a tab drag has carried its tab so far (see the tab bar).
     pub tab_drag: f32,
     /// Preview of a tab being dragged: label, pointer position, and whether it would leave the window.
@@ -616,6 +618,7 @@ impl App {
             interval_edit: rune::TextEdit::new(interval.to_string()),
             whats_new: None,
             closed_tabs: Vec::new(),
+            recents: Vec::new(),
             tab_drag: 0.0,
             tab_ghost: None,
             clipboard_out: None,
@@ -1191,11 +1194,23 @@ impl App {
                     self.explorer.apply_error(tab, generation, e.to_string());
                 }
             }
-            Effect::Open(path) if trailmix_archive::is_archive(&path) => self.open_archive(path),
-            Effect::Open(path) => self.background("trailmix-open", move || {
-                trailmix_open::open_default(&path)
-                    .map_err(|e| format!("Could not open {}: {e}", path.display()))
-            }),
+            Effect::Open(path) if trailmix_archive::is_archive(&path) => {
+                if let Some(parent) = path.parent() {
+                    self.record_recent(parent);
+                }
+                self.open_archive(path);
+            }
+            Effect::Open(path) => {
+                if !path.is_dir()
+                    && let Some(parent) = path.parent()
+                {
+                    self.record_recent(parent);
+                }
+                self.background("trailmix-open", move || {
+                    trailmix_open::open_default(&path)
+                        .map_err(|e| format!("Could not open {}: {e}", path.display()))
+                });
+            }
             Effect::CopyText(text) => {
                 let n = text.lines().count();
                 self.clipboard_out = Some(text);
@@ -1206,18 +1221,51 @@ impl App {
                 });
             }
             Effect::Compress { sources, dest_dir } => {
+                self.record_recent(&dest_dir);
                 self.start_job(JobKind::Compress { sources, dest_dir })
             }
-            Effect::Extract { zip } => self.start_job(JobKind::Extract { zip }),
-            Effect::Properties(paths) => self.show_properties(paths),
+            Effect::Extract { zip } => {
+                if let Some(parent) = zip.parent() {
+                    self.record_recent(parent);
+                }
+                self.start_job(JobKind::Extract { zip })
+            }
+            Effect::Properties(paths) => {
+                if let Some(parent) = paths.iter().find(|p| !p.is_dir()).and_then(|p| p.parent()) {
+                    self.record_recent(parent);
+                }
+                self.show_properties(paths)
+            }
             Effect::Paste { sources, dest, cut } => {
+                self.record_recent(&dest);
                 self.start_job(JobKind::Paste { sources, dest, cut })
             }
-            Effect::Trash(paths) => self.start_job(JobKind::Trash(paths)),
-            Effect::BulkRename(renames) => self.start_job(JobKind::BulkRename { renames }),
-            Effect::NewFile { parent } => self.start_job(JobKind::NewFile { parent }),
-            Effect::NewFolder { parent } => self.start_job(JobKind::NewFolder { parent }),
-            Effect::Rename { path, new_name } => self.start_job(JobKind::Rename { path, new_name }),
+            Effect::Trash(paths) => {
+                if let Some(parent) = paths.first().and_then(|p| p.parent()) {
+                    self.record_recent(parent);
+                }
+                self.start_job(JobKind::Trash(paths))
+            }
+            Effect::BulkRename(renames) => {
+                if let Some(parent) = renames.first().and_then(|(p, _)| p.parent()) {
+                    self.record_recent(parent);
+                }
+                self.start_job(JobKind::BulkRename { renames })
+            }
+            Effect::NewFile { parent } => {
+                self.record_recent(&parent);
+                self.start_job(JobKind::NewFile { parent })
+            }
+            Effect::NewFolder { parent } => {
+                self.record_recent(&parent);
+                self.start_job(JobKind::NewFolder { parent })
+            }
+            Effect::Rename { path, new_name } => {
+                if let Some(parent) = path.parent() {
+                    self.record_recent(parent);
+                }
+                self.start_job(JobKind::Rename { path, new_name })
+            }
             Effect::Undo => match self.undo_stack.pop() {
                 Some(steps) => self.start_job(JobKind::Undo(steps, false)),
                 None => self.notice = Some("Nothing to undo".into()),
@@ -1832,6 +1880,51 @@ impl App {
         self.save_settings();
     }
 
+    /// Records the final folder where the user stopped to perform a file operation.
+    /// Never called for folder navigation or directory listings.
+    pub fn record_recent(&mut self, dir: &std::path::Path) {
+        let limit = self.settings.recents_limit;
+        if limit == 0 || dir.as_os_str().is_empty() {
+            return;
+        }
+        let path = trailmix_core::places::plain(dir);
+        self.recents.retain(|p| p != &path);
+        self.recents.insert(0, path);
+        self.recents.truncate(limit.min(50));
+    }
+
+    pub fn remove_recent(&mut self, path: &std::path::Path) {
+        let before = self.recents.len();
+        self.recents.retain(|p| p != path);
+        if self.recents.len() != before {
+            self.save_recents_now();
+        }
+    }
+
+    pub fn clear_recents(&mut self) {
+        if !self.recents.is_empty() {
+            self.recents.clear();
+            self.save_recents_now();
+            self.info = Some("Cleared recent folders".into());
+        }
+    }
+
+    pub fn step_recents_limit(&mut self, delta: i32) {
+        let v = ((self.settings.recents_limit as i32) + delta).clamp(0, 50) as usize;
+        self.settings.recents_limit = v;
+        if self.recents.len() > v {
+            self.recents.truncate(v);
+            self.save_recents_now();
+        }
+        self.save_settings();
+    }
+
+    fn save_recents_now(&mut self) {
+        let snap = self.session_snapshot();
+        let _ = snap.save(&self.session_file());
+        self.last_session = Some(snap);
+    }
+
     pub fn sync_webview(&mut self) -> bool {
         // Tier 3 auto-hibernation: unload background tabs idle for 5+ minutes.
         let idle_limit = std::time::Duration::from_secs(300);
@@ -2116,6 +2209,7 @@ impl App {
                 Vec::new()
             },
             web_active: self.web_active,
+            recents: self.recents.clone(),
         }
         .sane()
     }

@@ -101,6 +101,7 @@ enum Glyph {
     Folder,
     Drive,
     Pin,
+    Recent,
 }
 
 /// Small icons drawn from shapes, like the file icons, so they follow the theme.
@@ -120,6 +121,17 @@ fn glyph(k: &Tokens, g: Glyph, active: bool) -> El {
             } else {
                 tone.alpha(0.55)
             })),
+        Glyph::Recent => el()
+            .size(14.0, 14.0)
+            .radius(7.0)
+            .border(1.4, tone)
+            .center()
+            .child(
+                row()
+                    .items_end()
+                    .child(el().size(1.4, 4.0).radius(0.7).fill(tone))
+                    .child(el().size(3.0, 1.4).radius(0.7).fill(tone)),
+            ),
         Glyph::Home => col()
             .size(16.0, 14.0)
             .items_center()
@@ -141,6 +153,7 @@ fn glyph(k: &Tokens, g: Glyph, active: bool) -> El {
 
 fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
     let pinned = g == Glyph::Pin;
+    let recent = g == Glyph::Recent;
     let k = &s.theme.tokens;
     let here = s.explorer.active().path() == path;
     let go = path.clone();
@@ -245,6 +258,34 @@ fn entry(s: &App, key: String, label: &str, path: PathBuf, g: Glyph) -> El {
                 .on_press(move |s: &mut App| s.unpin(&gone))
                 .child(text("×").color(c(&k.text_secondary))),
         );
+    } else if recent {
+        let to_pin = path.clone();
+        let gone = path;
+        r = r
+            .child(
+                el().key(format!("{key}-pin"))
+                    .role("button")
+                    .label("Pin")
+                    .size(18.0, 18.0)
+                    .radius(4.0)
+                    .center()
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.pin(to_pin.clone()))
+                    .child(crate::icons::pin_icon(c(&k.text_secondary))),
+            )
+            .child(
+                el().key(format!("{key}-remove"))
+                    .role("button")
+                    .label("Remove from Recents")
+                    .size(18.0, 18.0)
+                    .radius(4.0)
+                    .center()
+                    .hover_fill(c(&k.row_hover))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.remove_recent(&gone))
+                    .child(text("×").color(c(&k.text_secondary))),
+            );
     }
     r
 }
@@ -279,7 +320,37 @@ pub fn sidebar(s: &App) -> El {
             body = body.child(entry(s, format!("pin-{i}"), &name, p.clone(), Glyph::Pin));
         }
     }
-    body = body.child(head("Places", s.settings.favorites.is_empty()));
+    let visible_recents: Vec<PathBuf> = if s.settings.recents_limit > 0 {
+        s.recents
+            .iter()
+            .filter(|p| !s.settings.favorites.contains(*p))
+            .take(s.settings.recents_limit)
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !visible_recents.is_empty() {
+        body = body.child(head("Recents", s.settings.favorites.is_empty()));
+        for (i, p) in visible_recents.iter().enumerate() {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| p.display().to_string());
+            body = body.child(entry(
+                s,
+                format!("recent-{i}"),
+                &name,
+                p.clone(),
+                Glyph::Recent,
+            ));
+        }
+    }
+    body = body.child(head(
+        "Places",
+        s.settings.favorites.is_empty() && visible_recents.is_empty(),
+    ));
     let home = home_dir();
     let (places, drive): (Vec<&Place>, Vec<&Place>) = s
         .places

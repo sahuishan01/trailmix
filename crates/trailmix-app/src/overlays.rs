@@ -257,6 +257,9 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_tb_vis = hit("Tab bar visibility always multiple auto hide hidden");
     let show_tb_size = hit("Tab bar size height width compact normal large");
     let any_tabbar = show_tb_pos || show_tb_vis || show_tb_size;
+    let show_recents_limit = hit("Recents recent folders history count limit max entries off");
+    let show_recents_clear = hit("Clear recents recent folders history reset");
+    let any_recents = show_recents_limit || show_recents_clear;
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
@@ -693,6 +696,39 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         .collect();
         tabbar_card = tabbar_card.child(form_row(k, "Size", crate::ui::segmented(k, opts)));
     }
+    let mut recents_card = col().w_full().gap(4.0);
+    if any_recents {
+        recents_card = recents_card.child(heading("Recents"));
+    }
+    if show_recents_limit {
+        let n = s.settings.recents_limit;
+        recents_card = recents_card.child(form_row(
+            k,
+            "Max entries",
+            crate::ui::stepper(
+                k,
+                "recents-limit",
+                if n == 0 { "Off".into() } else { n.to_string() },
+                Box::new(|s| s.step_recents_limit(-1)),
+                Box::new(|s| s.step_recents_limit(1)),
+            ),
+        ));
+    }
+    if show_recents_clear {
+        let count = s.recents.len();
+        let label = if count == 0 {
+            "Empty".into()
+        } else {
+            format!("Clear ({count})")
+        };
+        recents_card = recents_card.child(form_row(
+            k,
+            "History",
+            small_chip(k, "recents-clear".into(), &label, false, |s| {
+                s.clear_recents();
+            }),
+        ));
+    }
     if show_sort {
         let cur = s.global_view();
         let opts = [
@@ -1096,6 +1132,11 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     card(k, tabbar_card)
                 } else {
                     tabbar_card
+                })
+                .child(if any_recents {
+                    card(k, recents_card)
+                } else {
+                    recents_card
                 })
                 .child(plugins_section(s, &q))
                 .child(if shown_shortcuts > 0 || q.is_empty() {

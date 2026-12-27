@@ -154,6 +154,7 @@ impl App {
                 };
                 self.save_settings();
             }
+            "recents.clear" => self.clear_recents(),
             "view.glass" => self.set_glass(!self.settings.glass),
             "view.perf_overlay" => self.set_perf_overlay(!self.settings.perf_overlay),
             "view.sort_name" => self.dispatch(C::SortBy(SortKey::Name)),
