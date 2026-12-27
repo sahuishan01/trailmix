@@ -1,3 +1,9 @@
+## Build 42 — Live drive space refresh & system-file watch filter
+- **Auto-refreshing drive sizes.** Drive free space in the sidebar now refreshes automatically every 10 seconds while focused, after file operations finish, after Disk Analyzer deletes, on directory changes (debounced), and on **Refresh** (`Ctrl+R` / `F5`).
+- **Manual drive refresh button.** Added a `↻` button beside the **DRIVES** heading in the sidebar to refresh drives and free space immediately.
+- **Ignore Windows system files while watching.** Filtered OS/system paths (`Windows`, `$Recycle.Bin`, `System Volume Information`, `pagefile.sys`, `hiberfil.sys`, `NTUSER.DAT*`, `desktop.ini`, `Thumbs.db`, etc.) out of live folder watching so background OS churn never triggers spurious refreshes.
+- **File Watcher & change notifications.** Added a **File Watcher** section in Settings with rate-limited status notices for non-system file changes in open tabs and user-chosen recursive watch folders (`Desktop`, `Documents`, `Downloads`, or the current folder), excluding dev/cache/temp noise (`node_modules`, `.git`, `target`, `*.tmp`, `*.crdownload`, etc.), plus a clickable **Recent activity** log.
+
 ## Build 41 — Right-click fix, cleaner top bar & organized Settings
 - **Keep selection on right-click.** Left-clicking a file or folder and then right-clicking the same spot (including the blank space to the right of its name) now keeps it selected and opens its context menu; right-clicking an unselected blank area still clears selection and opens the folder menu.
 - **Cleaner top bar.** Removed the **Select** toggle button — use **Ctrl** / **Cmd** and **Shift** clicks for multi-selection.

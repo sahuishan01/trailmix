@@ -90,6 +90,10 @@ pub struct Settings {
     pub tab_bar_size: String,
     /// Maximum number of recent folders kept in the sidebar (0 turns Recents off).
     pub recents_limit: usize,
+    /// Show rate-limited status notices when non-system files change in watched folders.
+    pub notify_file_changes: bool,
+    /// User-chosen folders to watch recursively for file-change notifications.
+    pub watch_folders: Vec<PathBuf>,
     /// Folders the user pinned to the sidebar.
     pub favorites: Vec<PathBuf>,
     /// Plugin ids the user has switched off.
@@ -147,6 +151,8 @@ impl Default for Settings {
             tab_bar_visibility: "always".into(),
             tab_bar_size: "normal".into(),
             recents_limit: 8,
+            notify_file_changes: true,
+            watch_folders: Vec::new(),
             favorites: Vec::new(),
             disabled_plugins: Vec::new(),
             shown_columns: Vec::new(),
@@ -308,5 +314,7 @@ mod tests {
         assert_eq!(s.tab_bar_visibility, "always");
         assert_eq!(s.tab_bar_size, "normal");
         assert_eq!(s.recents_limit, 8);
+        assert!(s.notify_file_changes);
+        assert!(s.watch_folders.is_empty());
     }
 }

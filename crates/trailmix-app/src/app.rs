@@ -61,7 +61,7 @@ pub enum Msg {
     },
     AppIcon(Vec<u8>),
     PlacesReady {
-        drives: Vec<trailmix_core::places::Place>,
+        drives: Option<Vec<trailmix_core::places::Place>>,
         space: Vec<(PathBuf, trailmix_core::places::Space)>,
     },
     FolderSize {
@@ -124,6 +124,8 @@ pub enum Msg {
         token: u64,
         end: trailmix_core::search::SearchEnd,
     },
+    /// A non-system, non-noisy file-system change event from the live watcher.
+    FileEvent(trailmix_watch::FileEvent),
     /// User chose Quit from the system tray menu.
     Quit,
 }
@@ -292,6 +294,8 @@ pub struct App {
     pub pending_backdrop: Option<rune::WindowBackdrop>,
     pub places: Vec<trailmix_core::places::Place>,
     pub drive_space: std::collections::HashMap<PathBuf, trailmix_core::places::Space>,
+    pub(crate) drive_space_busy: bool,
+    pub(crate) drive_space_at: Option<std::time::Instant>,
     pub update: crate::update::Update,
     /// How far the user dragged each popup window from its centred spot (by dialog id).
     pub dialog_offsets: std::collections::HashMap<&'static str, (f32, f32)>,
@@ -336,6 +340,9 @@ pub struct App {
     watcher: Option<trailmix_watch::DirWatcher>,
     watching: bool,
     watched: std::collections::HashSet<PathBuf>,
+    watched_recursive: std::collections::HashSet<PathBuf>,
+    pub watch_log: std::collections::VecDeque<trailmix_watch::FileEvent>,
+    watch_notice_at: Option<std::time::Instant>,
     next_job: JobId,
     pub(crate) tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -599,6 +606,8 @@ impl App {
             pending_backdrop: None,
             places: Vec::new(),
             drive_space: Default::default(),
+            drive_space_busy: false,
+            drive_space_at: None,
             update: Default::default(),
             dialog_offsets: Default::default(),
             dialog_drag_from: (0.0, 0.0),
@@ -627,6 +636,9 @@ impl App {
             watcher: None,
             watching: true,
             watched: Default::default(),
+            watched_recursive: Default::default(),
+            watch_log: Default::default(),
+            watch_notice_at: None,
             next_job: 0,
             tx,
             rx,
@@ -653,11 +665,19 @@ impl App {
         self.images = Some(rune::ImageCache::new(waker.clone()));
         if self.watching {
             let tx = self.tx.clone();
+            let tx_ev = self.tx.clone();
             let waker = waker.clone();
-            match trailmix_watch::DirWatcher::new(move |dir| {
-                let _ = tx.send(Msg::DirChanged(dir));
-                waker();
-            }) {
+            let waker_ev = waker.clone();
+            match trailmix_watch::DirWatcher::with_events(
+                move |dir| {
+                    let _ = tx.send(Msg::DirChanged(dir));
+                    waker();
+                },
+                move |ev| {
+                    let _ = tx_ev.send(Msg::FileEvent(ev));
+                    waker_ev();
+                },
+            ) {
                 Ok(w) => self.watcher = Some(w),
                 Err(e) => self.notice = Some(format!("Live updates are unavailable: {e}")),
             }
@@ -713,8 +733,13 @@ impl App {
                 return;
             }
         }
+        let refresh_cmd = matches!(cmd, Command::Refresh);
         for fx in self.explorer.update(cmd) {
             self.run(fx);
+        }
+        if refresh_cmd {
+            self.sizes.invalidate(self.explorer.active().path());
+            self.refresh_places();
         }
         if let Some(c) = cmd_copy {
             self.remember_view_change(&c);
@@ -731,10 +756,11 @@ impl App {
         if !on {
             self.watcher = None;
             self.watched.clear();
+            self.watched_recursive.clear();
         }
     }
 
-    /// Watches exactly the folders open in tabs.
+    /// Watches the folders open in tabs (non-recursive) and user-chosen watch folders (recursive).
     pub(crate) fn sync_watches(&mut self) {
         let Some(w) = self.watcher.as_mut() else {
             return;
@@ -745,12 +771,60 @@ impl App {
             .iter()
             .map(|t| t.path().to_path_buf())
             .collect();
-        if dirs == self.watched {
+        if dirs != self.watched {
+            // A folder that cannot be watched still shows; it just will not update by itself.
+            w.set_dirs(&dirs);
+            self.watched = dirs;
+        }
+        let rec: std::collections::HashSet<PathBuf> =
+            self.settings.watch_folders.iter().cloned().collect();
+        if rec != self.watched_recursive {
+            w.set_recursive_dirs(&rec);
+            self.watched_recursive = rec;
+        }
+    }
+
+    pub fn set_notify_file_changes(&mut self, on: bool) {
+        self.settings.notify_file_changes = on;
+        self.save_settings();
+    }
+
+    pub fn toggle_watch_folder(&mut self, path: PathBuf) {
+        let p = trailmix_core::places::plain(&path);
+        if self.settings.watch_folders.contains(&p) {
+            self.settings.watch_folders.retain(|x| x != &p);
+        } else {
+            self.settings.watch_folders.push(p);
+        }
+        self.sync_watches();
+        self.save_settings();
+    }
+
+    pub fn clear_watch_log(&mut self) {
+        self.watch_log.clear();
+    }
+
+    pub(crate) fn on_file_event(&mut self, ev: trailmix_watch::FileEvent) {
+        if self.watch_log.front() == Some(&ev) {
             return;
         }
-        // A folder that cannot be watched still shows; it just will not update by itself.
-        w.set_dirs(&dirs);
-        self.watched = dirs;
+        let name = ev
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ev.path.display().to_string());
+        let label = ev.kind.label();
+        self.watch_log.push_front(ev);
+        self.watch_log.truncate(50);
+        if self.settings.notify_file_changes && self.notice.is_none() {
+            let ready = self
+                .watch_notice_at
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(500));
+            if ready {
+                self.watch_notice_at = Some(std::time::Instant::now());
+                self.info = Some(format!("{label}: {name}"));
+            }
+        }
     }
 
     /// Fills the rename box when a rename starts, whether the user asked for it or a listing
@@ -1391,9 +1465,13 @@ impl App {
                     let _ = rune::set_app_icon(png);
                 }
                 Msg::PlacesReady { drives, space } => {
-                    let mut v = trailmix_core::places::standard_places(&home_dir());
-                    v.extend(drives);
-                    self.places = v;
+                    self.drive_space_busy = false;
+                    self.drive_space_at = Some(std::time::Instant::now());
+                    if let Some(drives) = drives {
+                        let mut v = trailmix_core::places::standard_places(&home_dir());
+                        v.extend(drives);
+                        self.places = v;
+                    }
                     self.drive_space.extend(space);
                     changed = true;
                 }
@@ -1424,9 +1502,14 @@ impl App {
                 Msg::SearchDone { token, end } => self.search_done(token, end),
                 Msg::DirChanged(dir) => {
                     self.sizes.invalidate(&dir);
+                    self.refresh_drive_space_debounced(std::time::Duration::from_secs(2));
                     for fx in self.explorer.refresh_dirs(&[dir]) {
                         self.run(fx);
                     }
+                }
+                Msg::FileEvent(ev) => {
+                    self.on_file_event(ev);
+                    changed = true;
                 }
                 Msg::Quit => self.want_quit = true,
             }
@@ -1462,6 +1545,7 @@ impl App {
         }
         self.notice = out.error;
         self.info = out.info;
+        self.refresh_drive_space_debounced(std::time::Duration::ZERO);
         for fx in self.explorer.refresh_dirs(&out.dirs) {
             self.run(fx);
         }
@@ -1538,6 +1622,9 @@ impl App {
         self.sizes.clear();
         self.images = None;
         self.watcher = None;
+        self.watched.clear();
+        self.watched_recursive.clear();
+        self.watch_log.clear();
         trailmix_material::perf::set_hud(0, false, trailmix_material::perf::HudConfig::default());
         if let Some(h) = &self.plugins {
             h.unload_all();
@@ -1556,10 +1643,18 @@ impl App {
             self.images = Some(rune::ImageCache::new(waker.clone()));
             if self.watching && self.watcher.is_none() {
                 let tx = self.tx.clone();
-                if let Ok(w) = trailmix_watch::DirWatcher::new(move |dir| {
-                    let _ = tx.send(Msg::DirChanged(dir));
-                    waker();
-                }) {
+                let tx_ev = self.tx.clone();
+                let waker_ev = waker.clone();
+                if let Ok(w) = trailmix_watch::DirWatcher::with_events(
+                    move |dir| {
+                        let _ = tx.send(Msg::DirChanged(dir));
+                        waker();
+                    },
+                    move |ev| {
+                        let _ = tx_ev.send(Msg::FileEvent(ev));
+                        waker_ev();
+                    },
+                ) {
                     self.watcher = Some(w);
                 }
                 self.sync_watches();

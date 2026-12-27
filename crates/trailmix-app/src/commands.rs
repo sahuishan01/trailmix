@@ -36,6 +36,7 @@ pub enum SettingsSection {
     Files,
     TabBar,
     Recents,
+    Watcher,
     Startup,
     Web,
     Performance,

@@ -21,12 +21,113 @@ pub const QUIET: Duration = Duration::from_millis(150);
 /// A folder that never goes quiet (a download in progress) is still reported this often.
 pub const MAX_WAIT: Duration = Duration::from_secs(1);
 
+/// What happened to a watched file or folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChangeKind {
+    Created,
+    Modified,
+    Removed,
+    Renamed,
+}
+
+impl ChangeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ChangeKind::Created => "Created",
+            ChangeKind::Modified => "Modified",
+            ChangeKind::Removed => "Removed",
+            ChangeKind::Renamed => "Renamed",
+        }
+    }
+}
+
+/// A non-system, non-noisy file-system change event reported to the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEvent {
+    pub kind: ChangeKind,
+    pub path: PathBuf,
+}
+
 pub struct DirWatcher {
     watcher: RecommendedWatcher,
     watched: Arc<Mutex<HashSet<PathBuf>>>,
+    recursive: HashSet<PathBuf>,
     /// Parents watched only to hear when a watched folder itself is deleted or renamed:
     /// Windows reports that to the parent, not to the folder.
     parents: HashSet<PathBuf>,
+}
+
+/// Returns `true` for OS/system paths whose background writes should not trigger refreshes or
+/// file-modification notifications (Windows system folders, paging/hive files, shell metadata).
+pub fn is_system_path(path: &Path) -> bool {
+    const SYS_DIRS: &[&str] = &[
+        "windows",
+        "$recycle.bin",
+        "system volume information",
+        "$extend",
+        "recovery",
+        "config.msi",
+        "perflogs",
+    ];
+    for comp in path.components() {
+        let name = comp.as_os_str().to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        if SYS_DIRS.contains(&lower.as_str()) {
+            return true;
+        }
+    }
+    if let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) {
+        let lower = file_name.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "pagefile.sys" | "hiberfil.sys" | "swapfile.sys" | "desktop.ini" | "thumbs.db"
+        ) || lower.starts_with("dumpstack.log")
+            || lower.starts_with("ntuser.dat")
+            || lower.starts_with("usrclass.dat")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Stricter filter for user-facing file-change notifications: excludes system paths plus
+/// high-churn caches, build directories, and temporary/partial write files.
+pub fn is_noisy_path(path: &Path) -> bool {
+    if is_system_path(path) {
+        return true;
+    }
+    const NOISE_DIRS: &[&str] = &["node_modules", ".git", "target", "__pycache__", ".cache"];
+    for comp in path.components() {
+        let name = comp.as_os_str().to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        if NOISE_DIRS.contains(&lower.as_str()) {
+            return true;
+        }
+    }
+    if let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) {
+        let lower = file_name.to_ascii_lowercase();
+        if lower.starts_with("~$")
+            || lower.ends_with(".tmp")
+            || lower.ends_with(".part")
+            || lower.ends_with(".crdownload")
+            || lower.ends_with(".swp")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn change_kind_of(kind: &EventKind) -> Option<ChangeKind> {
+    match kind {
+        EventKind::Create(_) => Some(ChangeKind::Created),
+        EventKind::Modify(notify::event::ModifyKind::Name(_)) => Some(ChangeKind::Renamed),
+        EventKind::Modify(_) => Some(ChangeKind::Modified),
+        EventKind::Remove(_) => Some(ChangeKind::Removed),
+        EventKind::Any => Some(ChangeKind::Modified),
+        EventKind::Access(_) | EventKind::Other => None,
+    }
 }
 
 /// The folder an event is about: the folder itself (it was removed or renamed) or the one that
@@ -43,6 +144,14 @@ fn folder_of(path: &Path, watched: &HashSet<PathBuf>) -> Option<PathBuf> {
 impl DirWatcher {
     /// `on_change` runs on a background thread, once per changed folder per burst.
     pub fn new(on_change: impl Fn(PathBuf) + Send + 'static) -> notify::Result<DirWatcher> {
+        Self::with_events(on_change, |_| {})
+    }
+
+    /// Like [`DirWatcher::new`], also invoking `on_event` for non-system, non-noisy file changes.
+    pub fn with_events(
+        on_change: impl Fn(PathBuf) + Send + 'static,
+        on_event: impl Fn(FileEvent) + Send + Sync + 'static,
+    ) -> notify::Result<DirWatcher> {
         let watched: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
         let (tx, rx) = channel::<PathBuf>();
 
@@ -52,15 +161,28 @@ impl DirWatcher {
             let Ok(ev) = res else { return };
             // Reading or opening a folder is an "access" event on some platforms; reacting to
             // it would make every refresh trigger the next one.
-            if matches!(ev.kind, EventKind::Access(_) | EventKind::Other) {
+            let Some(ck) = change_kind_of(&ev.kind) else {
                 return;
-            }
+            };
             let set = seen.lock().unwrap();
-            let folders: HashSet<PathBuf> =
-                ev.paths.iter().filter_map(|p| folder_of(p, &set)).collect();
+            let folders: HashSet<PathBuf> = ev
+                .paths
+                .iter()
+                .filter(|p| !is_system_path(p))
+                .filter_map(|p| folder_of(p, &set))
+                .collect();
             drop(set);
             for f in folders {
                 let _ = send.send(f);
+            }
+            let mut emitted: HashSet<PathBuf> = HashSet::new();
+            for p in &ev.paths {
+                if !is_noisy_path(p) && emitted.insert(p.clone()) {
+                    on_event(FileEvent {
+                        kind: ck,
+                        path: p.clone(),
+                    });
+                }
             }
         })?;
 
@@ -92,6 +214,7 @@ impl DirWatcher {
         Ok(DirWatcher {
             watcher,
             watched,
+            recursive: HashSet::new(),
             parents: HashSet::new(),
         })
     }
@@ -102,13 +225,17 @@ impl DirWatcher {
         let mut failed = Vec::new();
         let current = self.watched.lock().unwrap().clone();
         for gone in current.difference(dirs) {
-            let _ = self.watcher.unwatch(gone);
+            if !self.recursive.contains(gone) {
+                let _ = self.watcher.unwatch(gone);
+            }
             self.watched.lock().unwrap().remove(gone);
         }
         for new in dirs.difference(&current) {
             // Register before watching so no event can arrive for a folder we do not know yet.
             self.watched.lock().unwrap().insert(new.clone());
-            if let Err(e) = self.watcher.watch(new, RecursiveMode::NonRecursive) {
+            if !self.recursive.contains(new)
+                && let Err(e) = self.watcher.watch(new, RecursiveMode::NonRecursive)
+            {
                 self.watched.lock().unwrap().remove(new);
                 failed.push((new.clone(), e));
             }
@@ -120,15 +247,42 @@ impl DirWatcher {
             .filter(|p| !dirs.contains(p))
             .collect();
         for old in self.parents.difference(&want) {
-            if !dirs.contains(old) {
+            if !dirs.contains(old) && !self.recursive.contains(old) {
                 let _ = self.watcher.unwatch(old);
             }
         }
         for new in want.difference(&self.parents) {
-            // Best effort: without it a deleted folder is only noticed on the next refresh.
-            let _ = self.watcher.watch(new, RecursiveMode::NonRecursive);
+            if !self.recursive.contains(new) {
+                // Best effort: without it a deleted folder is only noticed on the next refresh.
+                let _ = self.watcher.watch(new, RecursiveMode::NonRecursive);
+            }
         }
         self.parents = want;
+        failed
+    }
+
+    /// Watches user-chosen folders recursively for file-change notifications.
+    pub fn set_recursive_dirs(&mut self, dirs: &HashSet<PathBuf>) -> Vec<(PathBuf, notify::Error)> {
+        let mut failed = Vec::new();
+        let old: Vec<PathBuf> = self.recursive.difference(dirs).cloned().collect();
+        for gone in old {
+            self.recursive.remove(&gone);
+            let _ = self.watcher.unwatch(&gone);
+            if self.watched.lock().unwrap().contains(&gone) || self.parents.contains(&gone) {
+                let _ = self.watcher.watch(&gone, RecursiveMode::NonRecursive);
+            }
+        }
+        let add: Vec<PathBuf> = dirs.difference(&self.recursive).cloned().collect();
+        for new in add {
+            if !new.is_dir() {
+                continue;
+            }
+            if let Err(e) = self.watcher.watch(&new, RecursiveMode::Recursive) {
+                failed.push((new, e));
+            } else {
+                self.recursive.insert(new);
+            }
+        }
         failed
     }
 }
@@ -189,5 +343,49 @@ mod tests {
         w.set_dirs(&HashSet::from([root.clone()]));
         std::fs::write(root.join("new.txt"), "x").unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), root);
+    }
+
+    #[test]
+    fn filters_windows_system_paths_and_metadata() {
+        assert!(is_system_path(Path::new(r"C:\Windows\System32\kernel.dll")));
+        assert!(is_system_path(Path::new(r"C:\$Recycle.Bin\S-1-5\foo")));
+        assert!(is_system_path(Path::new(
+            r"D:\System Volume Information\wp.dat"
+        )));
+        assert!(is_system_path(Path::new(r"C:\pagefile.sys")));
+        assert!(is_system_path(Path::new(r"C:\Users\me\NTUSER.DAT.LOG1")));
+        assert!(is_system_path(Path::new(
+            r"C:\Users\me\Desktop\desktop.ini"
+        )));
+        assert!(is_system_path(Path::new(r"C:\Photos\Thumbs.db")));
+        assert!(!is_system_path(Path::new(
+            r"C:\Users\me\Documents\note.txt"
+        )));
+        assert!(is_noisy_path(Path::new(
+            r"C:\proj\node_modules\pkg\index.js"
+        )));
+        assert!(is_noisy_path(Path::new(r"C:\proj\target\debug\app.exe")));
+        assert!(is_noisy_path(Path::new(r"C:\Users\me\file.crdownload")));
+        assert!(is_noisy_path(Path::new(r"C:\Users\me\~$doc.docx")));
+        assert!(!is_noisy_path(Path::new(r"C:\Users\me\Documents\note.txt")));
+    }
+
+    #[test]
+    fn with_events_reports_non_noisy_file_changes() {
+        let root = scratch("events");
+        let open = root.join("open");
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let mut w = DirWatcher::with_events(
+            |_| {},
+            move |ev| {
+                let _ = tx.lock().unwrap().send(ev);
+            },
+        )
+        .unwrap();
+        w.set_recursive_dirs(&HashSet::from([open.clone()]));
+        std::fs::write(open.join("report.txt"), "hi").unwrap();
+        let got = rx.recv_timeout(Duration::from_secs(3)).expect("file event");
+        assert_eq!(got.path, open.join("report.txt"));
     }
 }

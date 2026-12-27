@@ -140,6 +140,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.save_session(now);
     s.sync_views();
     s.sync_folder_sizes();
+    s.tick_drive_space();
     s.tick_update_check(now);
     let mut changed = false;
     // Windows may ignore the material asked for while the window is still opening (it then
@@ -2522,11 +2523,14 @@ mod tests {
         rt.state
             .tx
             .send(app::Msg::PlacesReady {
-                drives,
+                drives: Some(drives),
                 space: found,
             })
             .expect("send drive space");
         wait_for(&mut rt, "drive space", |s| !s.drive_space.is_empty());
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("drives-refresh").is_some());
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
@@ -3971,5 +3975,38 @@ mod tests {
         rt.state.record_recent(&nested);
         assert!(rt.state.run_command("recents.clear"));
         assert!(rt.state.recents.is_empty());
+    }
+
+    #[test]
+    fn file_watcher_settings_log_dedup_and_notices() {
+        let (mut rt, work) = ops_runtime();
+        let file = work.join("notes.txt");
+        let ev = trailmix_watch::FileEvent {
+            kind: trailmix_watch::ChangeKind::Modified,
+            path: file.clone(),
+        };
+        rt.state.on_file_event(ev.clone());
+        assert_eq!(rt.state.watch_log.len(), 1);
+        assert_eq!(rt.state.info.as_deref(), Some("Modified: notes.txt"));
+
+        // Duplicate consecutive event is ignored.
+        rt.state.on_file_event(ev);
+        assert_eq!(rt.state.watch_log.len(), 1);
+
+        // Toggle recursive watch folder and verify Settings section renders.
+        rt.state.toggle_watch_folder(work.clone());
+        assert_eq!(rt.state.settings.watch_folders, vec![work.clone()]);
+        rt.state.open_settings();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "settings-sec-watcher");
+        assert!(rt.find("watch-notify-on").is_some());
+        assert!(rt.find("watch-ev-0").is_some());
+
+        // Clear activity and unwatch folder.
+        click(&mut rt, "watch-log-clear");
+        assert!(rt.state.watch_log.is_empty());
+        rt.state.toggle_watch_folder(work);
+        assert!(rt.state.settings.watch_folders.is_empty());
     }
 }

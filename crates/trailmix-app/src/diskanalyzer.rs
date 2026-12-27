@@ -423,6 +423,7 @@ impl App {
                 if let Some(name) = deleted_name {
                     self.info = Some(format!("Moved {name} to Trash"));
                 }
+                self.refresh_drive_space_debounced(std::time::Duration::ZERO);
             }
             Err(e) => {
                 self.notice = Some(format!("Could not delete: {e}"));

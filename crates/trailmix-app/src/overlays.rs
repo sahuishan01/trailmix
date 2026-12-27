@@ -265,6 +265,10 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
     let show_recents_limit = hit("Recents recent folders history count limit max entries off");
     let show_recents_clear = hit("Clear recents recent folders history reset");
     let any_recents = show_recents_limit || show_recents_clear;
+    let show_watch_notify = hit("File watcher notify notifications modified changes status");
+    let show_watch_dirs = hit("Watch folders recursive desktop documents downloads monitor");
+    let show_watch_log = hit("Recent file activity watcher log events modified created removed");
+    let any_watcher = show_watch_notify || show_watch_dirs || show_watch_log;
     let show_sort = hit("Sort order default folders name size modified type ascending descending");
     let show_group = hit("Group default folders heading type date size name");
     let any_appearance = show_theme || show_glass || show_material || show_anim || show_tint;
@@ -736,6 +740,152 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             }),
         ));
     }
+    let mut watcher_card = col().w_full().gap(6.0);
+    if any_watcher {
+        watcher_card = watcher_card.child(heading("File Watcher"));
+    }
+    if show_watch_notify {
+        watcher_card = watcher_card.child(form_row(
+            k,
+            "Change notices",
+            onoff(
+                "watch-notify-on",
+                "watch-notify-off",
+                s.settings.notify_file_changes,
+                |s, v| s.set_notify_file_changes(v),
+            ),
+        ));
+    }
+    if show_watch_dirs {
+        let home = crate::app::home_dir();
+        let mut presets = row().gap(6.0).flex_wrap().items_center();
+        for name in ["Desktop", "Documents", "Downloads"] {
+            let p = trailmix_core::places::plain(&home.join(name));
+            if p.is_dir() {
+                let active = s.settings.watch_folders.contains(&p);
+                let toggle = p.clone();
+                presets = presets.child(small_chip(
+                    k,
+                    format!("watch-preset-{}", name.to_lowercase()),
+                    name,
+                    active,
+                    move |s| s.toggle_watch_folder(toggle.clone()),
+                ));
+            }
+        }
+        let cwd = trailmix_core::places::plain(s.explorer.active().path());
+        let cwd_active = s.settings.watch_folders.contains(&cwd);
+        let cwd_toggle = cwd.clone();
+        presets = presets.child(small_chip(
+            k,
+            "watch-add-current".into(),
+            if cwd_active {
+                "Unwatch current"
+            } else {
+                "Watch current"
+            },
+            cwd_active,
+            move |s| s.toggle_watch_folder(cwd_toggle.clone()),
+        ));
+        watcher_card = watcher_card
+            .child(form_row(k, "Recursive folders", presets))
+            .child(
+                row().w_full().child(el().w(162.0)).child(
+                    text("Open tabs are always watched for refreshes. Folders chosen here are also watched recursively for non-system file changes (excluding Windows system folders, .git, node_modules, target, and temp files).")
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted))
+                        .wrap()
+                        .grow(1.0),
+                ),
+            );
+        if !s.settings.watch_folders.is_empty() {
+            let mut list = col().w_full().gap(4.0);
+            for (i, p) in s.settings.watch_folders.iter().enumerate() {
+                let gone = p.clone();
+                list = list.child(
+                    row()
+                        .w_full()
+                        .px(8.0)
+                        .py(4.0)
+                        .radius(6.0)
+                        .items_center()
+                        .gap(8.0)
+                        .fill(c(&k.bg_recessed))
+                        .child(
+                            text(p.display().to_string())
+                                .font(type_::LABEL)
+                                .color(c(&k.text_primary))
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(small_chip(
+                            k,
+                            format!("watch-rm-{i}"),
+                            "Remove",
+                            false,
+                            move |s| s.toggle_watch_folder(gone.clone()),
+                        )),
+                );
+            }
+            watcher_card = watcher_card.child(list);
+        }
+    }
+    if show_watch_log {
+        let count = s.watch_log.len();
+        watcher_card = watcher_card.child(form_row(
+            k,
+            "Recent activity",
+            small_chip(
+                k,
+                "watch-log-clear".into(),
+                &if count == 0 {
+                    "Empty".into()
+                } else {
+                    format!("Clear ({count})")
+                },
+                false,
+                |s| s.clear_watch_log(),
+            ),
+        ));
+        if count > 0 {
+            let mut log_col = col().w_full().gap(2.0);
+            for (i, ev) in s.watch_log.iter().take(12).enumerate() {
+                let name = ev
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| ev.path.display().to_string());
+                let go = ev.path.parent().unwrap_or(ev.path.as_path()).to_path_buf();
+                log_col = log_col.child(
+                    row()
+                        .key(format!("watch-ev-{i}"))
+                        .w_full()
+                        .px(8.0)
+                        .py(4.0)
+                        .radius(6.0)
+                        .gap(8.0)
+                        .items_center()
+                        .hover_fill(c(&k.row_hover))
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut App| {
+                            s.close_settings();
+                            s.dispatch(trailmix_explorer::Command::Navigate(go.clone()));
+                        })
+                        .child(text(ev.kind.label()).font(type_::LABEL).color(c(&k.accent)))
+                        .child(
+                            text(name)
+                                .font(type_::LABEL)
+                                .color(c(&k.text_primary))
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                );
+            }
+            watcher_card = watcher_card.child(log_col);
+        }
+    }
     if show_sort {
         let cur = s.global_view();
         let opts = [
@@ -1100,6 +1250,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 (Sec::Files, "files", "Files & Layout"),
                 (Sec::TabBar, "tabbar", "Tab Bar"),
                 (Sec::Recents, "recents", "Recents"),
+                (Sec::Watcher, "watcher", "File Watcher"),
                 (Sec::Startup, "startup", "Startup"),
                 (Sec::Web, "web", "Web Browser"),
                 (Sec::Performance, "perf", "Performance"),
@@ -1200,6 +1351,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             let show_fil = any_files && in_sec(Sec::Files);
             let show_tab = any_tabbar && in_sec(Sec::TabBar);
             let show_rec = any_recents && in_sec(Sec::Recents);
+            let show_wat = any_watcher && in_sec(Sec::Watcher);
             let show_sta = any_startup && in_sec(Sec::Startup);
             let show_web_c = show_web && in_sec(Sec::Web);
             let show_perf_c = show_perf && in_sec(Sec::Performance);
@@ -1213,6 +1365,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 (show_fil, files_card),
                 (show_tab, tabbar_card),
                 (show_rec, recents_card),
+                (show_wat, watcher_card),
                 (show_sta, startup_card),
                 (show_web_c, web_card),
                 (show_perf_c, perf_card),

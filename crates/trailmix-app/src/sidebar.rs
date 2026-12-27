@@ -71,12 +71,16 @@ impl App {
 
     /// Fixed places and drives, listed once and refreshed when the app is asked to.
     pub fn refresh_places(&mut self) {
+        if self.drive_space_busy {
+            return;
+        }
         let std_places = standard_places(&home_dir());
         let std_paths: Vec<PathBuf> = std_places.iter().map(|p| p.path.clone()).collect();
         self.places = std_places;
+        self.drive_space_busy = true;
         // Drive probing and free space run on a worker: a sleeping drive must not stall startup.
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
-        let _ = rune::task::spawn("trailmix-drive-space", move || {
+        let spawned = rune::task::spawn("trailmix-drive-space", move || {
             let drv = drives();
             let paths = std_paths
                 .into_iter()
@@ -85,13 +89,52 @@ impl App {
                 .filter_map(|p| trailmix_core::places::space_of(&p).map(|s| (p, s)))
                 .collect();
             let _ = tx.send(crate::app::Msg::PlacesReady {
-                drives: drv,
+                drives: Some(drv),
                 space: found,
             });
             if let Some(w) = &waker {
                 w();
             }
         });
+        if spawned.is_err() {
+            self.drive_space_busy = false;
+        }
+    }
+
+    /// Re-reads free/total bytes for already-known places and drives without re-enumerating drives.
+    pub fn refresh_drive_space_debounced(&mut self, min_age: std::time::Duration) {
+        if self.drive_space_busy || self.places.is_empty() {
+            return;
+        }
+        if !min_age.is_zero() && self.drive_space_at.is_some_and(|at| at.elapsed() < min_age) {
+            return;
+        }
+        let paths: Vec<PathBuf> = self.places.iter().map(|p| p.path.clone()).collect();
+        self.drive_space_busy = true;
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        let spawned = rune::task::spawn("trailmix-drive-space", move || {
+            let found: Vec<_> = paths
+                .into_iter()
+                .filter_map(|p| trailmix_core::places::space_of(&p).map(|s| (p, s)))
+                .collect();
+            let _ = tx.send(crate::app::Msg::PlacesReady {
+                drives: None,
+                space: found,
+            });
+            if let Some(w) = &waker {
+                w();
+            }
+        });
+        if spawned.is_err() {
+            self.drive_space_busy = false;
+        }
+    }
+
+    /// Periodically refreshes drive free space while the window is visible and focused.
+    pub fn tick_drive_space(&mut self) {
+        if !self.in_background && self.focused {
+            self.refresh_drive_space_debounced(std::time::Duration::from_secs(10));
+        }
     }
 }
 
@@ -365,7 +408,32 @@ pub fn sidebar(s: &App) -> El {
         body = body.child(entry(s, format!("place-{i}"), &p.name, p.path.clone(), g));
     }
     if !drive.is_empty() {
-        body = body.child(head("Drives", false));
+        body = body.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .pt(16.0)
+                .pb(4.0)
+                .items_center()
+                .child(
+                    text("DRIVES")
+                        .font(type_::SECTION)
+                        .color(c(&k.text_muted))
+                        .grow(1.0),
+                )
+                .child(
+                    el().key("drives-refresh")
+                        .role("button")
+                        .label("Refresh drives")
+                        .size(18.0, 18.0)
+                        .radius(4.0)
+                        .center()
+                        .hover_fill(c(&k.row_hover))
+                        .cursor(Cursor::Pointer)
+                        .on_press(|s: &mut App| s.refresh_places())
+                        .child(text("↻").font(type_::LABEL).color(c(&k.text_muted))),
+                ),
+        );
         for (i, p) in drive.iter().enumerate() {
             body = body.child(entry(
                 s,
