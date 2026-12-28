@@ -1863,24 +1863,22 @@ pub fn perf_hud(s: &App, window: (f32, f32)) -> El {
 
 /// Dedicated full-area pane for the Disk & Space Analyzer: stacked proportional bar,
 /// drill-down, rescan, expandable folder tree, and Trash actions.
-pub fn disk_analyzer_pane(s: &App) -> El {
-    if !s.disk_analyzer.open {
+pub fn disk_analyzer_pane(s: &App, tab_id: u64) -> El {
+    let Some(da) = s.disk_analyzer_by_id(tab_id) else {
         return el().key("disk-analyzer-off");
-    }
+    };
     let k = &s.theme.tokens;
-    let focused_path = s
-        .disk_analyzer
+    let focused_path = da
         .graph
         .as_ref()
-        .map(|g| g.node(s.disk_analyzer.focused).path.clone())
-        .unwrap_or_else(|| s.disk_analyzer.root.clone());
-    let has_up = s
-        .disk_analyzer
+        .map(|g| g.node(da.focused).path.clone())
+        .unwrap_or_else(|| da.root.clone());
+    let has_up = da
         .graph
         .as_ref()
-        .and_then(|g| g.node(s.disk_analyzer.focused).parent)
+        .and_then(|g| g.node(da.focused).parent)
         .is_some()
-        || s.disk_analyzer.root.parent().is_some();
+        || da.root.parent().is_some();
     let open_path = focused_path.clone();
 
     let bar_palette = [
@@ -1928,7 +1926,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                 .border(1.0, c(&k.border_subtle))
                 .hover_fill(c(&k.row_hover))
                 .cursor(Cursor::Pointer)
-                .on_press(|s: &mut App| s.focus_disk_parent())
+                .on_press(move |s: &mut App| s.focus_disk_parent(tab_id))
                 .child(text("↑ Up").font(type_::LABEL).color(c(&k.text_primary))),
         );
     }
@@ -1943,7 +1941,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                 .border(1.0, c(&k.border_subtle))
                 .hover_fill(c(&k.row_hover))
                 .cursor(Cursor::Pointer)
-                .on_press(|s: &mut App| s.rescan_disk_analyzer())
+                .on_press(move |s: &mut App| s.rescan_disk_analyzer(tab_id))
                 .child(text("Rescan").font(type_::LABEL).color(c(&k.text_primary))),
         )
         .child(
@@ -1956,7 +1954,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                 .fill(c(&k.accent))
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut App| {
-                    s.close_disk_analyzer();
+                    s.close_disk_analyzer(tab_id);
                     s.dispatch(trailmix_explorer::Command::Navigate(open_path.clone()));
                 })
                 .child(text("Open").font(type_::LABEL).color(c(&k.accent_text))),
@@ -1970,13 +1968,13 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                 .center()
                 .hover_fill(c(&k.row_hover))
                 .cursor(Cursor::Pointer)
-                .on_press(|s: &mut App| s.close_disk_analyzer())
+                .on_press(move |s: &mut App| s.close_disk_analyzer(tab_id))
                 .child(text("×").color(c(&k.text_secondary))),
         );
 
     let mut content = col().grow(1.0).min_h(0.0).w_full();
-    if s.disk_analyzer.scanning {
-        let p = &s.disk_analyzer.progress;
+    if da.scanning {
+        let p = &da.progress;
         let stats = format!(
             "{} · {} files · {} folders",
             trailmix_core::fmt::human_size(p.bytes),
@@ -2002,8 +2000,8 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                         .color(c(&k.text_muted)),
                 ),
         );
-    } else if let Some(graph) = &s.disk_analyzer.graph {
-        let focused = graph.node(s.disk_analyzer.focused);
+    } else if let Some(graph) = &da.graph {
+        let focused = graph.node(da.focused);
         let total = focused.size.max(1);
         let summary_text = format!(
             "{} total · {} files · {} folders · {} graph nodes",
@@ -2030,7 +2028,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
             if child.is_dir {
                 seg = seg
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.focus_disk_node(child_id));
+                    .on_press(move |s: &mut App| s.focus_disk_node(tab_id, child_id));
             }
             bar = bar.child(seg);
         }
@@ -2055,7 +2053,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                     .radius(4.0)
                     .hover_fill(c(&k.row_hover))
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.focus_disk_node(anc_id))
+                    .on_press(move |s: &mut App| s.focus_disk_node(tab_id, anc_id))
                     .child(text(anc.name.clone()).font(type_::LABEL).color(if is_last {
                         c(&k.text_primary)
                     } else {
@@ -2102,7 +2100,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                 }
             }
         }
-        flatten(graph, focused.id, 0, &s.disk_analyzer.expanded, &mut rows);
+        flatten(graph, focused.id, 0, &da.expanded, &mut rows);
 
         let mut list = col()
             .key("da-scroll")
@@ -2118,7 +2116,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
         for (idx, (depth, node_id)) in rows.into_iter().enumerate() {
             let node = graph.node(node_id);
             let is_dir = node.is_dir;
-            let is_exp = s.disk_analyzer.expanded.contains(&node_id);
+            let is_exp = da.expanded.contains(&node_id);
             let frac = (node.size as f32 / total as f32).clamp(0.0, 1.0);
             let pct = (node.size as f64 * 100.0) / total as f64;
             let p_open = node.path.clone();
@@ -2132,7 +2130,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                     .radius(4.0)
                     .hover_fill(c(&k.row_hover))
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.toggle_disk_node(node_id))
+                    .on_press(move |s: &mut App| s.toggle_disk_node(tab_id, node_id))
                     .child(text(if is_exp { "▾" } else { "▸" }).color(c(&k.text_secondary)))
             } else {
                 el().size(18.0, 18.0)
@@ -2143,7 +2141,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                 el().grow(1.0)
                     .min_w(0.0)
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.focus_disk_node(node_id))
+                    .on_press(move |s: &mut App| s.focus_disk_node(tab_id, node_id))
                     .child(text(node.name.clone()).color(c(&k.text_primary)).truncate())
             } else {
                 el().grow(1.0).min_w(0.0).child(
@@ -2212,7 +2210,7 @@ pub fn disk_analyzer_pane(s: &App) -> El {
                         .center()
                         .hover_fill(c(&k.danger_hover_bg))
                         .cursor(Cursor::Pointer)
-                        .on_press(move |s: &mut App| s.delete_disk_node(node_id))
+                        .on_press(move |s: &mut App| s.delete_disk_node(tab_id, node_id))
                         .child(crate::icons::trash_icon(c(&k.danger_text))),
                 );
             } else {

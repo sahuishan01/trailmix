@@ -1011,7 +1011,7 @@ mod tests {
             .insert(std::path::PathBuf::from("d"), 42);
         rt.state.enter_background();
         assert!(rt.state.in_background);
-        assert!(rt.state.disk_analyzer.graph.is_none());
+        assert!(rt.state.disk_analyzers.iter().all(|da| da.graph.is_none()));
         assert!(rt.state.dupes.is_none());
         assert!(rt.state.preview.is_none());
         assert!(rt.state.column_cells.is_empty());
@@ -3810,32 +3810,65 @@ mod tests {
             root: 0,
             by_path,
         };
-        rt.state.disk_analyzer.open = true;
-        rt.state.disk_analyzer.root = work;
-        rt.state.disk_analyzer.graph = Some(graph);
-        rt.state.disk_analyzer.focused = 0;
-        rt.state.disk_analyzer.expanded.insert(0);
-        rt.state.show_pane(app::ActivePane::DiskAnalyzer);
+        let da1_id = 1;
+        let da2_id = 2;
+        let other_root = work.join("dst");
+        let mut expanded = std::collections::HashSet::new();
+        expanded.insert(0);
+        rt.state
+            .disk_analyzers
+            .push(diskanalyzer::DiskAnalyzerState {
+                id: da1_id,
+                root: work.clone(),
+                graph: Some(graph),
+                focused: 0,
+                expanded,
+                ..Default::default()
+            });
+        rt.state
+            .disk_analyzers
+            .push(diskanalyzer::DiskAnalyzerState {
+                id: da2_id,
+                root: other_root.clone(),
+                ..Default::default()
+            });
+        rt.state.next_disk_analyzer_id = 3;
+        rt.state.show_pane(app::ActivePane::DiskAnalyzer(da1_id));
         rt.invalidate();
         rt.frame(1.0 / 60.0);
 
-        assert_eq!(rt.state.active_pane, app::ActivePane::DiskAnalyzer);
+        assert_eq!(rt.state.active_pane, app::ActivePane::DiskAnalyzer(da1_id));
         assert!(rt.find("disk-analyzer-pane").is_some());
         assert!(rt.find("disk-analyzer-layer").is_none());
         assert!(rt.find("da-del-0").is_none());
         assert!(rt.find("da-del-1").is_some());
+        assert!(rt.find("pane-disk-analyzer-1").is_some());
+        assert!(rt.find("pane-disk-analyzer-2").is_some());
 
-        // Switching back to Files keeps Disk Analyzer open with its graph intact.
+        // Re-opening an already-open root switches straight to its tab without duplicating it.
+        rt.state.open_disk_analyzer(other_root);
+        assert_eq!(rt.state.disk_analyzers.len(), 2);
+        assert_eq!(rt.state.active_pane, app::ActivePane::DiskAnalyzer(da2_id));
+
+        // Switching back to Files keeps both Disk Analyzer tabs open with their graphs intact.
         rt.state.show_pane(app::ActivePane::Files);
         assert_eq!(rt.state.active_pane, app::ActivePane::Files);
-        assert!(rt.state.disk_analyzer.open);
-        assert!(rt.state.disk_analyzer.graph.is_some());
+        assert_eq!(rt.state.disk_analyzers.len(), 2);
+        assert!(
+            rt.state
+                .disk_analyzer_by_id(da1_id)
+                .unwrap()
+                .graph
+                .is_some()
+        );
 
-        // Closing Disk Analyzer clears the graph and returns to Files if active.
-        rt.state.show_pane(app::ActivePane::DiskAnalyzer);
-        rt.state.close_disk_analyzer();
-        assert!(!rt.state.disk_analyzer.open);
-        assert!(rt.state.disk_analyzer.graph.is_none());
+        // Closing one tab switches to the remaining tab; closing the last returns to Files.
+        rt.state.show_pane(app::ActivePane::DiskAnalyzer(da2_id));
+        rt.state.close_disk_analyzer(da2_id);
+        assert_eq!(rt.state.disk_analyzers.len(), 1);
+        assert_eq!(rt.state.active_pane, app::ActivePane::DiskAnalyzer(da1_id));
+        rt.state.close_disk_analyzer(da1_id);
+        assert!(rt.state.disk_analyzers.is_empty());
         assert_eq!(rt.state.active_pane, app::ActivePane::Files);
     }
 
@@ -3874,7 +3907,12 @@ mod tests {
         rt.state.settings.tab_bar_visibility = "multiple".into();
         let expected_single = rt.state.explorer.tabs().len() > 1 || rt.state.has_web_plugin();
         assert_eq!(view::tab_bar_shown(&rt.state), expected_single);
-        rt.state.disk_analyzer.open = true;
+        rt.state
+            .disk_analyzers
+            .push(diskanalyzer::DiskAnalyzerState {
+                id: 1,
+                ..Default::default()
+            });
         assert!(view::tab_bar_shown(&rt.state));
 
         // Toggling via view.tab_bar flips between hidden and always.

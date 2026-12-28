@@ -107,7 +107,7 @@ pub struct DiskScanProgress {
 
 #[derive(Default)]
 pub struct DiskAnalyzerState {
-    pub open: bool,
+    pub id: u64,
     pub root: PathBuf,
     pub scanning: bool,
     pub progress: DiskScanProgress,
@@ -260,40 +260,62 @@ pub fn build_graph(
 }
 
 impl App {
+    pub fn disk_analyzer_by_id(&self, id: u64) -> Option<&DiskAnalyzerState> {
+        self.disk_analyzers.iter().find(|da| da.id == id)
+    }
+
+    pub(crate) fn disk_analyzer_mut(&mut self, id: u64) -> Option<&mut DiskAnalyzerState> {
+        self.disk_analyzers.iter_mut().find(|da| da.id == id)
+    }
+
     pub fn open_disk_analyzer(&mut self, path: PathBuf) {
-        if let Some(graph) = &self.disk_analyzer.graph
-            && let Some(&id) = graph.by_path.get(&path)
+        // Reuse an already-open tab for the exact same root; otherwise open a new tab so
+        // multiple folders can be analyzed and compared side by side.
+        if let Some(id) = self
+            .disk_analyzers
+            .iter()
+            .find(|da| da.root == path)
+            .map(|da| da.id)
         {
-            self.disk_analyzer.open = true;
-            self.show_pane(crate::app::ActivePane::DiskAnalyzer);
-            self.focus_disk_node(id);
+            self.show_pane(crate::app::ActivePane::DiskAnalyzer(id));
             return;
         }
-        self.start_disk_scan(path);
+        let id = self.next_disk_analyzer_id;
+        self.next_disk_analyzer_id = self.next_disk_analyzer_id.saturating_add(1);
+        self.disk_analyzers.push(DiskAnalyzerState {
+            id,
+            root: path.clone(),
+            ..Default::default()
+        });
+        self.start_disk_scan(id, path);
     }
 
-    pub fn rescan_disk_analyzer(&mut self) {
-        let root = self.disk_analyzer.root.clone();
-        self.start_disk_scan(root);
+    pub fn rescan_disk_analyzer(&mut self, tab_id: u64) {
+        let Some(root) = self.disk_analyzer_by_id(tab_id).map(|da| da.root.clone()) else {
+            return;
+        };
+        self.start_disk_scan(tab_id, root);
     }
 
-    fn start_disk_scan(&mut self, path: PathBuf) {
-        if let Some(prev) = self.disk_analyzer.cancel.take() {
+    fn start_disk_scan(&mut self, tab_id: u64, path: PathBuf) {
+        let Some(da) = self.disk_analyzer_mut(tab_id) else {
+            return;
+        };
+        if let Some(prev) = da.cancel.take() {
             prev.store(true, Ordering::Relaxed);
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        self.disk_analyzer.open = true;
-        self.show_pane(crate::app::ActivePane::DiskAnalyzer);
-        self.disk_analyzer.root = path.clone();
-        self.disk_analyzer.scanning = true;
-        self.disk_analyzer.progress = DiskScanProgress {
+        da.root = path.clone();
+        da.scanning = true;
+        da.progress = DiskScanProgress {
             current_path: path.display().to_string(),
             ..Default::default()
         };
-        self.disk_analyzer.graph = None;
-        self.disk_analyzer.focused = 0;
-        self.disk_analyzer.cancel = Some(cancel.clone());
-        self.disk_analyzer.expanded.clear();
+        da.graph = None;
+        da.focused = 0;
+        da.cancel = Some(cancel.clone());
+        da.expanded.clear();
+        self.show_pane(crate::app::ActivePane::DiskAnalyzer(tab_id));
 
         let tx = self.tx.clone();
         let waker = self.waker.clone();
@@ -303,6 +325,7 @@ impl App {
             let waker_prog = waker.clone();
             let Some(graph) = build_graph(&path, &cancel, |progress| {
                 let _ = tx_prog.send(Msg::DiskScanProgress {
+                    tab_id,
                     root: root_for_prog.clone(),
                     progress,
                 });
@@ -315,81 +338,112 @@ impl App {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let _ = tx.send(Msg::DiskScanDone { root: path, graph });
+            let _ = tx.send(Msg::DiskScanDone {
+                tab_id,
+                root: path,
+                graph,
+            });
             if let Some(w) = waker {
                 w();
             }
         });
     }
 
-    pub fn on_disk_scan_progress(&mut self, root: PathBuf, progress: DiskScanProgress) {
-        if self.disk_analyzer.open && self.disk_analyzer.scanning && self.disk_analyzer.root == root
+    pub fn on_disk_scan_progress(
+        &mut self,
+        tab_id: u64,
+        root: PathBuf,
+        progress: DiskScanProgress,
+    ) {
+        if let Some(da) = self.disk_analyzer_mut(tab_id)
+            && da.scanning
+            && da.root == root
         {
-            self.disk_analyzer.progress = progress;
+            da.progress = progress;
         }
     }
 
-    pub fn on_disk_scan_done(&mut self, root: PathBuf, graph: DiskGraph) {
-        if self.disk_analyzer.open && self.disk_analyzer.root == root {
+    pub fn on_disk_scan_done(&mut self, tab_id: u64, root: PathBuf, graph: DiskGraph) {
+        if let Some(da) = self.disk_analyzer_mut(tab_id)
+            && da.root == root
+        {
             let root_id = graph.root;
-            self.disk_analyzer.graph = Some(graph);
-            self.disk_analyzer.focused = root_id;
-            self.disk_analyzer.expanded.clear();
-            self.disk_analyzer.expanded.insert(root_id);
-            self.disk_analyzer.scanning = false;
-            self.disk_analyzer.cancel = None;
+            da.graph = Some(graph);
+            da.focused = root_id;
+            da.expanded.clear();
+            da.expanded.insert(root_id);
+            da.scanning = false;
+            da.cancel = None;
         }
     }
 
-    pub fn close_disk_analyzer(&mut self) {
-        if let Some(prev) = self.disk_analyzer.cancel.take() {
-            prev.store(true, Ordering::Relaxed);
+    pub fn close_disk_analyzer(&mut self, tab_id: u64) {
+        if let Some(idx) = self.disk_analyzers.iter().position(|da| da.id == tab_id) {
+            let mut da = self.disk_analyzers.remove(idx);
+            if let Some(prev) = da.cancel.take() {
+                prev.store(true, Ordering::Relaxed);
+            }
+            da.graph = None;
         }
-        self.disk_analyzer.open = false;
-        self.disk_analyzer.graph = None;
-        if self.active_pane == crate::app::ActivePane::DiskAnalyzer {
-            self.show_pane(crate::app::ActivePane::Files);
+        if self.active_pane == crate::app::ActivePane::DiskAnalyzer(tab_id) {
+            let next = self
+                .disk_analyzers
+                .last()
+                .map(|da| crate::app::ActivePane::DiskAnalyzer(da.id))
+                .unwrap_or(crate::app::ActivePane::Files);
+            self.show_pane(next);
         }
     }
 
-    pub fn focus_disk_node(&mut self, id: NodeId) {
-        self.disk_analyzer.focused = id;
-        self.disk_analyzer.expanded.insert(id);
+    pub fn focus_disk_node(&mut self, tab_id: u64, id: NodeId) {
+        if let Some(da) = self.disk_analyzer_mut(tab_id) {
+            da.focused = id;
+            da.expanded.insert(id);
+        }
     }
 
-    pub fn focus_disk_parent(&mut self) {
-        if let Some(graph) = &self.disk_analyzer.graph
-            && let Some(parent_id) = graph.node(self.disk_analyzer.focused).parent
+    pub fn focus_disk_parent(&mut self, tab_id: u64) {
+        let Some(da) = self.disk_analyzer_by_id(tab_id) else {
+            return;
+        };
+        if let Some(graph) = &da.graph
+            && let Some(parent_id) = graph.node(da.focused).parent
         {
-            self.focus_disk_node(parent_id);
+            self.focus_disk_node(tab_id, parent_id);
             return;
         }
-        if let Some(parent_path) = self.disk_analyzer.root.parent().map(|p| p.to_path_buf()) {
-            self.start_disk_scan(parent_path);
+        if let Some(parent_path) = da.root.parent().map(|p| p.to_path_buf()) {
+            self.start_disk_scan(tab_id, parent_path);
         }
     }
 
-    pub fn toggle_disk_node(&mut self, id: NodeId) {
-        if !self.disk_analyzer.expanded.remove(&id) {
-            self.disk_analyzer.expanded.insert(id);
+    pub fn toggle_disk_node(&mut self, tab_id: u64, id: NodeId) {
+        if let Some(da) = self.disk_analyzer_mut(tab_id)
+            && !da.expanded.remove(&id)
+        {
+            da.expanded.insert(id);
         }
     }
 
-    pub fn delete_disk_node(&mut self, id: NodeId) {
-        let Some(graph) = &self.disk_analyzer.graph else {
+    pub fn delete_disk_node(&mut self, tab_id: u64, id: NodeId) {
+        let Some(da) = self.disk_analyzer_by_id(tab_id) else {
+            return;
+        };
+        let Some(graph) = &da.graph else {
             return;
         };
         if id == graph.root || graph.node(id).parent.is_none() {
             return;
         }
         let path = graph.node(id).path.clone();
-        let root = self.disk_analyzer.root.clone();
+        let root = da.root.clone();
         let trash = self.trash.clone();
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         let _ = rune::task::spawn("trailmix-disk-delete", move || {
             let result = trash.trash(&path).map_err(|e| e.to_string());
             let _ = tx.send(Msg::DiskDeleteDone {
+                tab_id,
                 root,
                 node_id: id,
                 result,
@@ -402,6 +456,7 @@ impl App {
 
     pub fn on_disk_delete_done(
         &mut self,
+        tab_id: u64,
         root: PathBuf,
         node_id: NodeId,
         result: Result<(), String>,
@@ -409,14 +464,15 @@ impl App {
         match result {
             Ok(()) => {
                 let mut deleted_name = None;
-                if self.disk_analyzer.root == root
-                    && let Some(graph) = &mut self.disk_analyzer.graph
+                if let Some(da) = self.disk_analyzer_mut(tab_id)
+                    && da.root == root
+                    && let Some(graph) = &mut da.graph
                 {
                     deleted_name = Some(graph.node(node_id).name.clone());
                     if let Some(parent_id) = graph.remove_subtree(node_id) {
-                        self.disk_analyzer.expanded.remove(&node_id);
-                        if self.disk_analyzer.focused == node_id {
-                            self.disk_analyzer.focused = parent_id;
+                        da.expanded.remove(&node_id);
+                        if da.focused == node_id {
+                            da.focused = parent_id;
                         }
                     }
                 }

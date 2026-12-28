@@ -69,14 +69,17 @@ pub enum Msg {
         size: Option<u64>,
     },
     DiskScanProgress {
+        tab_id: u64,
         root: PathBuf,
         progress: crate::diskanalyzer::DiskScanProgress,
     },
     DiskScanDone {
+        tab_id: u64,
         root: PathBuf,
         graph: crate::diskanalyzer::DiskGraph,
     },
     DiskDeleteDone {
+        tab_id: u64,
         root: PathBuf,
         node_id: crate::diskanalyzer::NodeId,
         result: Result<(), String>,
@@ -136,7 +139,7 @@ pub enum ActivePane {
     #[default]
     Files,
     Web,
-    DiskAnalyzer,
+    DiskAnalyzer(u64),
     PluginUi,
 }
 
@@ -321,7 +324,8 @@ pub struct App {
     pub(crate) dupes_token: u64,
     pub dupes: Option<crate::dupes::Dupes>,
     pub sizes: crate::foldersize::Sizes,
-    pub disk_analyzer: crate::diskanalyzer::DiskAnalyzerState,
+    pub disk_analyzers: Vec<crate::diskanalyzer::DiskAnalyzerState>,
+    pub(crate) next_disk_analyzer_id: u64,
     pub plugin_ui: crate::plugins::PluginUiState,
     pub tags: trailmix_settings::tags::Tags,
     /// When the next periodic update check is due (app clock, seconds).
@@ -581,7 +585,8 @@ impl App {
             plugin_trigger: Default::default(),
             column_cells: Default::default(),
             column_asked: Default::default(),
-            disk_analyzer: Default::default(),
+            disk_analyzers: Vec::new(),
+            next_disk_analyzer_id: 1,
             plugin_ui: Default::default(),
             plugin_problems: Vec::new(),
             search: None,
@@ -1431,20 +1436,29 @@ impl App {
                     self.on_folder_size(path, size);
                     changed = true;
                 }
-                Msg::DiskScanProgress { root, progress } => {
-                    self.on_disk_scan_progress(root, progress);
+                Msg::DiskScanProgress {
+                    tab_id,
+                    root,
+                    progress,
+                } => {
+                    self.on_disk_scan_progress(tab_id, root, progress);
                     changed = true;
                 }
-                Msg::DiskScanDone { root, graph } => {
-                    self.on_disk_scan_done(root, graph);
+                Msg::DiskScanDone {
+                    tab_id,
+                    root,
+                    graph,
+                } => {
+                    self.on_disk_scan_done(tab_id, root, graph);
                     changed = true;
                 }
                 Msg::DiskDeleteDone {
+                    tab_id,
                     root,
                     node_id,
                     result,
                 } => {
-                    self.on_disk_delete_done(root, node_id, result);
+                    self.on_disk_delete_done(tab_id, root, node_id, result);
                     changed = true;
                 }
                 Msg::DupesProgress { token, p } => {
@@ -1667,7 +1681,9 @@ impl App {
         }
         self.webview_visible = false;
         trailmix_webview::release_environment();
-        self.disk_analyzer.graph = None;
+        for da in &mut self.disk_analyzers {
+            da.graph = None;
+        }
         self.dupes = None;
         self.preview = None;
         self.column_cells.clear();

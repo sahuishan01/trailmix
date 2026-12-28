@@ -151,8 +151,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(wb)
                 .child(el().key("webview-space").w_full().grow(1.0).min_h(0.0));
         }
-        crate::app::ActivePane::DiskAnalyzer => {
-            content_col = content_col.child(crate::overlays::disk_analyzer_pane(s));
+        crate::app::ActivePane::DiskAnalyzer(tab_id) => {
+            content_col = content_col.child(crate::overlays::disk_analyzer_pane(s, tab_id));
         }
         crate::app::ActivePane::PluginUi => {
             content_col = content_col.child(crate::overlays::plugin_ui_pane(s));
@@ -258,7 +258,7 @@ pub(crate) fn tab_bar_shown(s: &App) -> bool {
         "multiple" => {
             s.explorer.tabs().len() > 1
                 || s.has_web_plugin()
-                || s.disk_analyzer.open
+                || !s.disk_analyzers.is_empty()
                 || s.plugin_ui.open
                 || s.active_pane != crate::app::ActivePane::Files
         }
@@ -340,11 +340,19 @@ fn pane_chips(s: &App, vertical: bool) -> El {
             |s| s.toggle_webview(),
         ));
     }
-    if s.disk_analyzer.open {
-        let active = s.active_pane == crate::app::ActivePane::DiskAnalyzer;
+    for da in &s.disk_analyzers {
+        let tab_id = da.id;
+        let active = s.active_pane == crate::app::ActivePane::DiskAnalyzer(tab_id);
+        let folder = da
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| da.root.display().to_string());
+        let label = format!("DA: {folder}");
         wrap = wrap.child(
             row()
-                .key("pane-disk-analyzer")
+                .key(format!("pane-disk-analyzer-{tab_id}"))
                 .h(26.0)
                 .px(8.0)
                 .gap(4.0)
@@ -364,9 +372,11 @@ fn pane_chips(s: &App, vertical: bool) -> El {
                     },
                 )
                 .cursor(Cursor::Pointer)
-                .on_press(|s: &mut App| s.show_pane(crate::app::ActivePane::DiskAnalyzer))
+                .on_press(move |s: &mut App| {
+                    s.show_pane(crate::app::ActivePane::DiskAnalyzer(tab_id))
+                })
                 .child(
-                    text("Disk Analyzer")
+                    text(label)
                         .font(type_::LABEL)
                         .color(if active {
                             c(&k.text_primary)
@@ -376,14 +386,14 @@ fn pane_chips(s: &App, vertical: bool) -> El {
                         .truncate(),
                 )
                 .child(
-                    el().key("pane-disk-analyzer-close")
+                    el().key(format!("pane-disk-analyzer-close-{tab_id}"))
                         .role("button")
                         .label("Close Disk Analyzer")
                         .size(16.0, 16.0)
                         .radius(4.0)
                         .center()
                         .hover_fill(c(&k.row_hover))
-                        .on_press(|s: &mut App| s.close_disk_analyzer())
+                        .on_press(move |s: &mut App| s.close_disk_analyzer(tab_id))
                         .child(text("×").font(type_::LABEL).color(c(&k.text_muted))),
                 ),
         );

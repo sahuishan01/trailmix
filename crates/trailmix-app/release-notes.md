@@ -1,3 +1,6 @@
+## Build 45 — Multiple Disk Analyzer tabs
+- **Open multiple Disk Analyzer tabs.** Analyzing different folders now opens each in its own dedicated tab chip (`DA: <folder> ×`) so you can scan and compare folders side by side without replacing the previous scan. Analyzing an already-open root folder switches straight to its tab, and closing one tab keeps the others open.
+
 ## Build 44 — Customizable global open hotkey
 - **Change the global open hotkey in Settings.** Go to **Settings → Startup & Background → Global open hotkey** to record any `Ctrl`/`Alt`/`Shift` shortcut (default `Ctrl+Alt+E`), reset to default, or clear it to turn off — handy whenever another app or Windows Explorer already holds `Ctrl+Alt+E`. Registration errors now show right under the setting as well.
 
