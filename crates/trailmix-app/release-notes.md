@@ -1,3 +1,6 @@
+## Build 46 — Unified tab bar for Disk Analyzer & plugins
+- **One clean tab bar.** Disk Analyzer tabs (`DA: <folder> ×`) and plugin UI panes now appear right inside the main tab strip alongside your folder tabs (in both horizontal and vertical tab bar layouts) instead of duplicating as separate chips on the right. Clicking a folder tab switches straight back to **Files**.
+
 ## Build 45 — Multiple Disk Analyzer tabs
 - **Open multiple Disk Analyzer tabs.** Analyzing different folders now opens each in its own dedicated tab chip (`DA: <folder> ×`) so you can scan and compare folders side by side without replacing the previous scan. Analyzing an already-open root folder switches straight to its tab, and closing one tab keeps the others open.
 
