@@ -70,6 +70,7 @@ impl App {
         self.split_ratio = s.split_ratio;
         let pinned: Vec<usize> = s.pinned.iter().filter_map(|&i| pos(i)).collect();
         self.explorer.set_pinned(&pinned);
+        self.show_pane(crate::app::ActivePane::Files);
         self.sync_watches();
         self.info = Some(format!("Opened workspace “{}”", ws.name));
     }

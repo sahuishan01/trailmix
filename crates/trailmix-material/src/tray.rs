@@ -203,7 +203,7 @@ mod imp {
                 let mut msg = MSG::default();
                 // SAFETY: standard Win32 message loop for the thread's own tray window.
                 unsafe {
-                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                         let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }

@@ -173,8 +173,10 @@ impl App {
         if let Some(parent) = path.parent() {
             if parent != self.explorer.active().path() {
                 self.dispatch(Command::Navigate(parent.to_path_buf()));
+                self.explorer.queue_select(path);
+            } else {
+                self.dispatch(Command::RevealAndSelect(path));
             }
-            self.dispatch(Command::RevealAndSelect(path));
         }
     }
 }

@@ -20,33 +20,65 @@ mod imp {
     use super::run_command_for;
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
-        RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+        RegSetValueExW,
     };
     use windows::core::w;
 
     const VALUE_NAME: windows::core::PCWSTR = w!("Trailmix");
+    const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
-    fn open_run_key(access: u32) -> Result<HKEY, String> {
+    fn open_run_key(access: u32) -> Result<HKEY, windows::Win32::Foundation::WIN32_ERROR> {
         let mut hkey = HKEY::default();
         // SAFETY: `RUN_KEY` is a valid static NUL-terminated UTF-16 string and `hkey` is valid.
         let status = unsafe {
             RegOpenKeyExW(
                 HKEY_CURRENT_USER,
-                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                RUN_KEY,
                 Some(0),
                 windows::Win32::System::Registry::REG_SAM_FLAGS(access),
                 &mut hkey,
             )
         };
         if status.is_err() {
-            return Err(format!("could not open Run registry key: {status:?}"));
+            return Err(status);
+        }
+        Ok(hkey)
+    }
+
+    fn create_run_key(access: u32) -> Result<HKEY, String> {
+        let mut hkey = HKEY::default();
+        // SAFETY: `RUN_KEY` is a valid static NUL-terminated UTF-16 string and `hkey` is valid.
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                RUN_KEY,
+                Some(0),
+                None,
+                REG_OPTION_NON_VOLATILE,
+                windows::Win32::System::Registry::REG_SAM_FLAGS(access),
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if status.is_err() {
+            return Err(format!("could not create Run registry key: {status:?}"));
         }
         Ok(hkey)
     }
 
     pub fn set_enabled(enabled: bool, start_in_background: bool) -> Result<(), String> {
-        let hkey = open_run_key(KEY_SET_VALUE.0)?;
+        let hkey = if enabled {
+            create_run_key(KEY_SET_VALUE.0)?
+        } else {
+            match open_run_key(KEY_SET_VALUE.0) {
+                Ok(h) => h,
+                Err(status) if status == ERROR_FILE_NOT_FOUND => return Ok(()),
+                Err(status) => return Err(format!("could not open Run registry key: {status:?}")),
+            }
+        };
         let res = if enabled {
             let exe = std::env::current_exe().map_err(|e| format!("cannot locate executable: {e}"));
             match exe {

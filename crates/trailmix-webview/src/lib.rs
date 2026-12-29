@@ -84,18 +84,6 @@ impl WebViewConfig {
     }
 }
 
-/// Security and lifecycle events reported back to the host app.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WebViewEvent {
-    NavigationBlocked { url: String, reason: String },
-    PopupBlocked { url: String },
-    PermissionDenied { kind: String },
-    DownloadBlocked { url: String },
-    IpcBlocked { origin: String, reason: String },
-    Suspended,
-    Resumed,
-}
-
 /// Lightweight state captured before hibernating a tab so scroll/video position restores on wake.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabSnapshot {
@@ -124,6 +112,9 @@ pub trait NativeWebView: Send {
     fn restore_snapshot(&mut self, _snap: &TabSnapshot) {}
     fn is_playing_audio(&self) -> bool {
         false
+    }
+    fn browser_process_id(&self) -> Option<u32> {
+        None
     }
     fn destroy(&mut self);
 }
@@ -257,6 +248,17 @@ impl WebViewHost {
 
     pub fn is_playing_audio(&self) -> bool {
         !self.destroyed && self.backend.is_playing_audio()
+    }
+
+    /// Trims the shared WebView2 process tree's OS working set. Call only when ALL tabs are
+    /// suspended/idle so active or audio-playing tabs are not paged out.
+    pub fn trim_browser_working_set(&self) {
+        #[cfg(windows)]
+        if !self.destroyed
+            && let Some(bpid) = self.backend.browser_process_id()
+        {
+            win::trim_process_tree(bpid);
+        }
     }
 
     /// Suspends rendering and lowers the memory usage target when the pane is hidden/unfocused.

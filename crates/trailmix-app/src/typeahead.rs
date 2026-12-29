@@ -35,6 +35,23 @@ impl App {
         !self.editing_address && self.explorer.active().renaming.is_none()
     }
 
+    /// True when the user is mid-jump inside the type-ahead window; clears expired jump text.
+    pub fn type_ahead_active(&mut self) -> bool {
+        if self.type_buf.0.is_empty() {
+            return false;
+        }
+        let expired = self
+            .type_buf
+            .1
+            .is_none_or(|t| Instant::now().duration_since(t) > WINDOW);
+        if expired {
+            self.type_buf.0.clear();
+            false
+        } else {
+            true
+        }
+    }
+
     /// Adds `typed` to the jump text (which restarts after a pause) and selects the match.
     /// Returns whether the key was used.
     pub fn type_ahead(&mut self, typed: &str) -> bool {

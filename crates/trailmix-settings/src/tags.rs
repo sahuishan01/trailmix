@@ -85,12 +85,15 @@ impl Tags {
         for old in hits {
             if let Some(c) = self.labels.remove(&old) {
                 let tail = &old[f.len()..];
-                let tail = if t_has_sep {
-                    tail.trim_start_matches(['/', '\\'])
+                let next = if t_has_sep {
+                    format!("{t}{}", tail.trim_start_matches(['/', '\\']))
+                } else if f_has_sep && !tail.is_empty() && !tail.starts_with(['/', '\\']) {
+                    let sep = if f.ends_with('\\') { '\\' } else { '/' };
+                    format!("{t}{sep}{tail}")
                 } else {
-                    tail
+                    format!("{t}{tail}")
                 };
-                self.labels.insert(format!("{t}{tail}"), c);
+                self.labels.insert(next, c);
             }
         }
     }
@@ -138,6 +141,12 @@ mod tests {
         assert_eq!(t.get(Path::new("/b/dir2")), Some("blue"));
         assert_eq!(t.get(Path::new("/b/dir2/x.txt")), Some("green"));
         assert!(t.get(Path::new("/a/dir/x.txt")).is_none());
+
+        // Moving from a volume root `/` into a non-trailing-slash folder keeps the separator.
+        let mut t2 = Tags::default();
+        t2.set(Path::new("/foo.txt"), Some("red"));
+        t2.moved(Path::new("/"), Path::new("/backup"));
+        assert_eq!(t2.get(Path::new("/backup/foo.txt")), Some("red"));
     }
 
     #[test]

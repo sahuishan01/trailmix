@@ -18,7 +18,7 @@ use trailmix_core::fmt::human_size;
 pub struct Dupes {
     pub(crate) token: u64,
     pub root: PathBuf,
-    cancel: Arc<AtomicBool>,
+    pub(crate) cancel: Arc<AtomicBool>,
     pub progress: Progress,
     /// `None` while scanning.
     pub groups: Option<Vec<Group>>,

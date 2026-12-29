@@ -1,7 +1,7 @@
 //! Dedicated Disk & Space Analyzer state and uncapped background graph builder.
 
 use crate::app::{App, Msg};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +25,6 @@ pub struct DiskGraphNode {
 pub struct DiskGraph {
     pub nodes: Vec<DiskGraphNode>,
     pub root: NodeId,
-    pub by_path: HashMap<PathBuf, NodeId>,
 }
 
 impl DiskGraph {
@@ -61,11 +60,9 @@ impl DiskGraph {
 
         self.nodes[parent_id].children.retain(|&c| c != id);
 
-        // Detach the deleted subtree and remove its paths from `by_path`.
+        // Detach the deleted subtree.
         let mut stack = vec![id];
         while let Some(cur) = stack.pop() {
-            let path = self.nodes[cur].path.clone();
-            self.by_path.remove(&path);
             let kids = std::mem::take(&mut self.nodes[cur].children);
             stack.extend(kids);
             self.nodes[cur].parent = None;
@@ -108,6 +105,9 @@ pub struct DiskScanProgress {
 #[derive(Default)]
 pub struct DiskAnalyzerState {
     pub id: u64,
+    /// Monotonic generation bumped on every scan/rescan so stale progress, done, and delete
+    /// completions from an earlier graph are ignored instead of corrupting a new graph.
+    pub scan_id: u64,
     pub root: PathBuf,
     pub scanning: bool,
     pub progress: DiskScanProgress,
@@ -135,7 +135,6 @@ pub fn build_graph(
     mut on_progress: impl FnMut(DiskScanProgress),
 ) -> Option<DiskGraph> {
     let mut nodes: Vec<DiskGraphNode> = Vec::with_capacity(1024);
-    let mut by_path: HashMap<PathBuf, NodeId> = HashMap::with_capacity(1024);
 
     let root_buf = root.to_path_buf();
     let root_id: NodeId = 0;
@@ -143,14 +142,13 @@ pub fn build_graph(
         id: root_id,
         parent: None,
         name: display_name(root),
-        path: root_buf.clone(),
+        path: root_buf,
         size: 0,
         files: 0,
         dirs: 0,
         is_dir: true,
         children: Vec::new(),
     });
-    by_path.insert(root_buf, root_id);
 
     // BFS queue guarantees every parent has a smaller NodeId than its children,
     // which lets us aggregate sizes bottom-up in a single reverse pass.
@@ -216,7 +214,6 @@ pub fn build_graph(
                 is_dir,
                 children: Vec::new(),
             });
-            by_path.insert(p, id);
             child_ids.push(id);
             if is_dir {
                 queue.push_back(id);
@@ -255,7 +252,6 @@ pub fn build_graph(
     Some(DiskGraph {
         nodes,
         root: root_id,
-        by_path,
     })
 }
 
@@ -305,6 +301,8 @@ impl App {
             prev.store(true, Ordering::Relaxed);
         }
         let cancel = Arc::new(AtomicBool::new(false));
+        da.scan_id = da.scan_id.wrapping_add(1);
+        let scan_id = da.scan_id;
         da.root = path.clone();
         da.scanning = true;
         da.progress = DiskScanProgress {
@@ -326,6 +324,7 @@ impl App {
             let Some(graph) = build_graph(&path, &cancel, |progress| {
                 let _ = tx_prog.send(Msg::DiskScanProgress {
                     tab_id,
+                    scan_id,
                     root: root_for_prog.clone(),
                     progress,
                 });
@@ -340,6 +339,7 @@ impl App {
             }
             let _ = tx.send(Msg::DiskScanDone {
                 tab_id,
+                scan_id,
                 root: path,
                 graph,
             });
@@ -352,19 +352,28 @@ impl App {
     pub fn on_disk_scan_progress(
         &mut self,
         tab_id: u64,
+        scan_id: u64,
         root: PathBuf,
         progress: DiskScanProgress,
     ) {
         if let Some(da) = self.disk_analyzer_mut(tab_id)
             && da.scanning
+            && da.scan_id == scan_id
             && da.root == root
         {
             da.progress = progress;
         }
     }
 
-    pub fn on_disk_scan_done(&mut self, tab_id: u64, root: PathBuf, graph: DiskGraph) {
+    pub fn on_disk_scan_done(
+        &mut self,
+        tab_id: u64,
+        scan_id: u64,
+        root: PathBuf,
+        graph: DiskGraph,
+    ) {
         if let Some(da) = self.disk_analyzer_mut(tab_id)
+            && da.scan_id == scan_id
             && da.root == root
         {
             let root_id = graph.root;
@@ -432,9 +441,10 @@ impl App {
         let Some(graph) = &da.graph else {
             return;
         };
-        if id == graph.root || graph.node(id).parent.is_none() {
+        if id == graph.root || graph.nodes.get(id).and_then(|n| n.parent).is_none() {
             return;
         }
+        let scan_id = da.scan_id;
         let path = graph.node(id).path.clone();
         let root = da.root.clone();
         let trash = self.trash.clone();
@@ -444,6 +454,7 @@ impl App {
             let result = trash.trash(&path).map_err(|e| e.to_string());
             let _ = tx.send(Msg::DiskDeleteDone {
                 tab_id,
+                scan_id,
                 root,
                 node_id: id,
                 result,
@@ -457,6 +468,7 @@ impl App {
     pub fn on_disk_delete_done(
         &mut self,
         tab_id: u64,
+        scan_id: u64,
         root: PathBuf,
         node_id: NodeId,
         result: Result<(), String>,
@@ -465,8 +477,10 @@ impl App {
             Ok(()) => {
                 let mut deleted_name = None;
                 if let Some(da) = self.disk_analyzer_mut(tab_id)
+                    && da.scan_id == scan_id
                     && da.root == root
                     && let Some(graph) = &mut da.graph
+                    && node_id < graph.nodes.len()
                 {
                     deleted_name = Some(graph.node(node_id).name.clone());
                     if let Some(parent_id) = graph.remove_subtree(node_id) {
@@ -515,7 +529,9 @@ mod tests {
         assert_eq!(graph.node(root.children[1]).name, "beta");
         assert_eq!(graph.node(root.children[2]).name, "root.txt");
 
-        let nested_id = *graph.by_path.get(&dir.join("alpha/nested")).unwrap();
+        let find_id =
+            |g: &DiskGraph, p: &Path| g.nodes.iter().find(|n| n.path == p).map(|n| n.id).unwrap();
+        let nested_id = find_id(&graph, &dir.join("alpha/nested"));
         let chain = graph.ancestors(nested_id);
         assert_eq!(chain.len(), 3);
         assert_eq!(chain[0], graph.root);
@@ -523,10 +539,10 @@ mod tests {
 
         // Delete `alpha/nested` and verify only its ancestors (`alpha` and `root`) are updated.
         let mut graph = graph;
-        let alpha_id = *graph.by_path.get(&dir.join("alpha")).unwrap();
-        let beta_id = *graph.by_path.get(&dir.join("beta")).unwrap();
+        let alpha_id = find_id(&graph, &dir.join("alpha"));
+        let beta_id = find_id(&graph, &dir.join("beta"));
         assert_eq!(graph.remove_subtree(nested_id), Some(alpha_id));
-        assert!(!graph.by_path.contains_key(&dir.join("alpha/nested")));
+        assert!(graph.node(nested_id).parent.is_none());
         assert_eq!(graph.node(alpha_id).size, 0);
         assert_eq!(graph.node(alpha_id).files, 0);
         assert_eq!(graph.node(alpha_id).dirs, 0);

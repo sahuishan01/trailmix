@@ -17,6 +17,13 @@ pub trait TrashBackend {
     fn trash(&self, path: &Path) -> io::Result<()>;
     /// Brings the most recently trashed item that was at `original` back to `original`.
     fn restore(&self, original: &Path) -> io::Result<()>;
+    /// Restores several paths in one pass (OS backends override this to list the trash once).
+    fn restore_many(&self, originals: &[&Path]) -> io::Result<()> {
+        for &p in originals {
+            self.restore(p)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,8 +174,12 @@ pub fn rename(path: &Path, new_name: &str) -> Result<Undo, OpError> {
     if target == path {
         return Err(OpError::Invalid("That is already the name".into()));
     }
-    // On a case-insensitive filesystem `a.txt` -> `A.txt` "exists"; allow it when it is the same file.
-    if exists(&target) && !same_file(path, &target) {
+    // On a case-insensitive filesystem `a.txt` -> `A.txt` "exists"; allow it only when it is
+    // the exact same directory entry (without following leaf symlinks).
+    let case_only = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().to_lowercase() == new_name.to_lowercase());
+    if exists(&target) && !(case_only && same_entry(path, &target)) {
         return Err(OpError::Invalid(format!("`{new_name}` already exists")));
     }
     io_err(path, fs::rename(path, &target))?;
@@ -178,10 +189,31 @@ pub fn rename(path: &Path, new_name: &str) -> Result<Undo, OpError> {
     })
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => false,
+/// True when `a` and `b` refer to the exact same directory entry without following leaf symlinks.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+            (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let (Some(pa), Some(pb)) = (a.parent(), b.parent()) else {
+            return false;
+        };
+        let (Some(na), Some(nb)) = (a.file_name(), b.file_name()) else {
+            return false;
+        };
+        let (Ok(ca), Ok(cb)) = (fs::canonicalize(pa), fs::canonicalize(pb)) else {
+            return false;
+        };
+        ca == cb
+            && na.to_string_lossy().to_lowercase() == nb.to_string_lossy().to_lowercase()
+            && fs::symlink_metadata(a).is_ok()
+            && fs::symlink_metadata(b).is_ok()
     }
 }
 
@@ -312,6 +344,42 @@ pub fn undo_steps(
             i -= 1;
             continue;
         }
+        if matches!(&steps[i], Undo::RestoreTrashed(_)) {
+            // Batch consecutive pure `RestoreTrashed` steps so OS trash backends list the
+            // Recycle Bin only once for multi-file undo (avoiding O(N*M) scans).
+            let mut batch_start = i;
+            while batch_start > 0 && matches!(&steps[batch_start - 1], Undo::RestoreTrashed(_)) {
+                batch_start -= 1;
+            }
+            if batch_start < i {
+                let mut paths: Vec<&Path> = Vec::with_capacity(i - batch_start + 1);
+                for step in steps[batch_start..=i].iter().rev() {
+                    if let Undo::RestoreTrashed(p) = step {
+                        if exists(p) {
+                            return Err((
+                                completed(),
+                                OpError::Invalid(format!(
+                                    "{} already exists, so it cannot be restored",
+                                    p.display()
+                                )),
+                            ));
+                        }
+                        paths.push(p.as_path());
+                    }
+                }
+                if let Err(source) = backend.restore_many(&paths) {
+                    return Err((
+                        completed(),
+                        OpError::Io {
+                            path: paths[0].to_path_buf(),
+                            source,
+                        },
+                    ));
+                }
+                i = batch_start;
+                continue;
+            }
+        }
         if let Err(e) = undo(&steps[i], backend) {
             return Err((completed(), e));
         }
@@ -321,7 +389,7 @@ pub fn undo_steps(
 
 // ---------------------------------------------------------------- copy and move
 
-fn total_bytes(p: &Path) -> u64 {
+pub fn total_bytes(p: &Path) -> u64 {
     match fs::symlink_metadata(p) {
         Ok(m) if m.is_dir() => fs::read_dir(p)
             .map(|rd| rd.flatten().map(|e| total_bytes(&e.path())).sum())
@@ -365,17 +433,19 @@ impl Run<'_, '_> {
 
     /// Decides where `src` lands in `dest_dir`.
     fn destination(&mut self, src: &Path, dest_dir: &Path, moving: bool) -> Result<Dest, OpError> {
-        let name = name_of(src)?.to_string_lossy().into_owned();
-        let target = dest_dir.join(&name);
+        // Keep exact `OsStr` bytes so non-UTF-8 Unix filenames are never silently corrupted.
+        let raw_name = name_of(src)?;
+        let target = dest_dir.join(raw_name);
         if !exists(&target) {
             return Ok(Dest::Path(target));
         }
+        let lossy_name = raw_name.to_string_lossy();
         // Pasting a copy next to the original is not a conflict: it makes "name (2)".
-        if target == src {
+        if target == src || same_entry(&target, src) {
             return Ok(if moving {
                 Dest::Skip
             } else {
-                Dest::Path(unique_path(dest_dir, &name))
+                Dest::Path(unique_path(dest_dir, &lossy_name))
             });
         }
         let is_dir = |p: &Path| fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false);
@@ -387,7 +457,7 @@ impl Run<'_, '_> {
         }) {
             Resolution::Cancel => Err(OpError::Cancelled),
             Resolution::Skip => Ok(Dest::Skip),
-            Resolution::KeepBoth => Ok(Dest::Path(unique_path(dest_dir, &name))),
+            Resolution::KeepBoth => Ok(Dest::Path(unique_path(dest_dir, &lossy_name))),
             Resolution::Merge if dirs => Ok(Dest::Merge(target)),
             // Merge makes no sense for files: treat a stray answer as the safe choice.
             Resolution::Merge => Ok(Dest::Skip),
@@ -491,18 +561,17 @@ impl Run<'_, '_> {
             }
             io_err(dest, output.flush())
         })();
+        if result.is_ok()
+            && let Ok(t) = meta.modified()
+        {
+            let _ = output.set_modified(t);
+        }
         drop(output);
         if let Err(e) = result {
             let _ = fs::remove_file(dest); // never leave a half-written file behind
             return Err(e);
         }
         let _ = fs::set_permissions(dest, meta.permissions());
-        if let (Ok(t), Ok(f)) = (
-            meta.modified(),
-            fs::OpenOptions::new().write(true).open(dest),
-        ) {
-            let _ = f.set_modified(t);
-        }
         Ok(())
     }
 }

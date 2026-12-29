@@ -269,12 +269,24 @@ fn proc_tree_stats() -> (Vec<ProcEntry>, f32) {
 
 #[cfg(windows)]
 fn current_gpu_mb() -> Option<f32> {
+    use std::cell::RefCell;
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
         IDXGIAdapter3, IDXGIFactory1,
     };
     use windows::core::Interface;
-    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1().ok()? };
+    thread_local! {
+        static DXGI_FACTORY: RefCell<Option<IDXGIFactory1>> = const { RefCell::new(None) };
+    }
+    let factory = DXGI_FACTORY.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if let Some(f) = guard.as_ref() {
+            return Some(f.clone());
+        }
+        let created: IDXGIFactory1 = unsafe { CreateDXGIFactory1().ok()? };
+        *guard = Some(created.clone());
+        Some(created)
+    })?;
     let adapter = unsafe { factory.EnumAdapters1(0).ok()? };
     let adapter3: IDXGIAdapter3 = adapter.cast().ok()?;
     let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -334,7 +346,7 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
         KillTimer, LWA_ALPHA, OBJID_WINDOW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetTimer,
         SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOVING,
-        WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::{PCWSTR, w};
@@ -538,6 +550,23 @@ pub fn set_hud(owner_hwnd: isize, visible: bool, cfg: HudConfig) {
                     refresh_hud(hwnd);
                 }
                 LRESULT(0)
+            }
+            WM_NCDESTROY => {
+                let _ = unsafe { KillTimer(Some(hwnd), TIMER_ID) };
+                HUD.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    if st.hook != 0 {
+                        unsafe {
+                            let _ = UnhookWinEvent(HWINEVENTHOOK(st.hook as _));
+                        }
+                        st.hook = 0;
+                    }
+                    if st.hwnd == hwnd.0 as isize {
+                        st.hwnd = 0;
+                    }
+                    st.sampler = None;
+                });
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();

@@ -64,7 +64,6 @@ trailmix-instance = { path = "crates/trailmix-instance" }
 trailmix-material = { path = "crates/trailmix-material" }
 trailmix-webview = { path = "crates/trailmix-webview" }
 trailmix-update = { path = "crates/trailmix-update" }
-trailmix-cli = { path = "crates/trailmix-cli" }
 
 # Rune requires its forks; every line must use the same URL and rev as the dependency above.
 [patch.crates-io]

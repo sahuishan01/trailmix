@@ -70,16 +70,19 @@ pub enum Msg {
     },
     DiskScanProgress {
         tab_id: u64,
+        scan_id: u64,
         root: PathBuf,
         progress: crate::diskanalyzer::DiskScanProgress,
     },
     DiskScanDone {
         tab_id: u64,
+        scan_id: u64,
         root: PathBuf,
         graph: crate::diskanalyzer::DiskGraph,
     },
     DiskDeleteDone {
         tab_id: u64,
+        scan_id: u64,
         root: PathBuf,
         node_id: crate::diskanalyzer::NodeId,
         result: Result<(), String>,
@@ -209,8 +212,13 @@ pub struct App {
     /// A plugin package waiting for the user to approve it.
     pub plugin_install: Option<crate::plugininstall::Staged>,
     pub(crate) keep_pdf_page: bool,
-    /// Zip files being browsed: the unpacked copy's folder -> the zip it came from.
-    pub archives: std::collections::HashMap<PathBuf, PathBuf>,
+    /// Archive cache directories currently being unpacked in the background (prevents races).
+    pub(crate) opening_archives: std::collections::HashSet<PathBuf>,
+    /// Per-tab cancellation flags for in-flight directory listings (`Effect::List`).
+    pub(crate) list_cancels:
+        std::collections::HashMap<TabId, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Remaining `(id, source)` plugins queued by "Check for updates".
+    pub(crate) pending_plugin_updates: std::collections::VecDeque<(String, String)>,
     /// Command ids behind the plugin items of the open menu (`MenuAction::Plugin(i)`).
     pub plugin_menu: Vec<String>,
     /// Themes the user made or imported (`<config dir>/themes/*.toml`).
@@ -230,8 +238,9 @@ pub struct App {
     pub web_tabs: Vec<WebTab>,
     pub web_active: usize,
     pub next_web_tab: u64,
-    /// Milliseconds-interval CPU / GPU / RAM sampler for the optional floating HUD.
-    pub perf_sampler: trailmix_material::perf::Sampler,
+    /// Milliseconds-interval CPU / GPU / RAM sampler for the optional floating HUD (created lazily).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub perf_sampler: Option<trailmix_material::perf::Sampler>,
     pub perf_sample: trailmix_material::perf::Sample,
     pub perf_last_at: f64,
     #[cfg_attr(windows, allow(dead_code))]
@@ -296,6 +305,8 @@ pub struct App {
     pub accent_on: bool,
     /// Polls since start; the system material is asked for again at a few of them.
     pub startup_polls: u32,
+    /// One-shot clock deadline (seconds) to trim cold startup pages from the OS working set.
+    pub startup_trim_at: Option<f64>,
     /// The backdrop Rune reported on the last frame (for the Settings diagnostics).
     pub seen_backdrop: std::cell::Cell<rune::WindowBackdrop>,
     /// A window backdrop for Rune to apply on the next poll (a live change from Settings).
@@ -413,7 +424,7 @@ pub struct WebTab {
     pub last_active_at: std::time::Instant,
 }
 
-fn web_tab_title(url: &str) -> String {
+pub(crate) fn web_tab_title(url: &str) -> String {
     let host = url
         .strip_prefix("https://")
         .unwrap_or(url)
@@ -560,7 +571,9 @@ impl App {
             quick_look: false,
             plugin_install: None,
             keep_pdf_page: false,
-            archives: Default::default(),
+            opening_archives: Default::default(),
+            list_cancels: Default::default(),
+            pending_plugin_updates: Default::default(),
             plugin_menu: Vec::new(),
             custom_themes: Vec::new(),
             workspaces: Default::default(),
@@ -574,7 +587,7 @@ impl App {
             web_tabs: Vec::new(),
             web_active: 0,
             next_web_tab: 0,
-            perf_sampler: trailmix_material::perf::Sampler::new(),
+            perf_sampler: None,
             perf_sample: trailmix_material::perf::Sample::default(),
             perf_last_at: 0.0,
             perf_pos: None,
@@ -614,6 +627,7 @@ impl App {
             os,
             accent_on: false,
             startup_polls: 0,
+            startup_trim_at: None,
             seen_backdrop: std::cell::Cell::new(rune::WindowBackdrop::None),
             pending_backdrop: None,
             places: Vec::new(),
@@ -754,6 +768,7 @@ impl App {
         }
         if refresh_cmd {
             self.sizes.invalidate(self.explorer.active().path());
+            self.preview = None;
             self.refresh_places();
         }
         if let Some(c) = cmd_copy {
@@ -1118,13 +1133,14 @@ impl App {
             return;
         };
         self.notice = None;
+        self.show_pane(ActivePane::Files);
         raise_window();
         self.dispatch(Command::NewTab);
         if meta.is_dir() {
             self.dispatch(Command::Navigate(path));
         } else if let Some(parent) = path.parent() {
             self.dispatch(Command::Navigate(parent.to_path_buf()));
-            self.dispatch(Command::RevealAndSelect(path));
+            self.explorer.queue_select(path);
         }
         self.sync_watches();
     }
@@ -1252,6 +1268,11 @@ impl App {
                 path,
                 show_hidden,
             } => {
+                if let Some(prev) = self.list_cancels.remove(&tab) {
+                    prev.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.list_cancels.insert(tab, cancel.clone());
                 let tx = self.tx.clone();
                 let wake = self.waker.clone();
                 let poke = move || {
@@ -1262,16 +1283,25 @@ impl App {
                 let spawned = rune::task::spawn("trailmix-list", move || {
                     let mut first = true;
                     let opts = ListOptions { show_hidden };
-                    let result = list_dir(&path, &opts, 500, |entries| {
-                        let _ = tx.send(Msg::Chunk {
-                            tab,
-                            generation,
-                            entries,
-                            first,
-                        });
-                        first = false;
-                        poke();
-                    });
+                    let result = trailmix_core::list::list_dir_cancellable(
+                        &path,
+                        &opts,
+                        500,
+                        &cancel,
+                        |entries| {
+                            let _ = tx.send(Msg::Chunk {
+                                tab,
+                                generation,
+                                entries,
+                                first,
+                            });
+                            first = false;
+                            poke();
+                        },
+                    );
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
                     let _ = tx.send(match result {
                         Ok(_) => Msg::Done {
                             tab,
@@ -1438,27 +1468,30 @@ impl App {
                 }
                 Msg::DiskScanProgress {
                     tab_id,
+                    scan_id,
                     root,
                     progress,
                 } => {
-                    self.on_disk_scan_progress(tab_id, root, progress);
+                    self.on_disk_scan_progress(tab_id, scan_id, root, progress);
                     changed = true;
                 }
                 Msg::DiskScanDone {
                     tab_id,
+                    scan_id,
                     root,
                     graph,
                 } => {
-                    self.on_disk_scan_done(tab_id, root, graph);
+                    self.on_disk_scan_done(tab_id, scan_id, root, graph);
                     changed = true;
                 }
                 Msg::DiskDeleteDone {
                     tab_id,
+                    scan_id,
                     root,
                     node_id,
                     result,
                 } => {
-                    self.on_disk_delete_done(tab_id, root, node_id, result);
+                    self.on_disk_delete_done(tab_id, scan_id, root, node_id, result);
                     changed = true;
                 }
                 Msg::DupesProgress { token, p } => {
@@ -1526,6 +1559,13 @@ impl App {
                 Msg::SearchDone { token, end } => self.search_done(token, end),
                 Msg::DirChanged(dir) => {
                     self.sizes.invalidate(&dir);
+                    if self
+                        .preview
+                        .as_ref()
+                        .is_some_and(|p| p.path == dir || p.path.parent() == Some(dir.as_path()))
+                    {
+                        self.preview = None;
+                    }
                     self.refresh_drive_space_debounced(std::time::Duration::from_secs(2));
                     for fx in self.explorer.refresh_dirs(&[dir]) {
                         self.run(fx);
@@ -1682,9 +1722,15 @@ impl App {
         self.webview_visible = false;
         trailmix_webview::release_environment();
         for da in &mut self.disk_analyzers {
+            if let Some(cancel) = da.cancel.take() {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            da.scanning = false;
             da.graph = None;
         }
-        self.dupes = None;
+        if let Some(d) = self.dupes.take() {
+            d.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.preview = None;
         self.column_cells.clear();
         self.column_asked.clear();
@@ -1699,6 +1745,7 @@ impl App {
             h.unload_all();
         }
         self.in_background = true;
+        self.startup_trim_at = None;
         trailmix_material::trim_working_set();
     }
 
@@ -1731,6 +1778,13 @@ impl App {
         }
         if self.settings.perf_overlay {
             self.sync_native_perf_hud();
+        }
+        if let ActivePane::DiskAnalyzer(id) = self.active_pane
+            && self
+                .disk_analyzer_by_id(id)
+                .is_some_and(|da| da.graph.is_none() && !da.scanning)
+        {
+            self.rescan_disk_analyzer(id);
         }
         self.dispatch(Command::Refresh);
     }
@@ -1775,6 +1829,16 @@ impl App {
             && let Some(host) = tab.host.as_mut()
         {
             let _ = host.suspend();
+        }
+        // Only trim the shared WebView2 browser process tree when EVERY live tab is suspended
+        // and silent, so switching between active or audio-playing tabs never pages them out.
+        let any_active = self.web_tabs.iter().any(|t| {
+            t.host
+                .as_ref()
+                .is_some_and(|h| !h.is_suspended() || h.is_playing_audio())
+        });
+        if !any_active && let Some(host) = self.web_tabs.get(idx).and_then(|t| t.host.as_ref()) {
+            host.trim_browser_working_set();
         }
     }
 
@@ -1855,6 +1919,13 @@ impl App {
                 self.suspend_web_tab(self.web_active);
             }
             self.active_pane = pane;
+            if let ActivePane::DiskAnalyzer(id) = pane
+                && self
+                    .disk_analyzer_by_id(id)
+                    .is_some_and(|da| da.graph.is_none() && !da.scanning)
+            {
+                self.rescan_disk_analyzer(id);
+            }
         }
     }
 
@@ -2015,11 +2086,27 @@ impl App {
             return false;
         }
         let interval = f64::from(self.settings.perf_interval_ms.clamp(250, 5000)) / 1000.0;
-        if self.perf_last_at == 0.0 || now - self.perf_last_at >= interval {
-            self.perf_sample = self.perf_sampler.sample();
+        let force = self.perf_last_at == 0.0;
+        if force || now - self.perf_last_at >= interval {
             self.perf_last_at = now;
-            self.sync_native_perf_hud();
-            return true;
+            #[cfg(windows)]
+            {
+                // The native Windows HUD refreshes itself on its own WM_TIMER; only push an
+                // immediate update when explicitly forced (e.g. after post-startup RAM trim).
+                if force {
+                    #[cfg(not(test))]
+                    self.sync_native_perf_hud();
+                }
+                return false;
+            }
+            #[cfg(not(windows))]
+            {
+                let sampler = self
+                    .perf_sampler
+                    .get_or_insert_with(trailmix_material::perf::Sampler::new);
+                self.perf_sample = sampler.sample();
+                return true;
+            }
         }
         false
     }
@@ -2027,7 +2114,13 @@ impl App {
     pub fn set_perf_overlay(&mut self, on: bool) {
         self.settings.perf_overlay = on;
         if on {
-            self.perf_sample = self.perf_sampler.sample();
+            #[cfg(not(windows))]
+            {
+                let sampler = self
+                    .perf_sampler
+                    .get_or_insert_with(trailmix_material::perf::Sampler::new);
+                self.perf_sample = sampler.sample();
+            }
             self.perf_last_at = 0.0;
         }
         self.sync_native_perf_hud();
@@ -2430,11 +2523,11 @@ impl App {
         if now - self.session_saved_at < 1.0 {
             return;
         }
+        self.session_saved_at = now;
         let snap = self.session_snapshot();
         if self.last_session.as_ref() == Some(&snap) {
             return;
         }
-        self.session_saved_at = now;
         let _ = snap.save(&self.session_file());
         self.last_session = Some(snap);
     }

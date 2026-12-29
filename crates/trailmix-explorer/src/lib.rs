@@ -453,16 +453,27 @@ impl Tab {
             }
             Select::Toggle(id) => {
                 if self.row_of(id).is_some() {
-                    if !self.selection.remove(&id) {
+                    if self.selection.remove(&id) {
+                        if self.focus == Some(id) {
+                            self.focus = self
+                                .view
+                                .iter()
+                                .map(|&i| self.entries[i].id)
+                                .find(|e| self.selection.contains(e));
+                        }
+                    } else {
                         self.selection.insert(id);
+                        self.anchor = Some(id);
+                        self.focus = Some(id);
                     }
-                    self.anchor = Some(id);
-                    self.focus = Some(id);
                 }
             }
             Select::RangeTo(id) => self.select_range_to(id),
             Select::All => {
                 self.selection = self.view.iter().map(|&i| self.entries[i].id).collect();
+                if self.focus.is_none_or(|f| self.row_of(f).is_none()) {
+                    self.focus = self.view.first().map(|&i| self.entries[i].id);
+                }
             }
             Select::Clear => self.selection.clear(),
             Select::Move { delta, extend } => {
@@ -997,6 +1008,12 @@ impl Explorer {
                 vec![t.request_listing()]
             }
         }
+    }
+
+    /// Remembers `path` to select once the currently loading listing finishes, without starting
+    /// a second listing.
+    pub fn queue_select(&mut self, path: PathBuf) {
+        self.active_mut().pending_rename = Some((path, false));
     }
 
     /// Feeds one chunk of a listing. Chunks from a superseded request, or for a closed tab, are

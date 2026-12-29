@@ -189,24 +189,27 @@ fn fold(s: &str) -> String {
 /// renamed). Flags invalid names, two items ending up with one name, and clashes with an item
 /// that stays.
 pub fn preview(names: &[String], others: &[String], r: &Rules) -> Vec<Preview> {
+    use std::collections::{HashMap, HashSet};
     let news: Vec<String> = names
         .iter()
         .enumerate()
         .map(|(i, n)| apply(n, i, r))
         .collect();
+    let mut new_counts: HashMap<String, usize> = HashMap::with_capacity(news.len());
+    for n in &news {
+        *new_counts.entry(fold(n)).or_insert(0) += 1;
+    }
+    let other_set: HashSet<String> = others.iter().map(|o| fold(o)).collect();
     let mut out = Vec::with_capacity(names.len());
-    for (i, (old, new)) in names.iter().zip(&news).enumerate() {
+    for (old, new) in names.iter().zip(&news) {
+        let folded = fold(new);
         let status = if old == new {
             Status::Unchanged
         } else if let Err(why) = ops::validate_name(new) {
             Status::Problem(why)
-        } else if news
-            .iter()
-            .enumerate()
-            .any(|(j, other)| j != i && fold(other) == fold(new))
-        {
+        } else if new_counts.get(&folded).copied().unwrap_or(0) > 1 {
             Status::Problem(format!("`{new}` would be used twice"))
-        } else if others.iter().any(|o| fold(o) == fold(new)) {
+        } else if other_set.contains(&folded) {
             Status::Problem(format!("`{new}` already exists"))
         } else {
             Status::Ok

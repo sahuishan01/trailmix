@@ -598,3 +598,50 @@ fn failed_restore_during_undo_keeps_newer_file_in_place() {
     assert!(!d.join(".trailmix-undo").exists());
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn self_paste_with_different_casing_never_trashes_source_and_symlink_rename_refuses_overwrite() {
+    let d = std::env::temp_dir().join(format!("trailmix-demo-ops-safe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let sub = d.join("Photos");
+    fs::create_dir_all(&sub).unwrap();
+
+    // On case-insensitive Windows/macOS, pasting `Photos/a.txt` into `photos` must NOT trigger
+    // a Replace conflict that trashes the source file itself.
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let src = sub.join("a.txt");
+        fs::write(&src, "important").unwrap();
+        let h = Harness::new(&d, &[Resolution::Replace]);
+        let lower_dir = d.join("photos");
+        h.run(|ctl| copy_into(std::slice::from_ref(&src), &lower_dir, ctl))
+            .unwrap();
+        assert_eq!(fs::read_to_string(&src).unwrap(), "important");
+        assert!(sub.join("a (2).txt").is_file());
+        assert_eq!(
+            *h.asked.borrow(),
+            0,
+            "self-paste must not prompt a conflict"
+        );
+        assert!(
+            h.trash.items.borrow().is_empty(),
+            "source must not be trashed"
+        );
+    }
+
+    // On Unix, renaming a symlink onto its own target must be refused rather than overwriting target.
+    #[cfg(unix)]
+    {
+        let target = sub.join("target.txt");
+        fs::write(&target, "keep-me").unwrap();
+        let link = sub.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(
+            rename(&link, "target.txt").is_err(),
+            "renaming symlink onto its target must be rejected"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep-me");
+    }
+
+    let _ = fs::remove_dir_all(&d);
+}

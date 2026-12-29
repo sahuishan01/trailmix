@@ -217,11 +217,13 @@ extern "C" fn rar_callback(
             }
             let chunk = if p2 > 0 { p2 as u64 } else { 0 };
             state.entry_written = state.entry_written.saturating_add(chunk);
-            if state.entry_written > state.entry_limit {
+            state.prog.bytes_done = state.prog.bytes_done.saturating_add(chunk);
+            if state.entry_written > state.entry_limit
+                || state.prog.bytes_done > state.prog.bytes_total
+            {
                 state.aborted_overrun = true;
                 return -1;
             }
-            state.prog.bytes_done = state.prog.bytes_done.saturating_add(chunk);
             if state.prog.bytes_done.saturating_sub(state.last_reported) >= REPORT_STEP
                 && state.last_tick.elapsed() >= PROGRESS_INTERVAL
             {
@@ -295,10 +297,27 @@ pub(crate) fn extract_rar(
                 return Err(OpError::Invalid(ENCRYPTED_MSG.into()));
             }
             if (header.flags & unrar_sys::RHDF_DIRECTORY) == 0 && header.redir_type == 0 {
-                total = total.saturating_add(entry_size(&header));
+                let sz = entry_size(&header);
+                if sz == u64::MAX {
+                    return Err(OpError::Invalid(
+                        "archive declares an unknown or invalid file size".into(),
+                    ));
+                }
+                total = total.checked_add(sz).ok_or_else(|| {
+                    OpError::Invalid("archive uncompressed size overflows".into())
+                })?;
             }
             listing.skip(rar_path)?;
         }
+    }
+
+    if let Some(parent) = dest.parent()
+        && let Some(sp) = trailmix_core::places::space_of(parent)
+        && total > sp.free
+    {
+        return Err(OpError::Invalid(
+            "archive requires more free space than available on this drive".into(),
+        ));
     }
 
     fs::create_dir(dest).map_err(|source| OpError::Io {
@@ -355,7 +374,13 @@ pub(crate) fn extract_rar(
             }
             state.prog.current = out.clone();
             state.entry_written = 0;
-            state.entry_limit = entry_size(&header);
+            let sz = entry_size(&header);
+            if sz == u64::MAX {
+                return Err(OpError::Invalid(
+                    "archive declares an unknown or invalid file size".into(),
+                ));
+            }
+            state.entry_limit = sz;
             let rc = process_file(archive.0, unrar_sys::RAR_EXTRACT, Some(&out))?;
             if state.aborted_cancel {
                 return Err(OpError::Cancelled);

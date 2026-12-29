@@ -2,7 +2,7 @@
 //! error as "this instance is gone".
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use wasmtime::{
     Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits,
     StoreLimitsBuilder,
@@ -21,10 +21,31 @@ const MAX_LOG_BYTES: usize = 2048;
 const MAX_STAT_PATH_BYTES: usize = 4096;
 pub const MAX_ACTIONS_PER_CALL: usize = 8;
 pub const MAX_STAT_CALLS_PER_CALL: u32 = 256;
-pub const MAX_STAT_ENTRIES_PER_CALL: usize = 10_000;
-pub const MAX_STAT_TIME_PER_CALL: std::time::Duration = std::time::Duration::from_millis(250);
+pub const MAX_STAT_ENTRIES_PER_CALL: usize = 25_000;
+pub const MAX_STAT_ENTRIES_PER_PATH: usize = 2_000;
+pub const MAX_STAT_TIME_PER_CALL: std::time::Duration = std::time::Duration::from_millis(500);
+pub const MAX_STAT_TIME_PER_PATH: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// Returns true when `path` is not a symlink and canonicalizes inside at least one allowed root.
+fn path_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    let Ok(canon) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    roots.iter().any(|r| canon.starts_with(r))
+}
 
 /// Returns the byte size of a file or directory (bounded walk, skipping symlinks).
+/// Returns `None` if unreadable, symlink, or if the per-path / per-call budget runs out
+/// (never returning a misleading partial sum).
 fn stat_size_bounded(
     path: &Path,
     entries_left: &mut usize,
@@ -47,14 +68,14 @@ fn stat_size_bounded(
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
         if *entries_left == 0 || std::time::Instant::now() >= deadline {
-            return Some(total);
+            return None;
         }
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in rd.flatten() {
             if *entries_left == 0 || std::time::Instant::now() >= deadline {
-                return Some(total);
+                return None;
             }
             *entries_left -= 1;
             let p = entry.path();
@@ -95,6 +116,7 @@ struct Ctx {
     stat_calls: u32,
     stat_entries: usize,
     stat_deadline: std::time::Instant,
+    allowed_roots: Vec<PathBuf>,
 }
 
 /// Maximum total declarative UI nodes a plugin may send in a single `OpenUi` action.
@@ -255,6 +277,7 @@ impl Running {
                 stat_calls: 0,
                 stat_entries: 0,
                 stat_deadline: std::time::Instant::now() + MAX_STAT_TIME_PER_CALL,
+                allowed_roots: Vec::new(),
             },
         );
         store.limiter(|c| &mut c.limits);
@@ -295,7 +318,7 @@ impl Running {
                         if len <= 0 || len as usize > MAX_STAT_PATH_BYTES {
                             return -1;
                         }
-                        let (mut left, deadline) = {
+                        let (call_left, call_deadline) = {
                             let ctx = caller.data_mut();
                             if ctx.stat_calls >= MAX_STAT_CALLS_PER_CALL
                                 || ctx.stat_entries >= MAX_STAT_ENTRIES_PER_CALL
@@ -321,10 +344,22 @@ impl Running {
                         let Ok(path_str) = std::str::from_utf8(bytes) else {
                             return -1;
                         };
-                        let out = stat_size_bounded(Path::new(path_str), &mut left, deadline)
+                        let target = Path::new(path_str);
+                        if !path_within_roots(target, &caller.data().allowed_roots) {
+                            return -1;
+                        }
+                        // Cap each individual path so one massive directory cannot starve the
+                        // rest of a column batch.
+                        let path_cap = call_left.min(MAX_STAT_ENTRIES_PER_PATH);
+                        let mut left = path_cap;
+                        let path_deadline =
+                            call_deadline.min(std::time::Instant::now() + MAX_STAT_TIME_PER_PATH);
+                        let out = stat_size_bounded(target, &mut left, path_deadline)
                             .map(|s| s.min(i64::MAX as u64) as i64)
                             .unwrap_or(-1);
-                        caller.data_mut().stat_entries = MAX_STAT_ENTRIES_PER_CALL - left;
+                        let used = path_cap - left;
+                        caller.data_mut().stat_entries =
+                            caller.data().stat_entries.saturating_add(used);
                         out
                     },
                 )
@@ -350,6 +385,9 @@ impl Running {
             .map_err(|_| "the plugin exports no `alloc(i32) -> i32`".to_string())?;
         let len = i32::try_from(bytes.len()).map_err(|_| "message too large".to_string())?;
         let ptr = alloc.call(&mut self.store, len).map_err(why)?;
+        if ptr < 0 {
+            return Err("the plugin's `alloc` failed".to_string());
+        }
         let start = ptr as u32 as usize;
         self.memory
             .write(&mut self.store, start, bytes)
@@ -357,19 +395,27 @@ impl Running {
         Ok((ptr, len))
     }
 
-    fn refuel(&mut self) -> Result<(), String> {
+    fn refuel(&mut self, roots: &[PathBuf]) -> Result<(), String> {
         let ctx = self.store.data_mut();
         ctx.stat_calls = 0;
         ctx.stat_entries = 0;
         ctx.stat_deadline = std::time::Instant::now() + MAX_STAT_TIME_PER_CALL;
+        ctx.allowed_roots = roots
+            .iter()
+            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .collect();
         self.store
             .set_fuel(FUEL_PER_CALL)
             .map_err(|e| e.to_string())
     }
 
     /// Runs `on_command` with a JSON request and returns the actions it asks for.
-    pub fn command(&mut self, request: &str) -> Result<(Vec<Action>, Vec<String>), String> {
-        self.refuel()?;
+    pub fn command(
+        &mut self,
+        request: &str,
+        allowed_roots: &[PathBuf],
+    ) -> Result<(Vec<Action>, Vec<String>), String> {
+        self.refuel(allowed_roots)?;
         let (ptr, len) = self.put(request.as_bytes())?;
         let f = self
             .instance
@@ -391,8 +437,13 @@ impl Running {
 
     /// Runs `on_columns` with a JSON request `{"column","paths":[…]}` and returns one text per
     /// path, in order. Each is cut to `MAX_CELL_CHARS`; a short or long reply is made to fit.
-    pub fn columns(&mut self, request: &str, count: usize) -> Result<Vec<String>, String> {
-        self.refuel()?;
+    pub fn columns(
+        &mut self,
+        request: &str,
+        count: usize,
+        allowed_roots: &[PathBuf],
+    ) -> Result<Vec<String>, String> {
+        self.refuel(allowed_roots)?;
         let (ptr, len) = self.put(request.as_bytes())?;
         let f = self
             .instance
@@ -435,7 +486,7 @@ impl Running {
         else {
             return Ok(());
         };
-        self.refuel()?;
+        self.refuel(&[])?;
         let (ptr, len) = self.put(json.as_bytes())?;
         f.call(&mut self.store, (ptr, len)).map_err(why)
     }

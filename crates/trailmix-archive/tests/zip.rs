@@ -368,3 +368,46 @@ fn parallel_extraction_preserves_many_files_and_monotonic_progress() {
         assert_eq!(got, data, "mismatch for {rel}");
     }
 }
+
+#[test]
+fn bounded_extraction_blocks_bombs_entry_limits_and_unnormalized_dots() {
+    let d = scratch("bounded");
+    let big = d.join("big.zip");
+    // 1 MiB of zeros compresses to ~1 KiB; must be rejected when max_bytes is 64 KiB.
+    let payload = vec![0u8; 1024 * 1024];
+    hostile_zip(&big, &[("huge.bin", &payload, None)]);
+    let err = extract_zip_bounded(
+        &big,
+        &d.join("out-big"),
+        64 * 1024,
+        10,
+        &no_cancel(),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(matches!(err, OpError::Invalid(_)), "{err:?}");
+    assert!(!d.join("out-big").exists());
+
+    // Entry with `a/../b.txt` must be skipped as unsafe instead of failing extraction.
+    let tricky = d.join("tricky.zip");
+    hostile_zip(
+        &tricky,
+        &[("a/../b.txt", b"sneaky", None), ("ok.txt", b"good", None)],
+    );
+    let rep = extract(&tricky, &d.join("out-tricky"), &no_cancel(), &mut |_| {}).unwrap();
+    assert_eq!(rep.skipped_unsafe, 1);
+    assert_eq!(rep.files, 1);
+    assert_eq!(
+        fs::read_to_string(d.join("out-tricky/ok.txt")).unwrap(),
+        "good"
+    );
+
+    // Duplicate/case-colliding entries must not abort extraction.
+    let dup = d.join("dup.zip");
+    hostile_zip(
+        &dup,
+        &[("Readme.md", b"one", None), ("readme.md", b"two", None)],
+    );
+    let rep = extract(&dup, &d.join("out-dup"), &no_cancel(), &mut |_| {}).unwrap();
+    assert!(rep.files >= 1);
+}

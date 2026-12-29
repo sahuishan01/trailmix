@@ -99,7 +99,23 @@ pub fn plan(typed: &str, platform: Platform, runtime_dir: Option<&str>) -> Plan 
             {
                 return Plan::Unsupported(format!("“{t}” is not a valid server address"));
             }
-            let mut name = format!("sftp:host={host}");
+            let (host_only, port) = if let Some(rest) = host.strip_prefix('[') {
+                if let Some((addr, after)) = rest.split_once("]:") {
+                    (format!("[{addr}]"), Some(after))
+                } else {
+                    (host.to_string(), None)
+                }
+            } else if let Some((h, p)) = host.split_once(':') {
+                (h.to_string(), Some(p))
+            } else {
+                (host.to_string(), None)
+            };
+            let mut name = format!("sftp:host={host_only}");
+            if let Some(p) = port
+                && !p.is_empty()
+            {
+                name.push_str(&format!(",port={p}"));
+            }
             if let Some(u) = user {
                 name.push_str(&format!(",user={u}"));
             }
@@ -204,6 +220,17 @@ mod tests {
         assert_eq!(
             plan("sftp://alice@[::1]:2222/share", Platform::Windows, None),
             Plan::Go(PathBuf::from(r"\\sshfs.r\alice@[::1]!2222\share"))
+        );
+        assert_eq!(
+            plan(
+                "sftp://me@box:2222/home/me",
+                Platform::Other,
+                Some("/run/user/1000")
+            ),
+            Plan::Mount {
+                url: "sftp://me@box:2222".into(),
+                path: PathBuf::from("/run/user/1000/gvfs/sftp:host=box,port=2222,user=me/home/me"),
+            }
         );
         assert!(matches!(
             plan("sftp://bad,user@box/share", Platform::Other, None),

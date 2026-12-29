@@ -17,9 +17,9 @@ pub fn parse_vk(key: &str) -> Option<u32> {
     }
     if let Some(rest) = lower.strip_prefix('f')
         && let Ok(n) = rest.parse::<u32>()
-        && (1..=12).contains(&n)
+        && (1..=24).contains(&n)
     {
-        return Some(0x6F + n); // VK_F1 = 0x70
+        return Some(0x6F + n); // VK_F1 = 0x70 .. VK_F24 = 0x87
     }
     match lower.as_str() {
         "space" => Some(0x20),
@@ -33,6 +33,24 @@ pub fn parse_vk(key: &str) -> Option<u32> {
         "end" => Some(0x23),
         "pageup" => Some(0x21),
         "pagedown" => Some(0x22),
+        "left" => Some(0x25),
+        "up" => Some(0x26),
+        "right" => Some(0x27),
+        "down" => Some(0x28),
+        "contextmenu" => Some(0x5D),
+        "printscreen" => Some(0x2C),
+        "pause" => Some(0x13),
+        "-" => Some(0xBD),
+        "=" => Some(0xBB),
+        "[" => Some(0xDB),
+        "]" => Some(0xDD),
+        "\\" => Some(0xDC),
+        ";" => Some(0xBA),
+        "'" => Some(0xDE),
+        "," => Some(0xBC),
+        "." => Some(0xBE),
+        "/" => Some(0xBF),
+        "`" => Some(0xC0),
         _ => None,
     }
 }
@@ -113,7 +131,7 @@ mod imp {
                     }
                     let tid = GetCurrentThreadId();
                     let _ = ready_tx.send(Ok(tid));
-                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                         if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
                             on_press();
                         }
@@ -168,8 +186,15 @@ mod tests {
         assert_eq!(parse_vk("5"), Some(b'5' as u32));
         assert_eq!(parse_vk("f1"), Some(0x70));
         assert_eq!(parse_vk("f12"), Some(0x7B));
+        assert_eq!(parse_vk("f13"), Some(0x7C));
+        assert_eq!(parse_vk("f24"), Some(0x87));
+        assert_eq!(parse_vk("f25"), None);
         assert_eq!(parse_vk("space"), Some(0x20));
-        assert_eq!(parse_vk("f13"), None);
+        assert_eq!(parse_vk("left"), Some(0x25));
+        assert_eq!(parse_vk("down"), Some(0x28));
+        assert_eq!(parse_vk("contextmenu"), Some(0x5D));
+        assert_eq!(parse_vk(","), Some(0xBC));
+        assert_eq!(parse_vk(";"), Some(0xBA));
         assert_eq!(parse_vk(""), None);
     }
 }

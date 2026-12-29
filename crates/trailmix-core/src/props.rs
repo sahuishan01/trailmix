@@ -35,10 +35,25 @@ pub struct Details {
 pub const BREAKDOWN_LIMIT: usize = 8;
 
 fn top_slots(slots: &[(String, u64, bool)]) -> Vec<(String, u64, bool)> {
-    let mut v = slots.to_vec();
-    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    v.truncate(BREAKDOWN_LIMIT);
-    v
+    // Track only the top `BREAKDOWN_LIMIT` indices in a single O(N) scan — avoids cloning and
+    // full-sorting up to 100k Strings every 60 ms.
+    let cmp_idx = |&a: &usize, &b: &usize| {
+        slots[b]
+            .1
+            .cmp(&slots[a].1)
+            .then_with(|| slots[a].0.cmp(&slots[b].0))
+    };
+    let mut best: Vec<usize> = Vec::with_capacity(BREAKDOWN_LIMIT + 1);
+    for i in 0..slots.len() {
+        if best.len() < BREAKDOWN_LIMIT {
+            best.push(i);
+            best.sort_by(cmp_idx);
+        } else if cmp_idx(&i, best.last().unwrap()) == std::cmp::Ordering::Less {
+            best[BREAKDOWN_LIMIT - 1] = i;
+            best.sort_by(cmp_idx);
+        }
+    }
+    best.into_iter().map(|i| slots[i].clone()).collect()
 }
 
 fn kind_of(path: &std::path::Path, meta: &fs::Metadata) -> String {
@@ -92,12 +107,10 @@ pub fn describe(paths: &[PathBuf], cancel: &AtomicBool, emit: &mut dyn FnMut(&De
         _ => false,
     };
     let mut slots: Vec<(String, u64, bool)> = Vec::new();
-    let mut stack: Vec<(PathBuf, Option<usize>)> =
-        paths.iter().map(|p| (p.clone(), None)).collect();
+    let mut stack: Vec<(PathBuf, Option<usize>, bool)> =
+        paths.iter().map(|p| (p.clone(), None, true)).collect();
     let mut last = Instant::now();
-    // Everything visited, the selected items themselves included: `items` is what is inside them.
-    let mut visited: u64 = 0;
-    while let Some((p, slot)) = stack.pop() {
+    while let Some((p, slot, is_root)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
@@ -105,8 +118,9 @@ pub fn describe(paths: &[PathBuf], cancel: &AtomicBool, emit: &mut dyn FnMut(&De
             d.unreadable += 1;
             continue;
         };
-        visited += 1;
-        d.items = visited.saturating_sub(paths.len() as u64);
+        if !is_root {
+            d.items += 1;
+        }
         if m.is_dir() {
             match fs::read_dir(&p) {
                 Ok(rd) => {
@@ -119,7 +133,7 @@ pub fn describe(paths: &[PathBuf], cancel: &AtomicBool, emit: &mut dyn FnMut(&De
                         } else {
                             slot
                         };
-                        stack.push((e.path(), child_slot));
+                        stack.push((e.path(), child_slot, false));
                     }
                 }
                 Err(_) => d.unreadable += 1,
@@ -268,5 +282,17 @@ mod tests {
             cancel.store(true, Ordering::Relaxed);
         });
         assert!(seen.iter().all(|x| !x.done));
+    }
+
+    #[test]
+    fn missing_root_does_not_undercount_other_roots_items() {
+        let d = scratch("missing-root");
+        fs::write(d.join("one.txt"), "a").unwrap();
+        fs::write(d.join("two.txt"), "bb").unwrap();
+        let (_, last) = run(&[PathBuf::from("/definitely/not/here"), d]);
+        assert_eq!(last.unreadable, 1);
+        assert_eq!(last.items, 2);
+        assert_eq!(last.size, 3);
+        assert!(last.done);
     }
 }

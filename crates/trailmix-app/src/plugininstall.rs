@@ -14,8 +14,18 @@ use trailmix_plugin::Manifest;
 
 /// Larger packages are refused: plugins are tiny.
 const MAX_PACKAGE_BYTES: u64 = 24 * 1024 * 1024;
+const MAX_STAGED_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_STAGED_ENTRIES: usize = 256;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_WASM_BYTES: u64 = 16 * 1024 * 1024;
+
+static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn is_plugin_archive(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("tmplugin") || e.eq_ignore_ascii_case("zip"))
+}
 
 /// A package that was unpacked and passed the checks, waiting for the user's answer.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +45,9 @@ pub struct Staged {
 
 /// Unpacks `package` into `staging` and checks it. Nothing of it is executed.
 pub fn stage(package: &Path, staging: &Path, existing: &Path) -> Result<Staged, String> {
+    if !is_plugin_archive(package) {
+        return Err("plugin packages must be .tmplugin or .zip files".into());
+    }
     let meta = std::fs::metadata(package).map_err(|e| format!("cannot read the file: {e}"))?;
     if meta.len() > MAX_PACKAGE_BYTES {
         return Err("that file is too large to be a plugin".into());
@@ -47,8 +60,15 @@ pub fn stage(package: &Path, staging: &Path, existing: &Path) -> Result<Staged, 
         let _ = std::fs::remove_dir_all(staging);
         e
     };
-    trailmix_archive::extract(package, staging, &AtomicBool::new(false), &mut |_| {})
-        .map_err(|e| fail(format!("not a plugin package: {e}")))?;
+    trailmix_archive::extract_zip_bounded(
+        package,
+        staging,
+        MAX_STAGED_BYTES,
+        MAX_STAGED_ENTRIES,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .map_err(|e| fail(format!("not a plugin package: {e}")))?;
     let root = find_root(staging).ok_or_else(|| fail("no plugin.toml inside".to_string()))?;
     let manifest_file = root.join("plugin.toml");
     let len = std::fs::metadata(&manifest_file)
@@ -147,6 +167,23 @@ impl App {
             .unwrap_or_else(|| std::env::temp_dir().join("trailmix-plugin-staging"))
     }
 
+    fn next_staging_dir(&self) -> PathBuf {
+        let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.staging_dir().join(format!("s-{seq}"))
+    }
+
+    fn cleanup_staged_dir(&self, staged: &Staged) {
+        let base = self.staging_dir();
+        if let Some(parent) = staged.root.parent()
+            && parent.starts_with(&base)
+            && parent != base
+        {
+            let _ = std::fs::remove_dir_all(parent);
+        } else {
+            let _ = std::fs::remove_dir_all(&staged.root);
+        }
+    }
+
     /// Reads the URL from Settings → Plugins and starts downloading/staging it from GitHub.
     pub fn install_plugin_from_settings_url(&mut self) {
         let url = self
@@ -170,14 +207,15 @@ impl App {
             .parent()
             .map(|p| p.join("cache").join("plugin-download"))
             .unwrap_or_else(|| std::env::temp_dir().join("trailmix-plugin-download"));
-        let (staging, plugins) = (self.staging_dir(), self.plugins_dir());
+        let (staging, plugins) = (self.next_staging_dir(), self.plugins_dir());
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         self.info = Some("Downloading plugin from GitHub…".into());
         let spawned = rune::task::spawn("trailmix-plugin-gh", move || {
             let result = trailmix_update::download_github_plugin(&input, &dl_dir).and_then(|pkg| {
-                let mut staged = stage(&pkg, &staging, &plugins)?;
-                staged.source = Some(input.clone());
+                let staged_res = stage(&pkg, &staging, &plugins);
                 let _ = std::fs::remove_file(&pkg);
+                let mut staged = staged_res?;
+                staged.source = Some(input.clone());
                 Ok(staged)
             });
             let _ = tx.send(Msg::PluginStaged(result));
@@ -213,32 +251,38 @@ impl App {
         }
     }
 
-    /// Re-downloads the latest release for a GitHub-installed plugin and stages it for review.
-    /// Checks for updates for GitHub-installed plugins by downloading the latest release for review.
+    /// Checks for updates for all GitHub-installed plugins sequentially, staging each newer
+    /// release for user review.
     pub fn check_plugin_updates(&mut self) {
         let installed: std::collections::HashSet<String> = self
             .plugins
             .as_ref()
             .map(|h| h.info().into_iter().map(|p| p.id).collect())
             .unwrap_or_default();
-        let next = self
+        let mut list: Vec<(String, String)> = self
             .settings
             .plugin_sources
             .iter()
-            .find(|(id, _)| installed.contains(*id))
-            .map(|(id, src)| (id.clone(), src.clone()));
-        match next {
-            Some((id, src)) => {
-                self.info = Some(format!("Checking updates for {id}…"));
-                self.begin_github_plugin_install(src);
-            }
-            None => {
-                self.notice = Some(
-                    "No GitHub-installed plugins to check. Enter owner/repo below to install or update."
-                        .into(),
-                );
-            }
+            .filter(|(id, _)| installed.contains(*id))
+            .map(|(id, src)| (id.clone(), src.clone()))
+            .collect();
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        self.pending_plugin_updates = list.into();
+        if !self.advance_plugin_update_check() {
+            self.notice = Some(
+                "No GitHub-installed plugins to check. Enter owner/repo below to install or update."
+                    .into(),
+            );
         }
+    }
+
+    fn advance_plugin_update_check(&mut self) -> bool {
+        let Some((id, src)) = self.pending_plugin_updates.pop_front() else {
+            return false;
+        };
+        self.info = Some(format!("Checking updates for {id}…"));
+        self.begin_github_plugin_install(src);
+        true
     }
 
     /// Command: installs the selected `.tmplugin` / `.zip` file.
@@ -248,11 +292,12 @@ impl App {
             self.notice = Some("Select a plugin file (.tmplugin or .zip) first".into());
             return;
         };
-        if !file.is_file() {
+        if !file.is_file() || !is_plugin_archive(file) {
             self.notice = Some("Select a plugin file (.tmplugin or .zip) first".into());
             return;
         }
-        let (package, staging, plugins) = (file.clone(), self.staging_dir(), self.plugins_dir());
+        let (package, staging, plugins) =
+            (file.clone(), self.next_staging_dir(), self.plugins_dir());
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let spawned = rune::task::spawn("trailmix-plugin-stage", move || {
             let result = stage(&package, &staging, &plugins);
@@ -276,13 +321,18 @@ impl App {
                         .and_then(|h| h.info().into_iter().find(|p| p.id == s.id))
                         .is_some_and(|p| p.version == s.version);
                 if same_version {
-                    let _ = std::fs::remove_dir_all(&s.root);
-                    self.info = Some(format!("{} {} is already up to date", s.name, s.version));
-                } else {
-                    self.plugin_install = Some(s);
+                    self.cleanup_staged_dir(&s);
+                    if !self.advance_plugin_update_check() {
+                        self.info = Some(format!("{} {} is already up to date", s.name, s.version));
+                    }
+                } else if let Some(prev) = self.plugin_install.replace(s) {
+                    self.cleanup_staged_dir(&prev);
                 }
             }
-            Err(e) => self.notice = Some(format!("Plugin not installed: {e}")),
+            Err(e) => {
+                self.notice = Some(format!("Plugin not installed: {e}"));
+                let _ = self.advance_plugin_update_check();
+            }
         }
     }
 
@@ -292,6 +342,7 @@ impl App {
         };
         match install(&staged, &self.plugins_dir()) {
             Ok(()) => {
+                self.cleanup_staged_dir(&staged);
                 if let Some(src) = staged.source {
                     self.settings.plugin_sources.insert(staged.id.clone(), src);
                     self.save_settings();
@@ -299,6 +350,7 @@ impl App {
                 let dir = self.plugins_dir();
                 self.start_plugins(&dir);
                 self.info = Some(format!("Installed {} {}", staged.name, staged.version));
+                let _ = self.advance_plugin_update_check();
             }
             Err(e) => self.notice = Some(e),
         }
@@ -306,9 +358,9 @@ impl App {
 
     pub fn cancel_plugin_install(&mut self) {
         if let Some(s) = self.plugin_install.take() {
-            let _ = std::fs::remove_dir_all(self.staging_dir());
-            let _ = s;
+            self.cleanup_staged_dir(&s);
         }
+        let _ = self.advance_plugin_update_check();
     }
 
     /// Packs an installed plugin into a `.tmplugin` file in the open folder, to share.
@@ -513,5 +565,26 @@ mod tests {
         // A built-in name is refused by the manifest rules.
         let pkg = make_package(&r, "file", true);
         assert!(stage(&pkg, &r.join("stage"), &r.join("plugins")).is_err());
+    }
+
+    #[test]
+    fn stage_refuses_rar_and_oversized_entry_count_packages() {
+        let r = scratch("limits");
+        let rar = r.join("bad.rar");
+        std::fs::write(&rar, "Rar!").unwrap();
+        let err = stage(&rar, &r.join("s-rar"), &r.join("plugins")).unwrap_err();
+        assert!(err.contains(".tmplugin"), "{err}");
+
+        // More than MAX_STAGED_ENTRIES files in a valid zip must be rejected before extraction.
+        let many_dir = r.join("many");
+        std::fs::create_dir_all(&many_dir).unwrap();
+        for i in 0..270 {
+            std::fs::write(many_dir.join(format!("f{i}.txt")), "x").unwrap();
+        }
+        let many_pkg = r.join("many.tmplugin");
+        trailmix_archive::compress(&[many_dir], &many_pkg, &AtomicBool::new(false), &mut |_| {})
+            .unwrap();
+        let err = stage(&many_pkg, &r.join("s-many"), &r.join("plugins")).unwrap_err();
+        assert!(err.contains("too many entries"), "{err}");
     }
 }

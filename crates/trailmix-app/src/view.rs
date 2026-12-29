@@ -343,9 +343,177 @@ fn pane_chips(s: &App, vertical: bool) -> El {
     wrap
 }
 
-fn tab_bar_vertical(s: &App, insets: rune::ChromeInsets, width: f32, right: bool) -> El {
+fn tab_close_button(
+    k: &trailmix_theme::Tokens,
+    key: String,
+    label: &'static str,
+    on_press: impl Fn(&mut App) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .size(16.0, 16.0)
+        .radius(4.0)
+        .center()
+        .hover_fill(c(&k.row_hover))
+        .cursor(Cursor::Pointer)
+        .on_press(on_press)
+        .child(text("×").color(c(&k.text_muted)))
+}
+
+/// Builds the folder, Disk Analyzer, and plugin UI tab items shared by horizontal and vertical bars.
+fn main_tab_items(s: &App, vertical: bool, row_h: f32) -> Vec<El> {
     let k = &s.theme.tokens;
     let ex = &s.explorer;
+    let mut items = Vec::new();
+    let style_tab = |base: El, active: bool| -> El {
+        let active_bg = if vertical {
+            c(&k.bg_secondary)
+        } else {
+            crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
+        };
+        let styled = base
+            .fill(if active {
+                active_bg
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if vertical {
+                c(&k.row_hover)
+            } else if active {
+                active_bg
+            } else {
+                c(&k.row_hover)
+            })
+            .cursor(Cursor::Pointer);
+        if vertical {
+            styled.w_full().h(row_h).radius(6.0)
+        } else {
+            styled.h(32.0).corners([6.0, 6.0, 0.0, 0.0]).focusable(true)
+        }
+    };
+    let label_color = |active: bool| {
+        if active {
+            c(&k.text_primary)
+        } else {
+            c(&k.text_secondary)
+        }
+    };
+
+    for (i, t) in ex.tabs().iter().enumerate() {
+        let active = i == ex.active_index() && s.active_pane == crate::app::ActivePane::Files;
+        if ex.partner_index() == Some(i) {
+            continue; // shown as the second pane instead
+        }
+        let title = if ex.is_pinned(t.id) {
+            format!("◆ {}", pane_title(t))
+        } else {
+            pane_title(t)
+        };
+        let id = t.id;
+        let mut tab = style_tab(
+            el().key(format!("tab-{}", id.0))
+                .role("tab")
+                .label(title.clone()),
+            active,
+        )
+        .on_press(move |s: &mut App| {
+            s.show_pane(crate::app::ActivePane::Files);
+            s.activate_tab(id);
+        });
+        if vertical {
+            tab = tab
+                .px(10.0)
+                .items_center()
+                .child(text(title).color(label_color(active)).truncate());
+        } else {
+            tab = tab
+                .px(14.0)
+                .center()
+                .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| {
+                    s.drag_tab(id, d.phase, d.dx, d.window_point())
+                })
+                .child(text(title).color(label_color(active)));
+        }
+        items.push(tab);
+    }
+
+    for da in &s.disk_analyzers {
+        let tab_id = da.id;
+        let active = s.active_pane == crate::app::ActivePane::DiskAnalyzer(tab_id);
+        let folder = da
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| da.root.display().to_string());
+        let title = format!("DA: {folder}");
+        let mut lbl = text(title.clone()).color(label_color(active));
+        if vertical {
+            lbl = lbl.truncate().grow(1.0);
+        }
+        let tab = style_tab(
+            row()
+                .key(format!("pane-disk-analyzer-{tab_id}"))
+                .role("tab")
+                .label(title)
+                .gap(6.0)
+                .items_center(),
+            active,
+        )
+        .pl(if vertical { 10.0 } else { 12.0 })
+        .pr(if vertical { 10.0 } else { 6.0 })
+        .on_press(move |s: &mut App| {
+            s.show_pane(crate::app::ActivePane::DiskAnalyzer(tab_id));
+        })
+        .child(lbl)
+        .child(tab_close_button(
+            k,
+            format!("pane-disk-analyzer-close-{tab_id}"),
+            "Close Disk Analyzer",
+            move |s| s.close_disk_analyzer(tab_id),
+        ));
+        items.push(tab);
+    }
+
+    if s.plugin_ui.open {
+        let active = s.active_pane == crate::app::ActivePane::PluginUi;
+        let title = if s.plugin_ui.title.is_empty() {
+            "Plugin".to_string()
+        } else {
+            s.plugin_ui.title.clone()
+        };
+        let mut lbl = text(title.clone()).color(label_color(active));
+        if vertical {
+            lbl = lbl.truncate().grow(1.0);
+        }
+        let tab = style_tab(
+            row()
+                .key("pane-plugin-ui")
+                .role("tab")
+                .label(title)
+                .gap(6.0)
+                .items_center(),
+            active,
+        )
+        .pl(if vertical { 10.0 } else { 12.0 })
+        .pr(if vertical { 10.0 } else { 6.0 })
+        .on_press(|s: &mut App| s.show_pane(crate::app::ActivePane::PluginUi))
+        .child(lbl)
+        .child(tab_close_button(
+            k,
+            "pane-plugin-ui-close".into(),
+            "Close plugin pane",
+            |s| s.close_plugin_ui(),
+        ));
+        items.push(tab);
+    }
+
+    items
+}
+
+fn tab_bar_vertical(s: &App, insets: rune::ChromeInsets, width: f32, right: bool) -> El {
+    let k = &s.theme.tokens;
     let row_h = (tab_bar_height(&s.settings.tab_bar_size) - 6.0).max(24.0);
     let mut tabs = col()
         .key("tab-strip")
@@ -379,167 +547,20 @@ fn tab_bar_vertical(s: &App, insets: rune::ChromeInsets, width: f32, right: bool
                             .truncate()
                             .grow(1.0),
                     )
-                    .child(
-                        el().key(format!("web-tab-close-{}", tab.id))
-                            .role("button")
-                            .label("Close tab")
-                            .size(16.0, 16.0)
-                            .radius(4.0)
-                            .center()
-                            .hover_fill(c(&k.row_hover))
-                            .on_press(move |s: &mut App| s.close_web_tab(i))
-                            .child(text("×").color(c(&k.text_muted))),
-                    ),
+                    .child(tab_close_button(
+                        k,
+                        format!("web-tab-close-{}", tab.id),
+                        "Close tab",
+                        move |s| s.close_web_tab(i),
+                    )),
             );
         }
         tabs = tabs.child(button(k, "web-new-tab", "+", true, |s| {
             s.open_web_tab("https://duckduckgo.com");
         }));
     } else {
-        for (i, t) in ex.tabs().iter().enumerate() {
-            let active = i == ex.active_index() && s.active_pane == crate::app::ActivePane::Files;
-            if ex.partner_index() == Some(i) {
-                continue;
-            }
-            let title = if ex.is_pinned(t.id) {
-                format!("◆ {}", pane_title(t))
-            } else {
-                pane_title(t)
-            };
-            let id = t.id;
-            tabs = tabs.child(
-                el().key(format!("tab-{}", id.0))
-                    .role("tab")
-                    .label(title.clone())
-                    .w_full()
-                    .h(row_h)
-                    .px(10.0)
-                    .radius(6.0)
-                    .items_center()
-                    .fill(if active {
-                        c(&k.bg_secondary)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover_fill(c(&k.row_hover))
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| {
-                        s.show_pane(crate::app::ActivePane::Files);
-                        s.activate_tab(id);
-                    })
-                    .child(
-                        text(title)
-                            .color(if active {
-                                c(&k.text_primary)
-                            } else {
-                                c(&k.text_secondary)
-                            })
-                            .truncate(),
-                    ),
-            );
-        }
-        for da in &s.disk_analyzers {
-            let tab_id = da.id;
-            let active = s.active_pane == crate::app::ActivePane::DiskAnalyzer(tab_id);
-            let folder = da
-                .root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| da.root.display().to_string());
-            let title = format!("DA: {folder}");
-            tabs = tabs.child(
-                row()
-                    .key(format!("pane-disk-analyzer-{tab_id}"))
-                    .role("tab")
-                    .label(title.clone())
-                    .w_full()
-                    .h(row_h)
-                    .px(10.0)
-                    .gap(6.0)
-                    .radius(6.0)
-                    .items_center()
-                    .fill(if active {
-                        c(&k.bg_secondary)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover_fill(c(&k.row_hover))
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| {
-                        s.show_pane(crate::app::ActivePane::DiskAnalyzer(tab_id));
-                    })
-                    .child(
-                        text(title)
-                            .color(if active {
-                                c(&k.text_primary)
-                            } else {
-                                c(&k.text_secondary)
-                            })
-                            .truncate()
-                            .grow(1.0),
-                    )
-                    .child(
-                        el().key(format!("pane-disk-analyzer-close-{tab_id}"))
-                            .role("button")
-                            .label("Close Disk Analyzer")
-                            .size(16.0, 16.0)
-                            .radius(4.0)
-                            .center()
-                            .hover_fill(c(&k.row_hover))
-                            .on_press(move |s: &mut App| s.close_disk_analyzer(tab_id))
-                            .child(text("×").color(c(&k.text_muted))),
-                    ),
-            );
-        }
-        if s.plugin_ui.open {
-            let active = s.active_pane == crate::app::ActivePane::PluginUi;
-            let title = if s.plugin_ui.title.is_empty() {
-                "Plugin".to_string()
-            } else {
-                s.plugin_ui.title.clone()
-            };
-            tabs = tabs.child(
-                row()
-                    .key("pane-plugin-ui")
-                    .role("tab")
-                    .label(title.clone())
-                    .w_full()
-                    .h(row_h)
-                    .px(10.0)
-                    .gap(6.0)
-                    .radius(6.0)
-                    .items_center()
-                    .fill(if active {
-                        c(&k.bg_secondary)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover_fill(c(&k.row_hover))
-                    .cursor(Cursor::Pointer)
-                    .on_press(|s: &mut App| s.show_pane(crate::app::ActivePane::PluginUi))
-                    .child(
-                        text(title)
-                            .color(if active {
-                                c(&k.text_primary)
-                            } else {
-                                c(&k.text_secondary)
-                            })
-                            .truncate()
-                            .grow(1.0),
-                    )
-                    .child(
-                        el().key("pane-plugin-ui-close")
-                            .role("button")
-                            .label("Close plugin pane")
-                            .size(16.0, 16.0)
-                            .radius(4.0)
-                            .center()
-                            .hover_fill(c(&k.row_hover))
-                            .on_press(|s: &mut App| s.close_plugin_ui())
-                            .child(text("×").color(c(&k.text_muted))),
-                    ),
-            );
+        for item in main_tab_items(s, true, row_h) {
+            tabs = tabs.child(item);
         }
         tabs = tabs.child(button(k, "new-tab", "+", true, |s| {
             s.show_pane(crate::app::ActivePane::Files);
@@ -661,18 +682,12 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets, bottom: bool) -> El {
                             })
                             .child(text("💤").color(c(&k.text_muted)))
                     }))
-                    .child(
-                        el().key(format!("web-tab-close-{}", tab.id))
-                            .role("button")
-                            .label("Close tab")
-                            .size(16.0, 16.0)
-                            .radius(4.0)
-                            .center()
-                            .hover_fill(c(&k.row_hover))
-                            .cursor(Cursor::Pointer)
-                            .on_press(move |s: &mut App| s.close_web_tab(i))
-                            .child(text("×").color(c(&k.text_muted))),
-                    ),
+                    .child(tab_close_button(
+                        k,
+                        format!("web-tab-close-{}", tab.id),
+                        "Close tab",
+                        move |s| s.close_web_tab(i),
+                    )),
             );
         }
         strip = strip.child(mid(button(k, "web-new-tab", "+", true, |s| {
@@ -709,154 +724,8 @@ fn tab_bar(s: &App, insets: rune::ChromeInsets, bottom: bool) -> El {
             tx.scroll_to_x("tab-strip", (at - e.dy).clamp(0.0, max));
             true
         });
-    for (i, t) in ex.tabs().iter().enumerate() {
-        let active = i == ex.active_index() && s.active_pane == crate::app::ActivePane::Files;
-        if ex.partner_index() == Some(i) {
-            continue; // shown as the second pane instead
-        }
-        let pinned = ex.is_pinned(t.id);
-        let title = if pinned {
-            format!("◆ {}", pane_title(t))
-        } else {
-            pane_title(t)
-        };
-        let id = t.id;
-        strip = strip.child(
-            el().key(format!("tab-{}", id.0))
-                .role("tab")
-                .label(title.clone())
-                .px(14.0)
-                .h(32.0)
-                .corners([6.0, 6.0, 0.0, 0.0])
-                .center()
-                .fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
-                } else {
-                    c(&k.row_hover)
-                })
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut App| {
-                    s.show_pane(crate::app::ActivePane::Files);
-                    s.activate_tab(id);
-                })
-                .on_drag(move |s: &mut App, d: &mut rune::Drag, _: &mut Tx| {
-                    s.drag_tab(id, d.phase, d.dx, d.window_point())
-                })
-                .child(text(title).color(if active {
-                    c(&k.text_primary)
-                } else {
-                    c(&k.text_secondary)
-                })),
-        );
-    }
-    for da in &s.disk_analyzers {
-        let tab_id = da.id;
-        let active = s.active_pane == crate::app::ActivePane::DiskAnalyzer(tab_id);
-        let folder = da
-            .root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| da.root.display().to_string());
-        let title = format!("DA: {folder}");
-        strip = strip.child(
-            row()
-                .key(format!("pane-disk-analyzer-{tab_id}"))
-                .role("tab")
-                .label(title.clone())
-                .pl(12.0)
-                .pr(6.0)
-                .h(32.0)
-                .gap(6.0)
-                .corners([6.0, 6.0, 0.0, 0.0])
-                .items_center()
-                .fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
-                } else {
-                    c(&k.row_hover)
-                })
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut App| {
-                    s.show_pane(crate::app::ActivePane::DiskAnalyzer(tab_id));
-                })
-                .child(text(title).color(if active {
-                    c(&k.text_primary)
-                } else {
-                    c(&k.text_secondary)
-                }))
-                .child(
-                    el().key(format!("pane-disk-analyzer-close-{tab_id}"))
-                        .role("button")
-                        .label("Close Disk Analyzer")
-                        .size(16.0, 16.0)
-                        .radius(4.0)
-                        .center()
-                        .hover_fill(c(&k.row_hover))
-                        .on_press(move |s: &mut App| s.close_disk_analyzer(tab_id))
-                        .child(text("×").color(c(&k.text_muted))),
-                ),
-        );
-    }
-    if s.plugin_ui.open {
-        let active = s.active_pane == crate::app::ActivePane::PluginUi;
-        let title = if s.plugin_ui.title.is_empty() {
-            "Plugin".to_string()
-        } else {
-            s.plugin_ui.title.clone()
-        };
-        strip = strip.child(
-            row()
-                .key("pane-plugin-ui")
-                .role("tab")
-                .label(title.clone())
-                .pl(12.0)
-                .pr(6.0)
-                .h(32.0)
-                .gap(6.0)
-                .corners([6.0, 6.0, 0.0, 0.0])
-                .items_center()
-                .fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover_fill(if active {
-                    crate::glass::fill(s, &k.bg_secondary, Surface::Chrome)
-                } else {
-                    c(&k.row_hover)
-                })
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut App| s.show_pane(crate::app::ActivePane::PluginUi))
-                .child(text(title).color(if active {
-                    c(&k.text_primary)
-                } else {
-                    c(&k.text_secondary)
-                }))
-                .child(
-                    el().key("pane-plugin-ui-close")
-                        .role("button")
-                        .label("Close plugin pane")
-                        .size(16.0, 16.0)
-                        .radius(4.0)
-                        .center()
-                        .hover_fill(c(&k.row_hover))
-                        .on_press(|s: &mut App| s.close_plugin_ui())
-                        .child(text("×").color(c(&k.text_muted))),
-                ),
-        );
+    for item in main_tab_items(s, false, 32.0) {
+        strip = strip.child(item);
     }
     strip = strip.child(mid(button(k, "new-tab", "+", true, |s| {
         s.show_pane(crate::app::ActivePane::Files);
@@ -977,14 +846,7 @@ fn webview_bar(s: &App) -> El {
                                         let cur = wv.current_url().to_string();
                                         if let Some(tab) = s.web_tabs.get_mut(s.web_active) {
                                             tab.url = cur.clone();
-                                            tab.title = cur
-                                                .strip_prefix("https://")
-                                                .unwrap_or(&cur)
-                                                .split(['/', '?', '#'])
-                                                .next()
-                                                .unwrap_or("Web")
-                                                .trim_start_matches("www.")
-                                                .to_string();
+                                            tab.title = crate::app::web_tab_title(&cur);
                                         }
                                         s.webview_url = rune::TextEdit::new(&cur);
                                         s.notice = None;
@@ -1544,7 +1406,7 @@ fn file_row(s: &App, e: &trailmix_core::Entry, passive: bool, index: usize) -> E
                 .gap(8.0)
                 .items_center()
                 .child(marker)
-                .child(name_cell(s, e))
+                .child(name_cell(s, e, passive))
                 .children(crate::tags::dot(s, &e.path, 9.0))
                 .child(
                     // Like Explorer: right-click on the name opens the file's menu, on the empty
@@ -1662,10 +1524,10 @@ pub(crate) fn folder_drop_target(r: El, path: std::path::PathBuf) -> El {
     })
 }
 
-/// The name, or the rename box when this entry is being renamed.
-fn name_cell(s: &App, e: &trailmix_core::Entry) -> El {
+/// The name, or the rename box when this entry is being renamed in the active pane.
+fn name_cell(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {
     let k = &s.theme.tokens;
-    if s.explorer.active().renaming != Some(e.id) {
+    if passive || s.explorer.active().renaming != Some(e.id) {
         return text(e.name.clone()).color(c(&k.text_primary));
     }
     row()

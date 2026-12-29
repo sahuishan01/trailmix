@@ -255,32 +255,54 @@ pub fn dialog(s: &App, window: (f32, f32)) -> El {
             }))
     };
 
-    let mut rows = col().w_full().padding(6.0);
-    for (i, p) in ui.preview.iter().enumerate() {
-        let (new_color, note) = match &p.status {
-            Status::Ok => (c(&k.accent), String::new()),
-            Status::Unchanged => (c(&k.text_secondary), String::new()),
-            Status::Problem(why) => (c(&k.danger_text), why.clone()),
-        };
-        rows = rows.child(
-            row()
-                .key(format!("bulk-row-{i}"))
-                .w_full()
-                .min_h(26.0)
-                .px(8.0)
-                .gap(10.0)
-                .items_center()
-                .child(text(p.old.clone()).color(c(&k.text_primary)).grow(1.0))
-                .child(text("→").color(c(&k.text_secondary)))
-                .child({
-                    let mut cell = col().grow(1.0).child(text(p.new.clone()).color(new_color));
-                    if !note.is_empty() {
-                        cell = cell.child(text(note).color(c(&k.danger_text)));
-                    }
-                    cell
-                }),
-        );
-    }
+    let row_count = ui.preview.len();
+    let row_h = if ui.problems() > 0 { 42.0 } else { 28.0 };
+    let rows = col()
+        .key("bulk-rows")
+        .w_full()
+        .padding(6.0)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            row_count,
+            row_h,
+            move |_s: &App, i| std::borrow::Cow::Owned(format!("bulk-row-{i}")),
+            move |s: &App, i| {
+                let Some(p) = s.overlays.bulk.as_ref().and_then(|u| u.preview.get(i)) else {
+                    return el().h(row_h);
+                };
+                let k = &s.theme.tokens;
+                let (new_color, note) = match &p.status {
+                    Status::Ok => (c(&k.accent), String::new()),
+                    Status::Unchanged => (c(&k.text_secondary), String::new()),
+                    Status::Problem(why) => (c(&k.danger_text), why.clone()),
+                };
+                row()
+                    .key(format!("bulk-row-{i}"))
+                    .w_full()
+                    .h(row_h)
+                    .px(8.0)
+                    .gap(10.0)
+                    .items_center()
+                    .child(
+                        text(p.old.clone())
+                            .color(c(&k.text_primary))
+                            .truncate()
+                            .grow(1.0),
+                    )
+                    .child(text("→").color(c(&k.text_secondary)))
+                    .child({
+                        let mut cell = col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(text(p.new.clone()).color(new_color).truncate());
+                        if !note.is_empty() {
+                            cell = cell.child(text(note).color(c(&k.danger_text)).truncate());
+                        }
+                        cell
+                    })
+            },
+        )
+        .virtual_rows_version(row_count.wrapping_mul(31).wrapping_add(ui.changes()));
     let n = ui.changes();
     let summary = if ui.problems() > 0 {
         format!("{} problem(s): fix them to continue", ui.problems())

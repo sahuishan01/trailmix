@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How many folders of one listing are measured; a huge listing is not walked in full.
 const MAX_PER_FOLDER: usize = 300;
+/// Cap cached folder sizes so long sessions never accumulate unbounded paths.
+const MAX_DONE_CACHE: usize = 4096;
 
 #[derive(Default)]
 pub struct Sizes {
@@ -17,8 +19,8 @@ pub struct Sizes {
     queue: std::collections::VecDeque<PathBuf>,
     queued: HashSet<PathBuf>,
     busy: bool,
-    /// The folder whose entries are being measured.
-    for_folder: PathBuf,
+    /// Open folder paths (active + optional split partner) whose entries are being measured.
+    for_folders: [Option<PathBuf>; 2],
     cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -48,23 +50,40 @@ impl App {
             }
             return;
         }
-        let folder = self.explorer.active().path().to_path_buf();
-        if self.sizes.for_folder != folder {
-            self.cancel_sizes();
-            self.sizes.for_folder = folder;
+        let active_dir = self.explorer.active().path().to_path_buf();
+        let partner_dir = self.explorer.partner().map(|t| t.path().to_path_buf());
+        let mut current = [Some(active_dir.clone()), partner_dir.clone()];
+        if current[0] > current[1] {
+            current.swap(0, 1);
         }
-        let want: Vec<PathBuf> = self
-            .explorer
-            .active()
-            .visible()
-            .filter(|e| e.kind == trailmix_core::EntryKind::Dir)
-            .map(|e| e.path.clone())
-            .filter(|p| !self.sizes.done.contains_key(p) && !self.sizes.queued.contains(p))
-            .take(MAX_PER_FOLDER)
-            .collect();
-        for p in want {
-            self.sizes.queued.insert(p.clone());
-            self.sizes.queue.push_back(p);
+        if self.sizes.for_folders != current {
+            self.cancel_sizes();
+            self.sizes.for_folders = current;
+        }
+        let room = MAX_PER_FOLDER.saturating_sub(self.sizes.queued.len());
+        if room > 0 {
+            let mut want: Vec<PathBuf> = Vec::new();
+            for tab in [Some(self.explorer.active()), self.explorer.partner()]
+                .into_iter()
+                .flatten()
+            {
+                for e in tab.visible() {
+                    if want.len() >= room {
+                        break;
+                    }
+                    if e.kind == trailmix_core::EntryKind::Dir
+                        && !self.sizes.done.contains_key(&e.path)
+                        && !self.sizes.queued.contains(&e.path)
+                    {
+                        want.push(e.path.clone());
+                    }
+                }
+            }
+            for p in want {
+                if self.sizes.queued.insert(p.clone()) {
+                    self.sizes.queue.push_back(p);
+                }
+            }
         }
         if self.sizes.busy || self.sizes.queue.is_empty() {
             return;
@@ -114,6 +133,16 @@ impl App {
         self.sizes.busy = false;
         self.sizes.queued.remove(&path);
         if let Some(n) = size {
+            if self.sizes.done.len() >= MAX_DONE_CACHE {
+                let keep_a = self.explorer.active().path().to_path_buf();
+                let keep_b = self.explorer.partner().map(|t| t.path().to_path_buf());
+                self.sizes.done.retain(|p, _| {
+                    p.starts_with(&keep_a) || keep_b.as_ref().is_some_and(|b| p.starts_with(b))
+                });
+                if self.sizes.done.len() >= MAX_DONE_CACHE {
+                    self.sizes.done.clear();
+                }
+            }
             self.sizes.done.insert(path, n);
         }
     }

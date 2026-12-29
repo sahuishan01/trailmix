@@ -130,19 +130,24 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         tx.quit();
         return false;
     }
+    let mut changed = false;
     if s.in_background {
         let _ = s.drain();
         if s.want_quit {
             tx.quit();
+            return false;
         }
-        return false;
+        if s.in_background {
+            return false;
+        }
+        // Woke out of background during `drain()` (e.g. `tm <path>`): run the full poll now.
+        changed = true;
     }
     s.save_session(now);
     s.sync_views();
     s.sync_folder_sizes();
     s.tick_drive_space();
     s.tick_update_check(now);
-    let mut changed = false;
     // Windows may ignore the material asked for while the window is still opening (it then
     // only appears after a drag), so ask again a few times in the first moments.
     s.startup_polls = s.startup_polls.saturating_add(1);
@@ -153,6 +158,20 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         std::thread::spawn(archive::sweep);
         if s.settings.check_updates {
             s.check_for_updates(false);
+        }
+        // Shed cold one-time init pages (GPU/driver/fonts/plugin init) once startup settles.
+        s.startup_trim_at = Some(now + 3.0);
+    }
+    if let Some(at) = s.startup_trim_at {
+        if now >= at {
+            s.startup_trim_at = None;
+            #[cfg(not(test))]
+            trailmix_material::trim_working_set();
+            if s.settings.perf_overlay {
+                s.perf_last_at = 0.0;
+            }
+        } else {
+            tx.wake_at(at);
         }
     }
     if matches!(s.startup_polls, 3 | 12 | 40 | 120) && s.accent_on {
@@ -280,8 +299,16 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
     if s.record_key(ev) {
         return true;
     }
-    // The palette and settings are modal: their own widgets take the keys.
-    if s.overlays.palette.is_some() || s.overlays.settings.is_some() {
+    // The palette, settings, and modal dialogs own the keyboard: never leak Delete/Enter/arrows
+    // through to the hidden file list behind them.
+    if s.overlays.palette.is_some()
+        || s.overlays.settings.is_some()
+        || s.overlays.bulk.is_some()
+        || s.overlays.theme_editor.is_some()
+        || s.plugin_install.is_some()
+        || s.dupes.is_some()
+        || s.whats_new.is_some()
+    {
         return false;
     }
     if s.webview_visible {
@@ -292,6 +319,10 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
             s.want_focus = Some(("wv-url".into(), 0));
             return true;
         }
+        return false;
+    }
+    // Non-Files panes (Disk Analyzer, Plugin UI, Web) do not forward file-list keys to Explorer.
+    if s.active_pane != app::ActivePane::Files {
         return false;
     }
     if s.editing_address || s.explorer.active().renaming.is_some() {
@@ -326,11 +357,8 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
         && !m.alt
         && !m.ctrl
         && !m.cmd
-        && s.type_buf.0.is_empty()
+        && !s.type_ahead_active()
         && s.search.is_none()
-        && s.overlays.bulk.is_none()
-        && s.dupes.is_none()
-        && s.whats_new.is_none()
         && s.address_focus_free()
         && matches!(s.explorer.active().selected_paths().as_slice(), [_])
     {
@@ -343,9 +371,6 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
         && !m.ctrl
         && !m.cmd
         && s.search.is_none()
-        && s.overlays.bulk.is_none()
-        && s.dupes.is_none()
-        && s.whats_new.is_none()
         && s.address_focus_free()
         && s.type_ahead(t)
     {
@@ -1045,7 +1070,7 @@ mod tests {
             "{:?}",
             names(&rt)
         );
-        assert!(rt.state.archives.values().any(|z| *z == zip));
+        assert_ne!(rt.state.explorer.active().path(), work.as_path());
         // The zip is untouched.
         assert!(zip.exists());
     }
@@ -3779,9 +3804,6 @@ mod tests {
     fn disk_analyzer_opens_as_pane_with_trash_button_and_preserves_state_on_switch() {
         let (mut rt, work) = ops_runtime();
         let child_path = work.join("a.txt");
-        let mut by_path = std::collections::HashMap::new();
-        by_path.insert(work.clone(), 0);
-        by_path.insert(child_path.clone(), 1);
         let graph = diskanalyzer::DiskGraph {
             nodes: vec![
                 diskanalyzer::DiskGraphNode {
@@ -3808,7 +3830,6 @@ mod tests {
                 },
             ],
             root: 0,
-            by_path,
         };
         let da1_id = 1;
         let da2_id = 2;
@@ -4074,5 +4095,194 @@ mod tests {
 
         click(&mut rt, "global-hotkey-reset");
         assert_eq!(rt.state.settings.global_hotkey, "Ctrl+Alt+E");
+    }
+
+    #[test]
+    fn startup_working_set_trim_fires_once_after_settle_and_cancels_on_background() {
+        let (mut rt, _w) = ops_runtime();
+        rt.state.settings.check_updates = false;
+        rt.state.settings.perf_overlay = true;
+        rt.state.perf_last_at = 1.0;
+
+        let mut tx = Tx::default();
+        assert_eq!(rt.state.startup_trim_at, None);
+
+        // Poll 1: not scheduled yet.
+        let _ = poll(&mut rt.state, 0.0, &mut tx);
+        assert_eq!(rt.state.startup_trim_at, None);
+
+        // Poll 2: schedules one-shot trim 3 seconds after startup settles.
+        let _ = poll(&mut rt.state, 0.25, &mut tx);
+        assert_eq!(rt.state.startup_trim_at, Some(3.25));
+
+        // Before deadline: stays armed.
+        let _ = poll(&mut rt.state, 1.5, &mut tx);
+        assert_eq!(rt.state.startup_trim_at, Some(3.25));
+
+        // At deadline: fires once, clears itself, and forces Perf HUD refresh.
+        let _ = poll(&mut rt.state, 3.25, &mut tx);
+        assert_eq!(rt.state.startup_trim_at, None);
+        assert_eq!(rt.state.perf_last_at, 3.25);
+
+        // Subsequent polls never re-arm it.
+        let _ = poll(&mut rt.state, 10.0, &mut tx);
+        assert_eq!(rt.state.startup_trim_at, None);
+
+        // Entering background before the deadline cancels the pending timer.
+        rt.state.startup_trim_at = Some(99.0);
+        rt.state.enter_background();
+        assert_eq!(rt.state.startup_trim_at, None);
+    }
+
+    #[test]
+    fn handle_key_blocks_file_keys_on_non_files_panes_and_modals_and_quick_look_works_after_typeahead()
+     {
+        let (mut rt, work) = ops_runtime();
+        let a_id = trailmix_core::EntryId::of(&work.join("a.txt"));
+        rt.state.dispatch(Command::Select(Select::Only(a_id)));
+
+        // Type-ahead once, then expire the buffer timestamp: Space must open Quick Look!
+        assert!(rt.state.type_ahead("a"));
+        rt.state.type_buf.1 = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
+        let space = KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: rune::Mods::default(),
+        };
+        assert!(handle_key(&mut rt.state, &space));
+        assert!(
+            rt.state.quick_look,
+            "Space should open Quick Look once type-ahead expired"
+        );
+        rt.state.quick_look = false;
+
+        // While viewing Disk Analyzer or a modal dialog, Delete must NOT trash hidden Files items.
+        let del = KeyEvent {
+            key: Key::Delete,
+            mods: rune::Mods::default(),
+        };
+        rt.state.active_pane = app::ActivePane::DiskAnalyzer(99);
+        assert!(!handle_key(&mut rt.state, &del));
+        idle(&mut rt);
+        assert!(
+            work.join("a.txt").exists(),
+            "Delete leaked into hidden Files tab"
+        );
+
+        rt.state.active_pane = app::ActivePane::Files;
+        rt.state.open_whats_new();
+        assert!(!handle_key(&mut rt.state, &del));
+        idle(&mut rt);
+        assert!(
+            work.join("a.txt").exists(),
+            "Delete leaked through What's New dialog"
+        );
+    }
+
+    #[test]
+    fn disk_analyzer_stale_delete_and_scan_ids_are_ignored_after_rescan() {
+        let (mut rt, work) = ops_runtime();
+        let graph = diskanalyzer::DiskGraph {
+            nodes: vec![
+                diskanalyzer::DiskGraphNode {
+                    id: 0,
+                    parent: None,
+                    name: "work".into(),
+                    path: work.clone(),
+                    size: 100,
+                    files: 1,
+                    dirs: 0,
+                    is_dir: true,
+                    children: vec![1],
+                },
+                diskanalyzer::DiskGraphNode {
+                    id: 1,
+                    parent: Some(0),
+                    name: "a.txt".into(),
+                    path: work.join("a.txt"),
+                    size: 100,
+                    files: 1,
+                    dirs: 0,
+                    is_dir: false,
+                    children: vec![],
+                },
+            ],
+            root: 0,
+        };
+        rt.state
+            .disk_analyzers
+            .push(diskanalyzer::DiskAnalyzerState {
+                id: 7,
+                scan_id: 2,
+                root: work.clone(),
+                scanning: false,
+                graph: Some(graph.clone()),
+                ..Default::default()
+            });
+        // Stale delete from scan_id=1 with out-of-bounds node_id=999 must not panic or mutate.
+        rt.state
+            .on_disk_delete_done(7, 1, work.clone(), 999, Ok(()));
+        assert_eq!(
+            rt.state
+                .disk_analyzer_by_id(7)
+                .unwrap()
+                .graph
+                .as_ref()
+                .unwrap()
+                .nodes
+                .len(),
+            2
+        );
+
+        // Stale scan_done from scan_id=1 while scan_id=2 is scanning must not clear scanning flag.
+        rt.state.disk_analyzer_mut(7).unwrap().scanning = true;
+        rt.state.on_disk_scan_done(7, 1, work, graph);
+        assert!(rt.state.disk_analyzer_by_id(7).unwrap().scanning);
+    }
+
+    #[test]
+    fn background_cycle_cancels_dupes_and_poll_wakes_on_open_path() {
+        let (mut rt, work) = ops_runtime();
+        rt.state.settings.check_updates = false;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        rt.state.open_dupes();
+        if let Some(d) = rt.state.dupes.as_mut() {
+            d.cancel = cancel.clone();
+        }
+        rt.state.enter_background();
+        assert!(
+            cancel.load(std::sync::atomic::Ordering::Relaxed),
+            "dupes worker cancelled"
+        );
+        assert!(rt.state.in_background);
+
+        // Opening an external path while in background must wake inside `poll()` and return true.
+        rt.state.open_external_path(&work);
+        assert!(!rt.state.in_background);
+        assert_eq!(rt.state.active_pane, app::ActivePane::Files);
+    }
+
+    #[test]
+    fn preview_invalidates_on_refresh_and_metadata_change() {
+        let (mut rt, work) = ops_runtime();
+        let a = work.join("a.txt");
+        let a_id = trailmix_core::EntryId::of(&a);
+        rt.state.settings.show_preview = true;
+        rt.state.dispatch(Command::Select(Select::Only(a_id)));
+        assert!(rt.state.sync_preview());
+        let tok1 = rt.state.preview.as_ref().unwrap().token;
+
+        // Refresh invalidates preview so updated file content is re-read.
+        rt.state.dispatch(Command::Refresh);
+        assert!(rt.state.preview.is_none());
+        assert!(rt.state.sync_preview());
+        let tok2 = rt.state.preview.as_ref().unwrap().token;
+        assert!(tok2 > tok1);
+
+        // Changing file size on disk and re-listing updates stamp and triggers a fresh preview.
+        std::fs::write(&a, "updated longer content").unwrap();
+        rt.state.show_sync(work);
+        rt.state.dispatch(Command::Select(Select::Only(a_id)));
+        assert!(rt.state.sync_preview());
+        assert!(rt.state.preview.as_ref().unwrap().token > tok2);
     }
 }

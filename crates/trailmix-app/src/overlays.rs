@@ -216,88 +216,40 @@ pub fn palette(s: &App, window: (f32, f32)) -> El {
 
 // ---- settings
 
-pub fn settings(s: &App, window: (f32, f32)) -> El {
-    let Some(ui) = &s.overlays.settings else {
-        return el();
-    };
-    let k = &s.theme.tokens;
-    let (w, h) = (
-        (window.0 - 32.0).clamp(320.0, 860.0),
-        (window.1 - 48.0).clamp(240.0, 620.0),
-    );
-    let (x, y) = crate::ui::dialog_origin(
-        s,
-        "settings",
-        ((window.0 - w) / 2.0, (window.1 - h) / 2.0),
-        (w, h),
-        window,
-    );
+fn settings_hit(q: &str, label: &str) -> bool {
+    q.is_empty() || fuzzy(q, label).is_some()
+}
 
-    let heading = |t: &str| crate::ui::section_label(k, t);
-    let q = ui.query.text.trim().to_string();
-    let hit = |label: &str| q.is_empty() || fuzzy(&q, label).is_some();
-    let searching = !q.is_empty();
-    let active_sec = ui.section;
-    let in_sec = |sec: crate::commands::SettingsSection| {
-        searching || active_sec == crate::commands::SettingsSection::All || active_sec == sec
-    };
-    let show_theme = hit("Theme appearance colors");
-    let show_hidden = hit("Hidden files show hide dotfiles");
-    let show_prev = hit("Preview pane show hide side panel");
-    let show_tint = hit("Color rows size date modified tint shade zebra");
-    let show_material = hit("Window material mica acrylic blur transparent backdrop");
-    let show_glass = hit("Glass effect blur translucent frosted");
-    let show_side = hit("Sidebar places drives pinned favourites");
-    let show_anim = hit("Animation speed motion slow fast off");
-    let show_update =
-        hit("Version about updates check automatically github releases new prerelease builds");
-    let show_fsize = hit("Folder sizes measure size column folders");
-    let show_view = hit("View default list grid thumbnails icons folders");
-    let show_autostart = hit("Start on login boot autostart startup windows");
-    let show_start_hidden = hit("Start hidden in tray minimized background login");
-    let show_restore = hit("Restore last tabs session startup reopen");
-    let show_bg = hit("Keep running in background tray hide fast open resident memory");
-    let show_ghk = hit("Global hotkey open shortcut wake tray ctrl alt");
-    let any_startup = show_autostart || show_start_hidden || show_restore || show_bg || show_ghk;
-    let show_tb_pos = hit("Tab bar position top bottom left right vertical side");
-    let show_tb_vis = hit("Tab bar visibility always multiple auto hide hidden");
-    let show_tb_size = hit("Tab bar size height width compact normal large");
-    let any_tabbar = show_tb_pos || show_tb_vis || show_tb_size;
-    let show_recents_limit = hit("Recents recent folders history count limit max entries off");
-    let show_recents_clear = hit("Clear recents recent folders history reset");
-    let any_recents = show_recents_limit || show_recents_clear;
-    let show_watch_notify = hit("File watcher notify notifications modified changes status");
-    let show_watch_dirs = hit("Watch folders recursive desktop documents downloads monitor");
-    let show_watch_log = hit("Recent file activity watcher log events modified created removed");
-    let any_watcher = show_watch_notify || show_watch_dirs || show_watch_log;
-    let show_sort = hit("Sort order default folders name size modified type ascending descending");
-    let show_group = hit("Group default folders heading type date size name");
-    let any_appearance = show_theme || show_glass || show_material || show_anim || show_tint;
-    let any_files =
-        show_hidden || show_view || show_sort || show_group || show_fsize || show_side || show_prev;
-    let onoff = |on_key: &str, off_key: &str, on: bool, set: fn(&mut App, bool)| {
-        crate::ui::segmented(
-            k,
-            vec![
-                Seg::new(on_key, "On", on, move |s| set(s, true)),
-                Seg::new(off_key, "Off", !on, move |s| set(s, false)),
-            ],
-        )
-    };
-    let mut appearance = col().w_full().gap(4.0);
-    if any_appearance {
-        appearance = appearance.child(heading("Appearance"));
+fn settings_onoff(
+    k: &Tokens,
+    on_key: &str,
+    off_key: &str,
+    on: bool,
+    set: fn(&mut App, bool),
+) -> El {
+    crate::ui::segmented(
+        k,
+        vec![
+            Seg::new(on_key, "On", on, move |s| set(s, true)),
+            Seg::new(off_key, "Off", !on, move |s| set(s, false)),
+        ],
+    )
+}
+
+fn settings_appearance_card(s: &App, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
+    let show_theme = settings_hit(q, "Theme appearance colors");
+    let show_anim = settings_hit(q, "Animation speed motion slow fast off");
+    let show_glass = settings_hit(q, "Glass effect blur translucent frosted");
+    let show_material = settings_hit(q, "Window material mica acrylic blur transparent backdrop");
+    let show_tint = settings_hit(q, "Color rows size date modified tint shade zebra");
+    if !(show_theme || show_glass || show_material || show_anim || show_tint) {
+        return None;
     }
-    let mut files_card = col().w_full().gap(4.0);
-    if any_files {
-        files_card = files_card.child(heading("Files & Layout"));
-    }
-    let mut perf_card = col().w_full().gap(4.0);
-    let mut web_card = col().w_full().gap(4.0);
-    let mut updates_card = col().w_full().gap(4.0);
-    if show_update {
-        updates_card = updates_card.child(heading("Updates & About"));
-    }
+    let mut appearance = col()
+        .w_full()
+        .gap(4.0)
+        .child(crate::ui::section_label(k, "Appearance"));
     if show_theme {
         // Every theme is a swatch painted in its own colours, wrapped over as many rows as fit.
         let mut grid = row().w_full().gap(8.0).flex_wrap();
@@ -365,23 +317,6 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 ),
         );
     }
-    if show_hidden {
-        files_card = files_card.child(form_row(
-            k,
-            "Hidden files",
-            crate::ui::segmented(
-                k,
-                vec![
-                    Seg::new("hidden-on", "Show", s.settings.show_hidden_files, |s| {
-                        s.set_default_hidden(true)
-                    }),
-                    Seg::new("hidden-off", "Hide", !s.settings.show_hidden_files, |s| {
-                        s.set_default_hidden(false)
-                    }),
-                ],
-            ),
-        ));
-    }
     if show_anim {
         let opts = [
             ("Off", 0.0),
@@ -405,7 +340,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         appearance = appearance.child(form_row(
             k,
             "Glass effect",
-            onoff("glass-on", "glass-off", s.settings.glass, |s, v| {
+            settings_onoff(k, "glass-on", "glass-off", s.settings.glass, |s, v| {
                 s.set_glass(v)
             }),
         ));
@@ -456,10 +391,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     .wrap()
                     .grow(1.0),
                 ),
-            );
-    }
-    if show_material {
-        appearance = appearance
+            )
             .child(form_row(
                 k,
                 "Surface opacity",
@@ -492,21 +424,228 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 ),
             );
     }
-    let show_perf = hit("Performance overlay cpu gpu memory ram hud interval stats");
-    if show_perf {
-        perf_card = perf_card
-            .child(heading("Performance HUD"))
+    if show_tint {
+        appearance = appearance.child(form_row(
+            k,
+            "Row colours",
+            settings_onoff(
+                k,
+                "tint-on",
+                "tint-off",
+                s.settings.color_code_rows,
+                |s, v| s.set_color_rows(v),
+            ),
+        ));
+    }
+    Some(appearance)
+}
+
+fn settings_files_card(s: &App, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
+    let show_hidden = settings_hit(q, "Hidden files show hide dotfiles");
+    let show_view = settings_hit(q, "View default list grid thumbnails icons folders");
+    let show_sort = settings_hit(
+        q,
+        "Sort order default folders name size modified type ascending descending",
+    );
+    let show_group = settings_hit(q, "Group default folders heading type date size name");
+    let show_fsize = settings_hit(q, "Folder sizes measure size column folders");
+    let show_side = settings_hit(q, "Sidebar places drives pinned favourites");
+    let show_prev = settings_hit(q, "Preview pane show hide side panel");
+    if !(show_hidden
+        || show_view
+        || show_sort
+        || show_group
+        || show_fsize
+        || show_side
+        || show_prev)
+    {
+        return None;
+    }
+    let mut files_card = col()
+        .w_full()
+        .gap(4.0)
+        .child(crate::ui::section_label(k, "Files & Layout"));
+    if show_hidden {
+        files_card = files_card.child(form_row(
+            k,
+            "Hidden files",
+            crate::ui::segmented(
+                k,
+                vec![
+                    Seg::new("hidden-on", "Show", s.settings.show_hidden_files, |s| {
+                        s.set_default_hidden(true)
+                    }),
+                    Seg::new("hidden-off", "Hide", !s.settings.show_hidden_files, |s| {
+                        s.set_default_hidden(false)
+                    }),
+                ],
+            ),
+        ));
+    }
+    if show_sort {
+        let cur = s.global_view();
+        let opts = [
+            (SortKey::Name, "Name"),
+            (SortKey::Size, "Size"),
+            (SortKey::Modified, "Modified"),
+            (SortKey::Kind, "Type"),
+        ]
+        .into_iter()
+        .map(|(key, label)| {
+            let desc = cur.0.dir == SortDir::Desc;
+            Seg::new(
+                format!("defsort-{}", key.id()),
+                label,
+                cur.0.key == key,
+                move |s| s.set_default_sort(key, desc),
+            )
+        })
+        .collect();
+        let key = cur.0.key;
+        files_card = files_card
+            .child(form_row(
+                k,
+                "Sort folders by",
+                crate::ui::segmented(k, opts),
+            ))
+            .child(form_row(
+                k,
+                "Order",
+                crate::ui::segmented(
+                    k,
+                    vec![
+                        Seg::new(
+                            "deforder-asc",
+                            "Ascending",
+                            cur.0.dir == SortDir::Asc,
+                            move |s| s.set_default_sort(key, false),
+                        ),
+                        Seg::new(
+                            "deforder-desc",
+                            "Descending",
+                            cur.0.dir == SortDir::Desc,
+                            move |s| s.set_default_sort(key, true),
+                        ),
+                    ],
+                ),
+            ));
+    }
+    if show_group {
+        let cur = s.global_view().1;
+        let opts = GroupBy::ALL
+            .into_iter()
+            .map(|g| {
+                Seg::new(
+                    format!("defgroup-{}", g.id()),
+                    g.label(),
+                    cur == g,
+                    move |s| s.set_default_group(g),
+                )
+            })
+            .collect();
+        files_card = files_card
+            .child(form_row(k, "Group folders by", crate::ui::segmented(k, opts)))
+            .child(
+                row().w_full().child(el().w(162.0)).child(
+                    text("The default for every folder. Changing sorting or grouping inside a folder applies to that folder only; \"Reset this folder's sorting and grouping\" in the command palette returns it to these.")
+                        .font(type_::LABEL)
+                        .color(c(&k.text_muted))
+                        .wrap()
+                        .grow(1.0),
+                ),
+            );
+    }
+    if show_side {
+        files_card = files_card.child(form_row(
+            k,
+            "Sidebar",
+            settings_onoff(
+                k,
+                "sidebar-on",
+                "sidebar-off",
+                s.settings.show_sidebar,
+                |s, v| s.set_sidebar(v),
+            ),
+        ));
+    }
+    if show_fsize {
+        files_card = files_card.child(form_row(
+            k,
+            "Folder sizes",
+            settings_onoff(
+                k,
+                "fsize-on",
+                "fsize-off",
+                s.settings.show_folder_sizes,
+                |s, v| s.set_show_folder_sizes(v),
+            ),
+        ));
+    }
+    if show_view {
+        files_card = files_card.child(form_row(
+            k,
+            "Default folder view",
+            crate::ui::segmented(
+                k,
+                vec![
+                    Seg::new(
+                        "view-list",
+                        "List",
+                        s.settings.default_view != "grid",
+                        |s| s.set_default_view(false),
+                    ),
+                    Seg::new(
+                        "view-grid",
+                        "Grid",
+                        s.settings.default_view == "grid",
+                        |s| s.set_default_view(true),
+                    ),
+                ],
+            ),
+        ));
+    }
+    if show_prev {
+        files_card = files_card.child(form_row(
+            k,
+            "Preview pane",
+            settings_onoff(
+                k,
+                "preview-on",
+                "preview-off",
+                s.settings.show_preview,
+                |s, v| s.set_preview(v),
+            ),
+        ));
+    }
+    Some(files_card)
+}
+
+fn settings_perf_card(s: &App, q: &str) -> Option<El> {
+    if !settings_hit(
+        q,
+        "Performance overlay cpu gpu memory ram hud interval stats",
+    ) {
+        return None;
+    }
+    let k = &s.theme.tokens;
+    Some(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(crate::ui::section_label(k, "Performance HUD"))
             .child(form_row(
                 k,
                 "Performance HUD",
-                onoff("perf-on", "perf-off", s.settings.perf_overlay, |s, v| {
+                settings_onoff(k, "perf-on", "perf-off", s.settings.perf_overlay, |s, v| {
                     s.set_perf_overlay(v)
                 }),
             ))
             .child(form_row(
                 k,
                 "HUD: CPU",
-                onoff(
+                settings_onoff(
+                    k,
                     "perf-cpu-on",
                     "perf-cpu-off",
                     s.settings.perf_show_cpu,
@@ -520,7 +659,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "HUD: GPU VRAM",
-                onoff(
+                settings_onoff(
+                    k,
                     "perf-gpu-on",
                     "perf-gpu-off",
                     s.settings.perf_show_gpu,
@@ -534,7 +674,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "HUD: Memory",
-                onoff(
+                settings_onoff(
+                    k,
                     "perf-mem-on",
                     "perf-mem-off",
                     s.settings.perf_show_mem,
@@ -555,16 +696,25 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                     Box::new(|s| s.step_perf_interval(-250)),
                     Box::new(|s| s.step_perf_interval(250)),
                 ),
-            ));
+            )),
+    )
+}
+
+fn settings_web_card(s: &App, q: &str) -> Option<El> {
+    if !settings_hit(q, "Web browser persist tabs history session") {
+        return None;
     }
-    let show_web = hit("Web browser persist tabs history session");
-    if show_web {
-        web_card = web_card
-            .child(heading("Web Browser"))
+    let k = &s.theme.tokens;
+    Some(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(crate::ui::section_label(k, "Web Browser"))
             .child(form_row(
                 k,
                 "Persist tabs",
-                onoff(
+                settings_onoff(
+                    k,
                     "web-persist-on",
                     "web-persist-off",
                     s.settings.web_persist_tabs,
@@ -577,7 +727,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "Keep history",
-                onoff(
+                settings_onoff(
+                    k,
                     "web-history-on",
                     "web-history-off",
                     s.settings.web_persist_history,
@@ -589,23 +740,37 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                         s.save_settings();
                     },
                 ),
-            ));
+            )),
+    )
+}
+
+fn settings_startup_card(s: &App, ui: &crate::commands::SettingsUi, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
+    let show_autostart = settings_hit(q, "Start on login boot autostart startup windows");
+    let show_start_hidden = settings_hit(q, "Start hidden in tray minimized background login");
+    let show_restore = settings_hit(q, "Restore last tabs session startup reopen");
+    let show_bg = settings_hit(
+        q,
+        "Keep running in background tray hide fast open resident memory",
+    );
+    let show_ghk = settings_hit(q, "Global hotkey open shortcut wake tray ctrl alt");
+    if !(show_autostart || show_start_hidden || show_restore || show_bg || show_ghk) {
+        return None;
     }
-    let mut startup_card = col().w_full().gap(4.0);
-    if any_startup {
-        startup_card = startup_card.child(heading("Startup & Background"));
-    }
+    let mut startup_card = col()
+        .w_full()
+        .gap(4.0)
+        .child(crate::ui::section_label(k, "Startup & Background"));
     if show_autostart {
         startup_card = startup_card.child(form_row(
             k,
             "Start on login",
-            onoff(
+            settings_onoff(
+                k,
                 "autostart-on",
                 "autostart-off",
                 s.settings.auto_start,
-                |s, v| {
-                    s.set_auto_start(v);
-                },
+                |s, v| s.set_auto_start(v),
             ),
         ));
     }
@@ -613,7 +778,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         startup_card = startup_card.child(form_row(
             k,
             "Start hidden in tray",
-            onoff(
+            settings_onoff(
+                k,
                 "start-hidden-on",
                 "start-hidden-off",
                 s.settings.start_in_background,
@@ -625,7 +791,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         startup_card = startup_card.child(form_row(
             k,
             "Restore last tabs",
-            onoff(
+            settings_onoff(
+                k,
                 "restore-tabs-on",
                 "restore-tabs-off",
                 s.settings.restore_session,
@@ -640,7 +807,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         startup_card = startup_card.child(form_row(
             k,
             "Keep running in background",
-            onoff(
+            settings_onoff(
+                k,
                 "bg-keep-on",
                 "bg-keep-off",
                 s.settings.keep_in_background,
@@ -704,10 +872,21 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             );
         }
     }
-    let mut tabbar_card = col().w_full().gap(4.0);
-    if any_tabbar {
-        tabbar_card = tabbar_card.child(heading("Tab Bar"));
+    Some(startup_card)
+}
+
+fn settings_tabbar_card(s: &App, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
+    let show_tb_pos = settings_hit(q, "Tab bar position top bottom left right vertical side");
+    let show_tb_vis = settings_hit(q, "Tab bar visibility always multiple auto hide hidden");
+    let show_tb_size = settings_hit(q, "Tab bar size height width compact normal large");
+    if !(show_tb_pos || show_tb_vis || show_tb_size) {
+        return None;
     }
+    let mut tabbar_card = col()
+        .w_full()
+        .gap(4.0)
+        .child(crate::ui::section_label(k, "Tab Bar"));
     if show_tb_pos {
         let cur = s.settings.tab_bar_position.as_str();
         let opts = [
@@ -760,10 +939,23 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
         .collect();
         tabbar_card = tabbar_card.child(form_row(k, "Size", crate::ui::segmented(k, opts)));
     }
-    let mut recents_card = col().w_full().gap(4.0);
-    if any_recents {
-        recents_card = recents_card.child(heading("Recents"));
+    Some(tabbar_card)
+}
+
+fn settings_recents_card(s: &App, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
+    let show_recents_limit = settings_hit(
+        q,
+        "Recents recent folders history count limit max entries off",
+    );
+    let show_recents_clear = settings_hit(q, "Clear recents recent folders history reset");
+    if !(show_recents_limit || show_recents_clear) {
+        return None;
     }
+    let mut recents_card = col()
+        .w_full()
+        .gap(4.0)
+        .child(crate::ui::section_label(k, "Recents"));
     if show_recents_limit {
         let n = s.settings.recents_limit;
         recents_card = recents_card.child(form_row(
@@ -793,15 +985,36 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             }),
         ));
     }
-    let mut watcher_card = col().w_full().gap(6.0);
-    if any_watcher {
-        watcher_card = watcher_card.child(heading("File Watcher"));
+    Some(recents_card)
+}
+
+fn settings_watcher_card(s: &App, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
+    let show_watch_notify = settings_hit(
+        q,
+        "File watcher notify notifications modified changes status",
+    );
+    let show_watch_dirs = settings_hit(
+        q,
+        "Watch folders recursive desktop documents downloads monitor",
+    );
+    let show_watch_log = settings_hit(
+        q,
+        "Recent file activity watcher log events modified created removed",
+    );
+    if !(show_watch_notify || show_watch_dirs || show_watch_log) {
+        return None;
     }
+    let mut watcher_card = col()
+        .w_full()
+        .gap(6.0)
+        .child(crate::ui::section_label(k, "File Watcher"));
     if show_watch_notify {
         watcher_card = watcher_card.child(form_row(
             k,
             "Change notices",
-            onoff(
+            settings_onoff(
+                k,
                 "watch-notify-on",
                 "watch-notify-off",
                 s.settings.notify_file_changes,
@@ -939,137 +1152,22 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             watcher_card = watcher_card.child(log_col);
         }
     }
-    if show_sort {
-        let cur = s.global_view();
-        let opts = [
-            (SortKey::Name, "Name"),
-            (SortKey::Size, "Size"),
-            (SortKey::Modified, "Modified"),
-            (SortKey::Kind, "Type"),
-        ]
-        .into_iter()
-        .map(|(key, label)| {
-            let desc = cur.0.dir == SortDir::Desc;
-            Seg::new(
-                format!("defsort-{}", key.id()),
-                label,
-                cur.0.key == key,
-                move |s| s.set_default_sort(key, desc),
-            )
-        })
-        .collect();
-        let key = cur.0.key;
-        files_card = files_card
-            .child(form_row(
-                k,
-                "Sort folders by",
-                crate::ui::segmented(k, opts),
-            ))
-            .child(form_row(
-                k,
-                "Order",
-                crate::ui::segmented(
-                    k,
-                    vec![
-                        Seg::new(
-                            "deforder-asc",
-                            "Ascending",
-                            cur.0.dir == SortDir::Asc,
-                            move |s| s.set_default_sort(key, false),
-                        ),
-                        Seg::new(
-                            "deforder-desc",
-                            "Descending",
-                            cur.0.dir == SortDir::Desc,
-                            move |s| s.set_default_sort(key, true),
-                        ),
-                    ],
-                ),
-            ));
+    Some(watcher_card)
+}
+
+fn settings_updates_card(s: &App, q: &str) -> Option<El> {
+    if !settings_hit(
+        q,
+        "Version about updates check automatically github releases new prerelease builds",
+    ) {
+        return None;
     }
-    if show_group {
-        let cur = s.global_view().1;
-        let opts = GroupBy::ALL
-            .into_iter()
-            .map(|g| {
-                Seg::new(
-                    format!("defgroup-{}", g.id()),
-                    g.label(),
-                    cur == g,
-                    move |s| s.set_default_group(g),
-                )
-            })
-            .collect();
-        files_card = files_card
-            .child(form_row(k, "Group folders by", crate::ui::segmented(k, opts)))
-            .child(
-                row().w_full().child(el().w(162.0)).child(
-                    text("The default for every folder. Changing sorting or grouping inside a folder applies to that folder only; \"Reset this folder's sorting and grouping\" in the command palette returns it to these.")
-                        .font(type_::LABEL)
-                        .color(c(&k.text_muted))
-                        .wrap()
-                        .grow(1.0),
-                ),
-            );
-    }
-    if show_tint {
-        appearance = appearance.child(form_row(
-            k,
-            "Row colours",
-            onoff("tint-on", "tint-off", s.settings.color_code_rows, |s, v| {
-                s.set_color_rows(v)
-            }),
-        ));
-    }
-    if show_side {
-        files_card = files_card.child(form_row(
-            k,
-            "Sidebar",
-            onoff(
-                "sidebar-on",
-                "sidebar-off",
-                s.settings.show_sidebar,
-                |s, v| s.set_sidebar(v),
-            ),
-        ));
-    }
-    if show_fsize {
-        files_card = files_card.child(form_row(
-            k,
-            "Folder sizes",
-            onoff(
-                "fsize-on",
-                "fsize-off",
-                s.settings.show_folder_sizes,
-                |s, v| s.set_show_folder_sizes(v),
-            ),
-        ));
-    }
-    if show_view {
-        files_card = files_card.child(form_row(
-            k,
-            "Default folder view",
-            crate::ui::segmented(
-                k,
-                vec![
-                    Seg::new(
-                        "view-list",
-                        "List",
-                        s.settings.default_view != "grid",
-                        |s| s.set_default_view(false),
-                    ),
-                    Seg::new(
-                        "view-grid",
-                        "Grid",
-                        s.settings.default_view == "grid",
-                        |s| s.set_default_view(true),
-                    ),
-                ],
-            ),
-        ));
-    }
-    if show_update {
-        updates_card = updates_card
+    let k = &s.theme.tokens;
+    Some(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(crate::ui::section_label(k, "Updates & About"))
             .child(form_row(
                 k,
                 "Version",
@@ -1099,7 +1197,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "Check for updates",
-                onoff(
+                settings_onoff(
+                    k,
                     "update-on",
                     "update-off",
                     s.settings.check_updates,
@@ -1146,7 +1245,8 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "Download updates automatically",
-                onoff(
+                settings_onoff(
+                    k,
                     "autodl-on",
                     "autodl-off",
                     s.settings.auto_download_updates,
@@ -1156,27 +1256,19 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .child(form_row(
                 k,
                 "Include test builds",
-                onoff(
+                settings_onoff(
+                    k,
                     "prerelease-on",
                     "prerelease-off",
                     s.settings.update_prereleases,
                     |s, v| s.set_update_prereleases(v),
                 ),
-            ));
-    }
-    if show_prev {
-        files_card = files_card.child(form_row(
-            k,
-            "Preview pane",
-            onoff(
-                "preview-on",
-                "preview-off",
-                s.settings.show_preview,
-                |s, v| s.set_preview(v),
-            ),
-        ));
-    }
+            )),
+    )
+}
 
+fn settings_shortcuts_card(s: &App, ui: &crate::commands::SettingsUi, q: &str) -> Option<El> {
+    let k = &s.theme.tokens;
     let mut rows = col().w_full().gap(2.0);
     let all: Vec<(String, String)> = BUILTIN
         .iter()
@@ -1187,7 +1279,7 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 .map(|e| (e.id.clone(), e.title.clone())),
         )
         .collect();
-    let mut shown_shortcuts = 0;
+    let mut shown = 0;
     for (id, title) in all {
         let keys_text = s
             .keymap
@@ -1196,14 +1288,14 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
             .map(|c| c.display(is_mac()))
             .collect::<Vec<_>>()
             .join(" ");
-        if !(hit(&title)
-            || hit(&keys_text)
+        if !(settings_hit(q, &title)
+            || settings_hit(q, &keys_text)
                 && !q.is_empty()
                 && keys_text.to_lowercase().contains(&q.to_lowercase()))
         {
             continue;
         }
-        shown_shortcuts += 1;
+        shown += 1;
         let recording = ui.recording.as_deref() == Some(id.as_str());
         let chords = s.keymap.chords_for(&id);
         let (a, b, d) = (id.clone(), id.clone(), id.clone());
@@ -1251,6 +1343,42 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 )),
         );
     }
+    if shown == 0 && !q.is_empty() {
+        return None;
+    }
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(crate::ui::section_label(k, "Shortcuts"))
+            .child(rows),
+    )
+}
+
+pub fn settings(s: &App, window: (f32, f32)) -> El {
+    let Some(ui) = &s.overlays.settings else {
+        return el();
+    };
+    let k = &s.theme.tokens;
+    let (w, h) = (
+        (window.0 - 32.0).clamp(320.0, 860.0),
+        (window.1 - 48.0).clamp(240.0, 620.0),
+    );
+    let (x, y) = crate::ui::dialog_origin(
+        s,
+        "settings",
+        ((window.0 - w) / 2.0, (window.1 - h) / 2.0),
+        (w, h),
+        window,
+    );
+
+    let q = ui.query.text.trim().to_string();
+    let searching = !q.is_empty();
+    let active_sec = ui.section;
+    let in_sec = |sec: crate::commands::SettingsSection| {
+        searching || active_sec == crate::commands::SettingsSection::All || active_sec == sec
+    };
+
     let mut problems = col().w_full().gap(2.0);
     for p in &s.keymap.problems {
         problems = problems.child(text(p.clone()).color(c(&k.danger_text)));
@@ -1400,52 +1528,77 @@ pub fn settings(s: &App, window: (f32, f32)) -> El {
                 );
 
             let mut any_shown = false;
-            let show_app = any_appearance && in_sec(Sec::Appearance);
-            let show_fil = any_files && in_sec(Sec::Files);
-            let show_tab = any_tabbar && in_sec(Sec::TabBar);
-            let show_rec = any_recents && in_sec(Sec::Recents);
-            let show_wat = any_watcher && in_sec(Sec::Watcher);
-            let show_sta = any_startup && in_sec(Sec::Startup);
-            let show_web_c = show_web && in_sec(Sec::Web);
-            let show_perf_c = show_perf && in_sec(Sec::Performance);
-            let show_plu =
-                in_sec(Sec::Plugins) && (!searching || hit("Plugins install update extension"));
-            let show_sho = (shown_shortcuts > 0 || !searching) && in_sec(Sec::Shortcuts);
-            let show_upd = show_update && in_sec(Sec::Updates);
-
-            for (on, body) in [
-                (show_app, appearance),
-                (show_fil, files_card),
-                (show_tab, tabbar_card),
-                (show_rec, recents_card),
-                (show_wat, watcher_card),
-                (show_sta, startup_card),
-                (show_web_c, web_card),
-                (show_perf_c, perf_card),
-            ] {
-                if on {
+            let section_cards = [
+                (
+                    Sec::Appearance,
+                    in_sec(Sec::Appearance)
+                        .then(|| settings_appearance_card(s, &q))
+                        .flatten(),
+                ),
+                (
+                    Sec::Files,
+                    in_sec(Sec::Files)
+                        .then(|| settings_files_card(s, &q))
+                        .flatten(),
+                ),
+                (
+                    Sec::TabBar,
+                    in_sec(Sec::TabBar)
+                        .then(|| settings_tabbar_card(s, &q))
+                        .flatten(),
+                ),
+                (
+                    Sec::Recents,
+                    in_sec(Sec::Recents)
+                        .then(|| settings_recents_card(s, &q))
+                        .flatten(),
+                ),
+                (
+                    Sec::Watcher,
+                    in_sec(Sec::Watcher)
+                        .then(|| settings_watcher_card(s, &q))
+                        .flatten(),
+                ),
+                (
+                    Sec::Startup,
+                    in_sec(Sec::Startup)
+                        .then(|| settings_startup_card(s, ui, &q))
+                        .flatten(),
+                ),
+                (
+                    Sec::Web,
+                    in_sec(Sec::Web).then(|| settings_web_card(s, &q)).flatten(),
+                ),
+                (
+                    Sec::Performance,
+                    in_sec(Sec::Performance)
+                        .then(|| settings_perf_card(s, &q))
+                        .flatten(),
+                ),
+            ];
+            for (_, maybe_body) in section_cards {
+                if let Some(body) = maybe_body {
                     any_shown = true;
                     content = content.child(card(k, body));
                 }
             }
-            if show_plu {
+            if in_sec(Sec::Plugins)
+                && (!searching || settings_hit(&q, "Plugins install update extension"))
+            {
                 any_shown = true;
                 content = content.child(plugins_section(s, &q));
             }
-            if show_sho {
+            if in_sec(Sec::Shortcuts)
+                && let Some(body) = settings_shortcuts_card(s, ui, &q)
+            {
                 any_shown = true;
-                content = content.child(card(
-                    k,
-                    col()
-                        .w_full()
-                        .gap(6.0)
-                        .child(heading("Shortcuts"))
-                        .child(rows),
-                ));
+                content = content.child(card(k, body));
             }
-            if show_upd {
+            if in_sec(Sec::Updates)
+                && let Some(body) = settings_updates_card(s, &q)
+            {
                 any_shown = true;
-                content = content.child(card(k, updates_card));
+                content = content.child(card(k, body));
             }
             if !any_shown && searching {
                 content = content.child(
@@ -2086,23 +2239,29 @@ pub fn disk_analyzer_pane(s: &App, tab_id: u64) -> El {
             expanded: &std::collections::HashSet<crate::diskanalyzer::NodeId>,
             out: &mut Vec<(usize, crate::diskanalyzer::NodeId)>,
         ) {
-            if out.len() >= 500 {
-                return;
-            }
             out.push((depth, node_id));
             let node = graph.node(node_id);
             if node.is_dir && expanded.contains(&node_id) {
                 for &ch_id in &node.children {
                     flatten(graph, ch_id, depth + 1, expanded, out);
-                    if out.len() >= 500 {
-                        return;
-                    }
                 }
             }
         }
         flatten(graph, focused.id, 0, &da.expanded, &mut rows);
 
-        let mut list = col()
+        let row_count = rows.len();
+        let rows_rc = std::rc::Rc::new(rows);
+        let ver = (tab_id as usize)
+            .wrapping_mul(31)
+            .wrapping_add(da.scan_id as usize)
+            .wrapping_mul(31)
+            .wrapping_add(row_count)
+            .wrapping_mul(31)
+            .wrapping_add(da.focused)
+            .wrapping_mul(31)
+            .wrapping_add(da.expanded.len());
+
+        let list = col()
             .key("da-scroll")
             .w_full()
             .grow(1.0)
@@ -2112,112 +2271,151 @@ pub fn disk_analyzer_pane(s: &App, tab_id: u64) -> El {
             })
             .py(4.0)
             .px(8.0)
-            .gap(2.0);
-        for (idx, (depth, node_id)) in rows.into_iter().enumerate() {
-            let node = graph.node(node_id);
-            let is_dir = node.is_dir;
-            let is_exp = da.expanded.contains(&node_id);
-            let frac = (node.size as f32 / total as f32).clamp(0.0, 1.0);
-            let pct = (node.size as f64 * 100.0) / total as f64;
-            let p_open = node.path.clone();
-            let bar_col = bar_palette[idx % bar_palette.len()];
-            let chevron = if is_dir {
-                el().key(format!("da-tog-{idx}"))
-                    .role("button")
-                    .label(if is_exp { "Collapse" } else { "Expand" })
-                    .size(18.0, 18.0)
-                    .center()
-                    .radius(4.0)
-                    .hover_fill(c(&k.row_hover))
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.toggle_disk_node(tab_id, node_id))
-                    .child(text(if is_exp { "▾" } else { "▸" }).color(c(&k.text_secondary)))
-            } else {
-                el().size(18.0, 18.0)
-                    .center()
-                    .child(text("·").color(c(&k.text_muted)))
-            };
-            let name_el = if is_dir {
-                el().grow(1.0)
-                    .min_w(0.0)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.focus_disk_node(tab_id, node_id))
-                    .child(text(node.name.clone()).color(c(&k.text_primary)).truncate())
-            } else {
-                el().grow(1.0).min_w(0.0).child(
-                    text(node.name.clone())
-                        .color(c(&k.text_secondary))
-                        .truncate(),
-                )
-            };
-            let mut r = row()
-                .key(format!("da-row-{idx}"))
-                .w_full()
-                .h(28.0)
-                .pl(8.0 + (depth as f32) * 18.0)
-                .pr(8.0)
-                .gap(8.0)
-                .radius(5.0)
-                .items_center()
-                .hover_fill(c(&k.row_hover))
-                .child(chevron)
-                .child(name_el)
-                .child(
-                    row()
-                        .w(110.0)
-                        .h(6.0)
-                        .radius(3.0)
-                        .fill(c(&k.row_hover))
-                        .child(el().grow(frac.max(0.001)).h_full().fill(bar_col))
-                        .child(el().grow((1.0 - frac).max(0.001)).h_full()),
-                )
-                .child(el().w(52.0).justify_end().child(crate::ui::mono(
-                    format!("{pct:.1}%"),
-                    c(&k.text_muted),
-                    11.0,
-                )))
-                .child(el().w(78.0).justify_end().child(crate::ui::mono(
-                    trailmix_core::fmt::human_size(node.size),
-                    c(&k.text_primary),
-                    11.0,
-                )));
-            if is_dir {
-                r = r.child(
-                    el().key(format!("da-go-{idx}"))
-                        .role("button")
-                        .label("Open folder")
-                        .px(6.0)
-                        .py(2.0)
-                        .radius(4.0)
-                        .hover_fill(c(&k.border_subtle))
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |s: &mut App| {
-                            s.show_pane(crate::app::ActivePane::Files);
-                            s.dispatch(trailmix_explorer::Command::Navigate(p_open.clone()));
-                        })
-                        .child(text("↗").font(type_::LABEL).color(c(&k.text_muted))),
-                );
-            } else {
-                r = r.child(el().w(24.0));
-            }
-            if node_id != graph.root {
-                r = r.child(
-                    el().key(format!("da-del-{idx}"))
-                        .role("button")
-                        .label("Move to Trash")
-                        .size(24.0, 22.0)
-                        .radius(4.0)
-                        .center()
-                        .hover_fill(c(&k.danger_hover_bg))
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |s: &mut App| s.delete_disk_node(tab_id, node_id))
-                        .child(crate::icons::trash_icon(c(&k.danger_text))),
-                );
-            } else {
-                r = r.child(el().w(24.0));
-            }
-            list = list.child(r);
-        }
+            .child(
+                col()
+                    .key("da-rows")
+                    .w_full()
+                    .growth(rune::GrowthSpec::default())
+                    .virtual_rows(
+                        row_count,
+                        30.0,
+                        move |_s: &App, idx| std::borrow::Cow::Owned(format!("da-row-{idx}")),
+                        move |s: &App, idx| {
+                            let Some(&(depth, node_id)) = rows_rc.get(idx) else {
+                                return el().h(30.0);
+                            };
+                            let Some(da) = s.disk_analyzer_by_id(tab_id) else {
+                                return el().h(30.0);
+                            };
+                            let Some(graph) = &da.graph else {
+                                return el().h(30.0);
+                            };
+                            if node_id >= graph.nodes.len() {
+                                return el().h(30.0);
+                            }
+                            let k = &s.theme.tokens;
+                            let node = graph.node(node_id);
+                            let is_dir = node.is_dir;
+                            let is_exp = da.expanded.contains(&node_id);
+                            let frac = (node.size as f32 / total as f32).clamp(0.0, 1.0);
+                            let pct = (node.size as f64 * 100.0) / total as f64;
+                            let p_open = node.path.clone();
+                            let bar_col = bar_palette[idx % bar_palette.len()];
+                            let chevron = if is_dir {
+                                el().key(format!("da-tog-{idx}"))
+                                    .role("button")
+                                    .label(if is_exp { "Collapse" } else { "Expand" })
+                                    .size(18.0, 18.0)
+                                    .center()
+                                    .radius(4.0)
+                                    .hover_fill(c(&k.row_hover))
+                                    .cursor(Cursor::Pointer)
+                                    .on_press(move |s: &mut App| {
+                                        s.toggle_disk_node(tab_id, node_id)
+                                    })
+                                    .child(
+                                        text(if is_exp { "▾" } else { "▸" })
+                                            .color(c(&k.text_secondary)),
+                                    )
+                            } else {
+                                el().size(18.0, 18.0)
+                                    .center()
+                                    .child(text("·").color(c(&k.text_muted)))
+                            };
+                            let name_el = if is_dir {
+                                el().grow(1.0)
+                                    .min_w(0.0)
+                                    .cursor(Cursor::Pointer)
+                                    .on_press(move |s: &mut App| s.focus_disk_node(tab_id, node_id))
+                                    .child(
+                                        text(node.name.clone())
+                                            .color(c(&k.text_primary))
+                                            .truncate(),
+                                    )
+                            } else {
+                                el().grow(1.0).min_w(0.0).child(
+                                    text(node.name.clone())
+                                        .color(c(&k.text_secondary))
+                                        .truncate(),
+                                )
+                            };
+                            let mut r = row()
+                                .key(format!("da-row-{idx}"))
+                                .w_full()
+                                .h(28.0)
+                                .pl(8.0 + (depth as f32) * 18.0)
+                                .pr(8.0)
+                                .gap(8.0)
+                                .radius(5.0)
+                                .items_center()
+                                .hover_fill(c(&k.row_hover))
+                                .child(chevron)
+                                .child(name_el)
+                                .child(
+                                    row()
+                                        .w(110.0)
+                                        .h(6.0)
+                                        .radius(3.0)
+                                        .fill(c(&k.row_hover))
+                                        .child(el().grow(frac.max(0.001)).h_full().fill(bar_col))
+                                        .child(el().grow((1.0 - frac).max(0.001)).h_full()),
+                                )
+                                .child(el().w(52.0).justify_end().child(crate::ui::mono(
+                                    format!("{pct:.1}%"),
+                                    c(&k.text_muted),
+                                    11.0,
+                                )))
+                                .child(el().w(78.0).justify_end().child(crate::ui::mono(
+                                    trailmix_core::fmt::human_size(node.size),
+                                    c(&k.text_primary),
+                                    11.0,
+                                )));
+                            if is_dir {
+                                r = r.child(
+                                    el().key(format!("da-go-{idx}"))
+                                        .role("button")
+                                        .label("Open folder")
+                                        .px(6.0)
+                                        .py(2.0)
+                                        .radius(4.0)
+                                        .hover_fill(c(&k.border_subtle))
+                                        .cursor(Cursor::Pointer)
+                                        .on_press(move |s: &mut App| {
+                                            s.show_pane(crate::app::ActivePane::Files);
+                                            s.dispatch(trailmix_explorer::Command::Navigate(
+                                                p_open.clone(),
+                                            ));
+                                        })
+                                        .child(
+                                            text("↗").font(type_::LABEL).color(c(&k.text_muted)),
+                                        ),
+                                );
+                            } else {
+                                r = r.child(el().w(24.0));
+                            }
+                            if node_id != graph.root {
+                                r = r.child(
+                                    el().key(format!("da-del-{idx}"))
+                                        .role("button")
+                                        .label("Move to Trash")
+                                        .size(24.0, 22.0)
+                                        .radius(4.0)
+                                        .center()
+                                        .hover_fill(c(&k.danger_hover_bg))
+                                        .cursor(Cursor::Pointer)
+                                        .on_press(move |s: &mut App| {
+                                            s.delete_disk_node(tab_id, node_id)
+                                        })
+                                        .child(crate::icons::trash_icon(c(&k.danger_text))),
+                                );
+                            } else {
+                                r = r.child(el().w(24.0));
+                            }
+                            el().w_full().h(30.0).py(1.0).child(r)
+                        },
+                    )
+                    .virtual_rows_version(ver),
+            );
         content = content.child(list);
     }
 

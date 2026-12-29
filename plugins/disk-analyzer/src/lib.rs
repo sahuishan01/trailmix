@@ -24,13 +24,13 @@ unsafe extern "C" {
     fn host_stat_size(ptr: *const u8, len: i32) -> i64;
 }
 
-const HEAP: usize = 64 * 1024;
+const HEAP: usize = 256 * 1024;
 const MAX_PATH: usize = 4096;
 const MAX_COLUMN_PATHS: usize = 200;
 
 static mut HEAP_BUF: [u8; HEAP] = [0; HEAP];
 static mut HEAP_AT: usize = 0;
-static mut REPLY: [u8; 8192] = [0; 8192];
+static mut REPLY: [u8; 32 * 1024] = [0; 32 * 1024];
 static mut PATH_BUF: [u8; MAX_PATH] = [0; MAX_PATH];
 static mut SIZES: [i64; MAX_COLUMN_PATHS] = [0; MAX_COLUMN_PATHS];
 
@@ -127,30 +127,78 @@ fn for_each_string<'a>(arr: &'a [u8], mut f: impl FnMut(&'a [u8])) {
     }
 }
 
-/// Unescapes `\\`, `\"`, and `\/` into `out`, returning the written length.
+fn hex_nibble(b: u8) -> Option<u32> {
+    match b {
+        b'0'..=b'9' => Some((b - b'0') as u32),
+        b'a'..=b'f' => Some((b - b'a' + 10) as u32),
+        b'A'..=b'F' => Some((b - b'A' + 10) as u32),
+        _ => None,
+    }
+}
+
+/// Unescapes standard JSON string escapes (`\\`, `\"`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`,
+/// and `\uXXXX`) into `out`, returning the written length.
 fn unescape(raw: &[u8], out: &mut [u8]) -> usize {
     let mut r = 0;
     let mut w = 0;
     while r < raw.len() && w < out.len() {
         if raw[r] == b'\\' && r + 1 < raw.len() {
             match raw[r + 1] {
-                b'\\' => {
-                    out[w] = b'\\';
+                b'\\' | b'"' | b'/' => {
+                    out[w] = raw[r + 1];
                     r += 2;
                     w += 1;
                     continue;
                 }
-                b'"' => {
-                    out[w] = b'"';
+                b'b' => {
+                    out[w] = 0x08;
                     r += 2;
                     w += 1;
                     continue;
                 }
-                b'/' => {
-                    out[w] = b'/';
+                b'f' => {
+                    out[w] = 0x0C;
                     r += 2;
                     w += 1;
                     continue;
+                }
+                b'n' => {
+                    out[w] = b'\n';
+                    r += 2;
+                    w += 1;
+                    continue;
+                }
+                b'r' => {
+                    out[w] = b'\r';
+                    r += 2;
+                    w += 1;
+                    continue;
+                }
+                b't' => {
+                    out[w] = b'\t';
+                    r += 2;
+                    w += 1;
+                    continue;
+                }
+                b'u' if r + 5 < raw.len() => {
+                    if let (Some(h0), Some(h1), Some(h2), Some(h3)) = (
+                        hex_nibble(raw[r + 2]),
+                        hex_nibble(raw[r + 3]),
+                        hex_nibble(raw[r + 4]),
+                        hex_nibble(raw[r + 5]),
+                    ) {
+                        let cp = (h0 << 12) | (h1 << 8) | (h2 << 4) | h3;
+                        if let Some(ch) = char::from_u32(cp) {
+                            let mut tmp = [0u8; 4];
+                            let s = ch.encode_utf8(&mut tmp).as_bytes();
+                            if w + s.len() <= out.len() {
+                                out[w..w + s.len()].copy_from_slice(s);
+                                w += s.len();
+                            }
+                            r += 6;
+                            continue;
+                        }
+                    }
                 }
                 _ => {}
             }

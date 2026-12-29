@@ -187,6 +187,12 @@ impl App {
                 values,
                 ..
             } => self.store_cells(column, paths, values),
+            Event::ColumnsDropped { column, paths, .. } => {
+                for p in paths {
+                    self.column_asked
+                        .remove(&(column.clone(), PathBuf::from(p)));
+                }
+            }
             Event::Failed { plugin, error } => {
                 self.notice = Some(tidy(&format!("{plugin} failed: {error}")))
             }
@@ -411,36 +417,87 @@ impl App {
             self.column_cells.clear();
             self.column_asked.clear();
         }
-        let tab = self.explorer.active();
-        let first = (self.scroll_pos[0].get()[0] / crate::view::ROW_H).max(0.0) as usize;
+        let active_is_right = self.explorer.partner().is_some()
+            && self.explorer.partner_index() < Some(self.explorer.active_index());
         let rows = (self.win_size.get()[1] / crate::view::ROW_H) as usize + 24;
-        let from = first.saturating_sub(12);
-        let to = (first + rows).min(tab.display_len());
-        for col in &shown {
-            let mut paths: Vec<String> = Vec::new();
-            let mut ask: Vec<((String, PathBuf), Option<std::time::SystemTime>)> = Vec::new();
-            for i in from..to {
-                let Some(trailmix_explorer::Row::Entry(e)) = tab.display_row(i) else {
-                    continue;
-                };
-                let key = (col.id.clone(), e.path.clone());
-                let fresh = self
-                    .column_cells
-                    .get(&key)
-                    .is_some_and(|(m, _)| *m == e.modified);
-                if fresh || self.column_asked.get(&key) == Some(&e.modified) {
-                    continue;
-                }
-                paths.push(e.path.display().to_string());
-                ask.push((key, e.modified));
-                if paths.len() >= trailmix_plugin::MAX_COLUMN_PATHS {
-                    break;
-                }
-            }
-            if paths.is_empty() {
+        // Collect pending batches from both the active pane and (in split view) the partner pane,
+        // using each pane's own scroll offset.
+        type AskEntry = ((String, PathBuf), Option<std::time::SystemTime>);
+        let mut batches: Vec<(String, Vec<String>, Vec<AskEntry>)> = Vec::new();
+        let panes: [Option<(bool, usize)>; 2] = [
+            Some((false, usize::from(active_is_right))),
+            self.explorer
+                .partner()
+                .map(|_| (true, usize::from(!active_is_right))),
+        ];
+        for (passive, side) in panes.into_iter().flatten() {
+            let Some(tab) = (if passive {
+                self.explorer.partner()
+            } else {
+                Some(self.explorer.active())
+            }) else {
                 continue;
+            };
+            let first = (self.scroll_pos[side].get()[0] / crate::view::ROW_H).max(0.0) as usize;
+            let from = first.saturating_sub(12);
+            let to = (first + rows).min(tab.display_len());
+            let small_folder = tab.visible_len() <= trailmix_plugin::MAX_COLUMN_PATHS;
+            for col in &shown {
+                let mut any_needed = false;
+                for i in from..to {
+                    let Some(trailmix_explorer::Row::Entry(e)) = tab.display_row(i) else {
+                        continue;
+                    };
+                    let key = (col.id.clone(), e.path.clone());
+                    let fresh = self
+                        .column_cells
+                        .get(&key)
+                        .is_some_and(|(m, _)| *m == e.modified);
+                    if !fresh && self.column_asked.get(&key) != Some(&e.modified) {
+                        any_needed = true;
+                        break;
+                    }
+                }
+                if !any_needed {
+                    continue;
+                }
+                let mut paths: Vec<String> = Vec::new();
+                let mut ask: Vec<((String, PathBuf), Option<std::time::SystemTime>)> = Vec::new();
+                if small_folder {
+                    // Send all folder entries together so relative columns (like Space Share)
+                    // compute shares against the full folder total rather than a 1-file subset.
+                    for e in tab.visible().take(trailmix_plugin::MAX_COLUMN_PATHS) {
+                        let key = (col.id.clone(), e.path.clone());
+                        paths.push(e.path.display().to_string());
+                        ask.push((key, e.modified));
+                    }
+                } else {
+                    for i in from..to {
+                        let Some(trailmix_explorer::Row::Entry(e)) = tab.display_row(i) else {
+                            continue;
+                        };
+                        let key = (col.id.clone(), e.path.clone());
+                        let fresh = self
+                            .column_cells
+                            .get(&key)
+                            .is_some_and(|(m, _)| *m == e.modified);
+                        if fresh || self.column_asked.get(&key) == Some(&e.modified) {
+                            continue;
+                        }
+                        paths.push(e.path.display().to_string());
+                        ask.push((key, e.modified));
+                        if paths.len() >= trailmix_plugin::MAX_COLUMN_PATHS {
+                            break;
+                        }
+                    }
+                }
+                if !paths.is_empty() {
+                    batches.push((col.id.clone(), paths, ask));
+                }
             }
-            if host.request_columns(&col.id, paths).is_ok() {
+        }
+        for (col_id, paths, ask) in batches {
+            if host.request_columns(&col_id, paths).is_ok() {
                 self.column_asked.extend(ask);
             }
         }

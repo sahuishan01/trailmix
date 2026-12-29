@@ -14,6 +14,24 @@ fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
+#[cfg(not(target_os = "macos"))]
+fn same_trash_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let norm = |p: &Path| {
+            trailmix_core::places::plain(p)
+                .to_string_lossy()
+                .replace('/', "\\")
+                .to_lowercase()
+        };
+        norm(a) == norm(b)
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
 impl TrashBackend for SystemTrash {
     fn trash(&self, path: &Path) -> io::Result<()> {
         trash::delete(path).map_err(other)
@@ -21,21 +39,32 @@ impl TrashBackend for SystemTrash {
 
     #[cfg(not(target_os = "macos"))]
     fn restore(&self, original: &Path) -> io::Result<()> {
+        self.restore_many(&[original])
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn restore_many(&self, originals: &[&Path]) -> io::Result<()> {
         use trash::os_limited::{list, restore_all};
-        let mut matching: Vec<_> = list()
-            .map_err(other)?
-            .into_iter()
-            .filter(|i| i.original_path() == original)
-            .collect();
-        // The newest deletion of that path is the one the user just made.
-        matching.sort_by_key(|i| i.time_deleted);
-        match matching.pop() {
-            Some(item) => restore_all([item]).map_err(other),
-            None => Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "that item is no longer in the trash",
-            )),
+        if originals.is_empty() {
+            return Ok(());
         }
+        let mut all = list().map_err(other)?;
+        // Sort newest-first so taking the first match per path always restores the latest delete.
+        all.sort_by_key(|a| std::cmp::Reverse(a.time_deleted));
+        let mut chosen = Vec::with_capacity(originals.len());
+        for &orig in originals {
+            let Some(pos) = all
+                .iter()
+                .position(|i| same_trash_path(&i.original_path(), orig))
+            else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "that item is no longer in the trash",
+                ));
+            };
+            chosen.push(all.swap_remove(pos));
+        }
+        restore_all(chosen).map_err(other)
     }
 
     #[cfg(target_os = "macos")]

@@ -47,11 +47,16 @@ pub fn sweep() {
     }
 }
 
+static ARCHIVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl App {
     pub fn open_archive(&mut self, zip: PathBuf) {
         let dir = cache_dir(&zip);
         if dir.is_dir() {
             return self.archive_ready(zip, dir, None);
+        }
+        if !self.opening_archives.insert(dir.clone()) {
+            return;
         }
         self.info = Some(format!(
             "Opening {}…",
@@ -60,16 +65,18 @@ impl App {
                 .unwrap_or_default()
         ));
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        let seq = ARCHIVE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let work = {
             let (zip, dir) = (zip.clone(), dir.clone());
             move || {
                 let cancel = AtomicBool::new(false);
                 let parent = dir.parent().unwrap_or(&dir);
                 let partial = dir.with_file_name(format!(
-                    ".{}.partial",
+                    ".{}.partial-{}-{seq}",
                     dir.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "archive".into())
+                        .unwrap_or_else(|| "archive".into()),
+                    std::process::id(),
                 ));
                 let _ = std::fs::remove_dir_all(&partial);
                 let error = std::fs::create_dir_all(parent)
@@ -80,10 +87,15 @@ impl App {
                             .map_err(|e| e.to_string())
                     })
                     .and_then(|()| {
-                        std::fs::rename(&partial, &dir).map_err(|e| {
+                        if dir.is_dir() {
                             let _ = std::fs::remove_dir_all(&partial);
-                            e.to_string()
-                        })
+                            Ok(())
+                        } else {
+                            std::fs::rename(&partial, &dir).map_err(|e| {
+                                let _ = std::fs::remove_dir_all(&partial);
+                                e.to_string()
+                            })
+                        }
                     })
                     .err();
                 let _ = tx.send(Msg::Archive { zip, dir, error });
@@ -93,11 +105,13 @@ impl App {
             }
         };
         if let Err(e) = rune::task::spawn("trailmix-archive", work) {
+            self.opening_archives.remove(&dir);
             self.notice = Some(format!("Could not start a background task: {e}"));
         }
     }
 
     pub(crate) fn archive_ready(&mut self, zip: PathBuf, dir: PathBuf, error: Option<String>) {
+        self.opening_archives.remove(&dir);
         if let Some(e) = error {
             let _ = std::fs::remove_dir_all(&dir);
             self.info = None;
@@ -105,7 +119,6 @@ impl App {
             return;
         }
         // The zip's own folder name is inside the cache folder; open that.
-        self.archives.insert(dir.clone(), zip.clone());
         self.dispatch(Command::NewTab);
         self.dispatch(Command::Navigate(dir));
         self.info = Some(format!(

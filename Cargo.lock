@@ -4854,7 +4854,6 @@ dependencies = [
 name = "trailmix-webview"
 version = "0.0.2"
 dependencies = [
- "serde",
  "serde_json",
  "webview2-com",
  "windows",

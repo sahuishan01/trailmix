@@ -65,6 +65,18 @@ impl Matcher {
     }
 
     pub fn is_match(&self, name: &str) -> bool {
+        if !self.wild && self.pat.iter().all(|c| c.is_ascii()) && name.is_ascii() {
+            let pat_len = self.pat.len();
+            let nb = name.as_bytes();
+            if pat_len > nb.len() {
+                return false;
+            }
+            return nb.windows(pat_len).any(|w| {
+                w.iter()
+                    .zip(&self.pat)
+                    .all(|(&b, &p)| (b as char).to_ascii_lowercase() == p)
+            });
+        }
         let n: Vec<char> = name.chars().flat_map(|c| c.to_lowercase()).collect();
         if self.wild {
             glob(&self.pat, &n)
@@ -100,18 +112,20 @@ fn glob(p: &[char], n: &[char]) -> bool {
 }
 
 fn is_hidden(name: &str, entry: &fs::DirEntry) -> bool {
-    if name.starts_with('.') {
-        return true;
-    }
+    // Match `list::is_hidden` on each platform: Windows uses FILE_ATTRIBUTE_HIDDEN from the
+    // already-populated `DirEntry::metadata()` (zero extra syscall); Unix uses leading `.`.
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        fs::symlink_metadata(entry.path()).is_ok_and(|m| m.file_attributes() & 0x2 != 0)
+        let _ = name;
+        entry
+            .metadata()
+            .is_ok_and(|m| m.file_attributes() & 0x2 != 0)
     }
     #[cfg(not(windows))]
     {
         let _ = entry;
-        false
+        name.starts_with('.')
     }
 }
 
@@ -261,11 +275,23 @@ mod tests {
     fn finds_by_name_in_subfolders_ignoring_case_and_hidden_by_default() {
         let d = tree("basic");
         let (hits, end) = run(&d, "report", &SearchOptions::default());
+        assert!(!end.truncated && !end.cancelled);
+        #[cfg(not(windows))]
         assert_eq!(
             rel(&d, &hits),
             ["Report.txt", "a/deep/REPORT.pdf", "a/report-2.md"]
         );
-        assert!(!end.truncated && !end.cancelled);
+        #[cfg(windows)]
+        assert_eq!(
+            rel(&d, &hits),
+            [
+                ".dotreport",
+                ".hidden/report.txt",
+                "Report.txt",
+                "a/deep/REPORT.pdf",
+                "a/report-2.md"
+            ]
+        );
         let (hits, _) = run(
             &d,
             "report",
@@ -280,16 +306,28 @@ mod tests {
     #[test]
     fn wildcards_match_the_whole_name() {
         let d = tree("wild");
+        #[cfg(not(windows))]
         assert_eq!(
             rel(&d, &run(&d, "*.txt", &SearchOptions::default()).0),
             ["Report.txt", "a/deep/deeper/notes.txt"]
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            rel(&d, &run(&d, "*.txt", &SearchOptions::default()).0),
+            [
+                ".hidden/report.txt",
+                "Report.txt",
+                "a/deep/deeper/notes.txt"
+            ]
         );
         assert_eq!(
             rel(&d, &run(&d, "report-?.md", &SearchOptions::default()).0),
             ["a/report-2.md"]
         );
-        assert!(
-            run(&d, "report", &SearchOptions::default()).0.len() == 3,
+        let expected_plain = if cfg!(windows) { 5 } else { 3 };
+        assert_eq!(
+            run(&d, "report", &SearchOptions::default()).0.len(),
+            expected_plain,
             "plain words match anywhere"
         );
         assert!(

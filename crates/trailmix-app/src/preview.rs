@@ -12,32 +12,44 @@ use trailmix_core::preview::Preview;
 pub const MIN_W: f32 = 200.0;
 pub const MAX_W: f32 = 800.0;
 
+type PreviewStamp = Option<(Option<std::time::SystemTime>, u64)>;
+
 pub struct PreviewState {
     pub(crate) token: u64,
     pub path: PathBuf,
+    /// `(modified, size)` of the previewed entry when started, so disk edits trigger a refresh.
+    pub(crate) stamp: PreviewStamp,
     /// `None` while it is being read.
     pub content: Option<Preview>,
 }
 
 impl App {
-    /// The path the pane should show: the single selected item of the focused pane.
-    fn preview_subject(&self) -> Option<PathBuf> {
+    /// The path and metadata stamp the pane should show: the single selected item of the focused pane.
+    fn preview_subject(&self) -> Option<(PathBuf, PreviewStamp)> {
         if !self.settings.show_preview && !self.quick_look {
             return None;
         }
-        match self.explorer.active().selected_paths().as_slice() {
-            [one] => Some(one.clone()),
-            _ => None,
-        }
+        let tab = self.explorer.active();
+        let path = match tab.selected_paths().as_slice() {
+            [one] => one.clone(),
+            _ => return None,
+        };
+        let stamp = tab
+            .visible()
+            .find(|e| e.path == path)
+            .map(|e| (e.modified, e.size));
+        Some((path, stamp))
     }
 
-    /// Starts reading when the subject changed. Returns true if the view needs a redraw.
+    /// Starts reading when the subject or its metadata changed. Returns true if the view needs a redraw.
     pub fn sync_preview(&mut self) -> bool {
         let want = self.preview_subject();
-        if want.as_ref() == self.preview.as_ref().map(|p| &p.path) {
+        if want.as_ref().map(|(p, st)| (p, st))
+            == self.preview.as_ref().map(|p| (&p.path, &p.stamp))
+        {
             return false;
         }
-        let Some(path) = want else {
+        let Some((path, stamp)) = want else {
             self.preview = None;
             return true;
         };
@@ -52,6 +64,7 @@ impl App {
         self.preview = Some(PreviewState {
             token,
             path: path.clone(),
+            stamp,
             content: None,
         });
         let (tx, waker) = (self.tx.clone(), self.waker.clone());

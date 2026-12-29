@@ -9,7 +9,6 @@ use rune::tok::type_;
 use rune::{El, SurfaceFit, col, el, row, text};
 use std::borrow::Cow;
 use trailmix_core::{EntryKind, kind::Category};
-use trailmix_explorer::Row;
 
 pub const TILE_W: f32 = 112.0;
 pub const TILE_H: f32 = 116.0;
@@ -30,19 +29,10 @@ pub fn columns(s: &App, passive: bool) -> usize {
     ((pane / TILE_W).floor() as usize).max(1)
 }
 
-/// Display indices of the entries (group headings are not shown in the grid).
-fn entry_indices(s: &App, passive: bool) -> Vec<usize> {
-    let t = tab_for(s, passive);
-    (0..t.display_len())
-        .filter(|&i| matches!(t.display_row(i), Some(Row::Entry(_))))
-        .collect()
-}
-
 pub fn grid(s: &App, passive: bool) -> El {
     let cols = columns(s, passive);
-    let idx = std::rc::Rc::new(entry_indices(s, passive));
-    let rows = idx.len().div_ceil(cols);
-    let (i1, i2) = (idx.clone(), idx);
+    let count = tab_for(s, passive).visible_len();
+    let rows = count.div_ceil(cols);
     col()
         .key(pk(s, passive, "tiles"))
         .grow(1.0)
@@ -53,16 +43,19 @@ pub fn grid(s: &App, passive: bool) -> El {
             TILE_H,
             move |s: &App, r| Cow::Owned(pk(s, passive, &format!("tile-row-{cols}-{r}"))),
             move |s: &App, r| {
+                let t = tab_for(s, passive);
                 let mut line = row().w_full().px(12.0).h(TILE_H);
-                for &d in i1.iter().skip(r * cols).take(cols) {
-                    if let Some(Row::Entry(e)) = tab_for(s, passive).display_row(d) {
+                let start = r * cols;
+                let end = (start + cols).min(t.visible_len());
+                for i in start..end {
+                    if let Some(e) = t.visible_at(i) {
                         line = line.child(tile(s, e, passive));
                     }
                 }
                 line
             },
         )
-        .virtual_rows_version(i2.len())
+        .virtual_rows_version(count)
 }
 
 fn tile(s: &App, e: &trailmix_core::Entry, passive: bool) -> El {

@@ -9,7 +9,6 @@
 mod rar;
 
 use jiff::civil::DateTime as Civil;
-use jiff::tz::TimeZone;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
@@ -17,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
-use trailmix_core::ops::{OpError, Progress, unique_path};
+use trailmix_core::ops::{OpError, Progress, total_bytes, unique_path};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime as ZipTime, ZipArchive, ZipWriter};
 
@@ -114,20 +113,10 @@ fn from_zip_time(t: ZipTime) -> Option<SystemTime> {
     )
     .ok()?;
     let ts = civil
-        .to_zoned_datetime(TimeZone::system())
+        .to_zoned_datetime(trailmix_core::fmt::system_zone().clone())
         .ok()?
         .timestamp();
     SystemTime::try_from(ts).ok()
-}
-
-fn total_bytes(p: &Path) -> u64 {
-    match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::read_dir(p)
-            .map(|rd| rd.flatten().map(|e| total_bytes(&e.path())).sum())
-            .unwrap_or(0),
-        Ok(m) if m.is_file() => m.len(),
-        _ => 0,
-    }
 }
 
 struct Pump<'a> {
@@ -298,6 +287,41 @@ pub fn extract(
     if is_rar(zip_path) {
         return rar::extract_rar(zip_path, dest, cancel, progress);
     }
+    extract_zip_impl(zip_path, dest, None, None, cancel, progress)
+}
+
+/// Extracts a ZIP archive (never RAR) enforcing strict uncompressed byte and entry-count caps.
+pub fn extract_zip_bounded(
+    zip_path: &Path,
+    dest: &Path,
+    max_bytes: u64,
+    max_entries: usize,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<ExtractReport, OpError> {
+    if is_rar(zip_path) {
+        return Err(OpError::Invalid(
+            "RAR archives are not allowed for bounded extraction".into(),
+        ));
+    }
+    extract_zip_impl(
+        zip_path,
+        dest,
+        Some(max_bytes),
+        Some(max_entries),
+        cancel,
+        progress,
+    )
+}
+
+fn extract_zip_impl(
+    zip_path: &Path,
+    dest: &Path,
+    max_bytes: Option<u64>,
+    max_entries: Option<usize>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<ExtractReport, OpError> {
     if dest.exists() {
         return Err(OpError::Invalid(format!(
             "{} already exists",
@@ -309,9 +333,17 @@ pub fn extract(
         zip_path,
         ZipArchive::new(BufReader::with_capacity(BUF, file)),
     )?;
+    if let Some(limit) = max_entries
+        && archive.len() > limit
+    {
+        return Err(OpError::Invalid(format!(
+            "archive has too many entries (limit {limit})"
+        )));
+    }
     let mut report = ExtractReport::default();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
-    let mut files: Vec<(usize, u64)> = Vec::new();
+    let mut seen_files: HashSet<String> = HashSet::new();
+    let mut files: Vec<(usize, PathBuf, u64)> = Vec::new();
     let mut total: u64 = 0;
 
     for i in 0..archive.len() {
@@ -319,8 +351,8 @@ pub fn extract(
             return Err(OpError::Cancelled);
         }
         let entry = zip_err(zip_path, archive.by_index_raw(i))?;
-        // `enclosed_name` is None for absolute paths and anything that climbs out with `..`.
-        let Some(rel) = entry.enclosed_name() else {
+        // Normalize and reject any `..`, `.`, drive prefix, or absolute path.
+        let Some(rel) = entry.enclosed_name().and_then(|p| rar::safe_rel_path(&p)) else {
             report.skipped_unsafe += 1;
             continue;
         };
@@ -333,18 +365,52 @@ pub fn extract(
             dirs.insert(out);
             report.dirs += 1;
         } else {
+            let dedup_key = if cfg!(any(windows, target_os = "macos")) {
+                rel.to_string_lossy().to_lowercase()
+            } else {
+                rel.to_string_lossy().into_owned()
+            };
+            if !seen_files.insert(dedup_key) {
+                continue;
+            }
             let sz = entry.size();
-            total = total.saturating_add(sz);
+            if sz == u64::MAX {
+                return Err(OpError::Invalid(
+                    "archive declares an invalid file size".into(),
+                ));
+            }
+            total = total
+                .checked_add(sz)
+                .ok_or_else(|| OpError::Invalid("archive uncompressed size overflows".into()))?;
+            if let Some(limit) = max_bytes
+                && total > limit
+            {
+                return Err(OpError::Invalid(format!(
+                    "archive uncompressed size exceeds limit ({} MiB)",
+                    limit / (1024 * 1024)
+                )));
+            }
             if let Some(parent) = out.parent() {
                 dirs.insert(parent.to_path_buf());
             }
-            files.push((i, sz));
+            files.push((i, rel, sz));
         }
     }
     drop(archive);
 
+    if let Some(parent) = dest.parent()
+        && let Some(sp) = trailmix_core::places::space_of(parent)
+        && total > sp.free
+    {
+        return Err(OpError::Invalid(
+            "archive requires more free space than available on this drive".into(),
+        ));
+    }
+
     io_err(dest, fs::create_dir(dest))?;
-    let result = extract_entries(zip_path, dest, dirs, files, total, report, cancel, progress);
+    let result = extract_entries(
+        zip_path, dest, dirs, files, total, max_bytes, report, cancel, progress,
+    );
     if result.is_err() {
         let _ = fs::remove_dir_all(dest);
     }
@@ -356,8 +422,9 @@ fn extract_entries(
     zip_path: &Path,
     dest: &Path,
     dirs: HashSet<PathBuf>,
-    mut files: Vec<(usize, u64)>,
+    mut files: Vec<(usize, PathBuf, u64)>,
     total: u64,
+    max_bytes: Option<u64>,
     mut report: ExtractReport,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&Progress),
@@ -370,7 +437,7 @@ fn extract_entries(
     }
 
     // Start the biggest files first so no single large entry dominates the tail.
-    files.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));
+    files.sort_unstable_by_key(|a| std::cmp::Reverse(a.2));
 
     progress(&Progress {
         bytes_done: 0,
@@ -445,13 +512,10 @@ fn extract_entries(
                     if idx >= files.len() {
                         return;
                     }
-                    let entry_index = files[idx].0;
+                    let (entry_index, ref rel, _) = files[idx];
                     let res = (|| -> Result<(), OpError> {
                         let mut entry = zip_err(zip_path, local_archive.by_index(entry_index))?;
-                        let Some(rel) = entry.enclosed_name() else {
-                            return Ok(());
-                        };
-                        let out = dest.join(&rel);
+                        let out = dest.join(rel);
                         let declared = entry.size();
                         let mut f = io_err(
                             &out,
@@ -482,8 +546,17 @@ fn extract_entries(
                                     rel.display()
                                 )));
                             }
+                            let done_now = bytes_done.fetch_add(n as u64, Ordering::Relaxed)
+                                .saturating_add(n as u64);
+                            if let Some(limit) = max_bytes
+                                && done_now > limit
+                            {
+                                return Err(OpError::Invalid(format!(
+                                    "archive uncompressed size exceeds limit ({} MiB)",
+                                    limit / (1024 * 1024)
+                                )));
+                            }
                             io_err(&out, f.write_all(&buf[..n]))?;
-                            bytes_done.fetch_add(n as u64, Ordering::Relaxed);
                         }
                         if let Some(t) = entry.last_modified().and_then(from_zip_time) {
                             let _ = f.set_modified(t);

@@ -894,4 +894,23 @@ mod split_tests {
         let unique: std::collections::HashSet<&str> = labels.iter().map(String::as_str).collect();
         assert_eq!(labels.len(), unique.len(), "duplicate headers: {labels:?}");
     }
+
+    #[test]
+    fn select_all_and_toggle_and_context_menu_keep_focus_valid() {
+        let mut ex = loaded(vec![file("a.txt"), file("b.txt")]);
+        // Select::All focuses the first visible item when focus was unset.
+        ex.update(Command::Select(Select::All));
+        assert_eq!(ex.active().focus(), Some(id("a.txt")));
+
+        // Deselecting the focused item via Toggle moves focus to the remaining selected item.
+        ex.update(Command::Select(Select::Toggle(id("a.txt"))));
+        assert_eq!(ex.active().selection, HashSet::from([id("b.txt")]));
+        assert_eq!(ex.active().focus(), Some(id("b.txt")));
+
+        // Re-selecting a.txt focuses a.txt, then right-clicking already-selected b.txt focuses b.txt.
+        ex.update(Command::Select(Select::Toggle(id("a.txt"))));
+        assert_eq!(ex.active().focus(), Some(id("a.txt")));
+        let _ = ex.context_menu(crate::menu::Target::Entry(id("b.txt")));
+        assert_eq!(ex.active().focus(), Some(id("b.txt")));
+    }
 }

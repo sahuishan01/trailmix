@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 /// Stable identity of a directory entry: a hash of its full path. It survives refreshes so the
@@ -72,12 +73,27 @@ pub fn list_dir(
     dir: &Path,
     opts: &ListOptions,
     chunk: usize,
+    sink: impl FnMut(Vec<Entry>),
+) -> std::io::Result<ListReport> {
+    let never = AtomicBool::new(false);
+    list_dir_cancellable(dir, opts, chunk, &never, sink)
+}
+
+/// Like [`list_dir`], stopping promptly when `cancel` is set to `true`.
+pub fn list_dir_cancellable(
+    dir: &Path,
+    opts: &ListOptions,
+    chunk: usize,
+    cancel: &AtomicBool,
     mut sink: impl FnMut(Vec<Entry>),
 ) -> std::io::Result<ListReport> {
     let chunk = chunk.max(1);
     let mut report = ListReport::default();
     let mut batch = Vec::with_capacity(chunk);
     for item in std::fs::read_dir(dir)? {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(report);
+        }
         let Ok(item) = item else {
             report.skipped += 1;
             continue;
@@ -116,10 +132,13 @@ pub fn list_dir(
             modified,
         });
         if batch.len() >= chunk {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(report);
+            }
             sink(std::mem::replace(&mut batch, Vec::with_capacity(chunk)));
         }
     }
-    if !batch.is_empty() {
+    if !batch.is_empty() && !cancel.load(Ordering::Relaxed) {
         sink(batch);
     }
     Ok(report)

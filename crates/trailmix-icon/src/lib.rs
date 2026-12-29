@@ -68,19 +68,19 @@ fn bezier(t: f32) -> (f32, f32) {
     )
 }
 
-/// Distance to the trail's centre line, by sampling the cached curve (plenty at icon sizes).
-fn trail_dist(x: f32, y: f32) -> f32 {
+/// True when `(x, y)` lies inside the trail stroke (squared-distance check, no `sqrt` per sample).
+fn on_trail_curve(x: f32, y: f32) -> bool {
     static SAMPLES: std::sync::OnceLock<[(f32, f32); 49]> = std::sync::OnceLock::new();
     // Far from the curve's control box nothing can touch it: skip the sampling.
-    let near = (0.2..=0.8).contains(&x) && (0.3..=0.95).contains(&y);
-    if !near {
-        return f32::MAX;
+    if !(0.2..=0.8).contains(&x) || !(0.3..=0.95).contains(&y) {
+        return false;
     }
     let pts = SAMPLES.get_or_init(|| std::array::from_fn(|i| bezier(i as f32 / 48.0)));
-    pts.iter()
-        .map(|&(bx, by)| (x - bx).hypot(y - by))
-        .fold(f32::MAX, f32::min)
-        - TRAIL_W / 2.0
+    let r_sq = (TRAIL_W * 0.5) * (TRAIL_W * 0.5);
+    pts.iter().any(|&(bx, by)| {
+        let (dx, dy) = (x - bx, y - by);
+        dx * dx + dy * dy <= r_sq
+    })
 }
 
 /// The colour at a point, with coverage 0 or 1 (the caller supersamples for smooth edges).
@@ -88,14 +88,16 @@ fn sample(p: &Palette, x: f32, y: f32) -> Option<[u8; 3]> {
     if round_rect_dist(TILE, x, y) > 0.0 {
         return None;
     }
-    let on_trail =
-        trail_dist(x, y) <= 0.0 || DOTS.iter().any(|&(cx, cy, r)| (x - cx).hypot(y - cy) <= r);
     let on_folder = round_rect_dist(BODY, x, y) <= 0.0 || round_rect_dist(TAB, x, y) <= 0.0;
-    Some(match (on_folder, on_trail) {
-        (true, true) => p.trail,
-        (true, false) => p.folder,
-        _ => p.tile,
-    })
+    if !on_folder {
+        return Some(p.tile);
+    }
+    let on_trail = on_trail_curve(x, y)
+        || DOTS.iter().any(|&(cx, cy, r)| {
+            let (dx, dy) = (x - cx, y - cy);
+            dx * dx + dy * dy <= r * r
+        });
+    Some(if on_trail { p.trail } else { p.folder })
 }
 
 /// Renders `size`×`size` straight-alpha RGBA, 4×4 supersampled.

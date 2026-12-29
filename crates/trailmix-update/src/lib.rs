@@ -154,8 +154,34 @@ pub fn newest(releases: &serde_json::Value) -> Option<Version> {
 
 /// Asks GitHub for the newest newer release. `release: None` means you are up to date.
 pub fn check(current: Version, prereleases: bool) -> Result<Checked, String> {
+    let a = agent();
+    // When on the stable channel, query `/releases/latest` first so a stable release is never
+    // hidden behind >20 newer CI prerelease builds.
+    if !prereleases {
+        let latest_url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+        if let Ok(resp) = a
+            .get(&latest_url)
+            .set("Accept", "application/vnd.github+json")
+            .call()
+        {
+            let mut body = Vec::new();
+            if resp
+                .into_reader()
+                .take(1024 * 1024)
+                .read_to_end(&mut body)
+                .is_ok()
+                && let Ok(one) = serde_json::from_slice::<serde_json::Value>(&body)
+            {
+                let arr = serde_json::Value::Array(vec![one]);
+                return Ok(Checked {
+                    release: pick(&arr, current, false),
+                    newest: newest(&arr),
+                });
+            }
+        }
+    }
     let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=20");
-    let resp = agent()
+    let resp = a
         .get(&url)
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -196,35 +222,45 @@ pub fn download(rel: &Release, dir: &Path) -> Result<PathBuf, String> {
     let want = parse_checksum(&sum).ok_or("the published checksum is malformed")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(&rel.installer_name);
+    let part = dir.join(format!("{}.part", rel.installer_name));
     let resp = a
         .get(&rel.installer_url)
         .call()
         .map_err(|e| format!("download failed: {e}"))?;
     let mut src = resp.into_reader().take(MAX_INSTALLER + 1);
-    let mut out = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
     let (mut hash, mut total, mut buf) = (Sha256::new(), 0u64, vec![0u8; 64 * 1024]);
-    loop {
-        let n = src
-            .read(&mut buf)
-            .map_err(|e| format!("download failed: {e}"))?;
-        if n == 0 {
-            break;
+    let write_res = (|| -> Result<(), String> {
+        loop {
+            let n = src
+                .read(&mut buf)
+                .map_err(|e| format!("download failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > MAX_INSTALLER {
+                return Err("the installer is larger than expected".into());
+            }
+            hash.update(&buf[..n]);
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         }
-        total += n as u64;
-        if total > MAX_INSTALLER {
-            drop(out);
-            let _ = std::fs::remove_file(&path);
-            return Err("the installer is larger than expected".into());
-        }
-        hash.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-    }
+        Ok(())
+    })();
     drop(out);
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != want {
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&part);
         return Err("the download does not match its published checksum".into());
     }
+    std::fs::rename(&part, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        e.to_string()
+    })?;
     Ok(path)
 }
 
@@ -265,7 +301,7 @@ pub fn parse_github_plugin_source(input: &str) -> Result<PluginSource, String> {
     if raw.is_empty() {
         return Err("Enter a GitHub repo (owner/repo) or release URL".into());
     }
-    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if raw.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'\\') {
         return Err("Invalid characters in plugin URL".into());
     }
     let path = if let Some(rest) = raw.strip_prefix("https://github.com/") {
@@ -281,6 +317,12 @@ pub fn parse_github_plugin_source(input: &str) -> Result<PluginSource, String> {
         .unwrap_or(path)
         .trim_matches('/');
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts
+        .iter()
+        .any(|&p| p == "." || p == ".." || p.contains(".."))
+    {
+        return Err("Invalid path segments in plugin URL".into());
+    }
     if parts.len() < 2 {
         return Err("Expected owner/repo or https://github.com/owner/repo".into());
     }
@@ -318,8 +360,8 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
         .user_agent("trailmix-updater")
         .https_only(true)
         .build();
-    let (url, file_name) = match source {
-        PluginSource::DirectUrl { url, file_name } => (url, file_name),
+    let (url, file_name, sha256_url) = match source {
+        PluginSource::DirectUrl { url, file_name } => (url, file_name, None),
         PluginSource::Repo { owner, repo } => {
             let api = format!("https://api.github.com/repos/{owner}/{repo}/releases");
             let resp = agent
@@ -331,14 +373,23 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
                 serde_json::from_reader(resp.into_reader().take(2 * 1024 * 1024))
                     .map_err(|e| format!("invalid GitHub releases JSON: {e}"))?;
             let prefix = format!("https://github.com/{owner}/{repo}/releases/download/");
-            let mut chosen: Option<(String, String)> = None;
-            let mut fallback_zip: Option<(String, String)> = None;
+            let mut chosen: Option<(String, String, Option<String>)> = None;
+            let mut fallback_zip: Option<(String, String, Option<String>)> = None;
             if let Some(arr) = releases.as_array() {
                 for r in arr {
-                    if r["draft"].as_bool() == Some(true) {
+                    if r["draft"].as_bool() == Some(true) || r["prerelease"].as_bool() == Some(true)
+                    {
                         continue;
                     }
                     let assets = r["assets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    let find_sha = |asset_name: &str| -> Option<String> {
+                        let want = format!("{asset_name}.sha256");
+                        assets.iter().find_map(|a| {
+                            let n = a["name"].as_str()?;
+                            let dl = a["browser_download_url"].as_str()?;
+                            (n == want && dl.starts_with(&prefix)).then(|| dl.to_string())
+                        })
+                    };
                     for a in assets {
                         let (Some(name), Some(dl)) =
                             (a["name"].as_str(), a["browser_download_url"].as_str())
@@ -353,10 +404,10 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
                         }
                         let lower = name.to_ascii_lowercase();
                         if lower.ends_with(".tmplugin") {
-                            chosen = Some((dl.to_string(), name.to_string()));
+                            chosen = Some((dl.to_string(), name.to_string(), find_sha(name)));
                             break;
                         } else if lower.ends_with(".zip") && fallback_zip.is_none() {
-                            fallback_zip = Some((dl.to_string(), name.to_string()));
+                            fallback_zip = Some((dl.to_string(), name.to_string(), find_sha(name)));
                         }
                     }
                     if chosen.is_some() || fallback_zip.is_some() {
@@ -365,9 +416,20 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
                 }
             }
             chosen.or(fallback_zip).ok_or_else(|| {
-                format!("no .tmplugin or .zip release asset found in {owner}/{repo}")
+                format!("no stable .tmplugin or .zip release asset found in {owner}/{repo}")
             })?
         }
+    };
+    let expected_sha = if let Some(ref sum_url) = sha256_url {
+        let txt = agent
+            .get(sum_url)
+            .call()
+            .map_err(|e| format!("plugin checksum download failed: {e}"))?
+            .into_string()
+            .map_err(|e| format!("plugin checksum download failed: {e}"))?;
+        Some(parse_checksum(&txt).ok_or("the plugin's published checksum is malformed")?)
+    } else {
+        None
     };
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(&file_name);
@@ -380,19 +442,36 @@ pub fn download_github_plugin(input: &str, dest_dir: &Path) -> Result<PathBuf, S
     let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
     let mut buf = [0u8; 16 * 1024];
     let mut total: u64 = 0;
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let mut hash = Sha256::new();
+    let dl_res = (|| -> Result<(), String> {
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > MAX_PLUGIN_PACKAGE {
+                return Err("plugin download exceeds 24 MiB limit".into());
+            }
+            if expected_sha.is_some() {
+                hash.update(&buf[..n]);
+            }
+            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         }
-        total += n as u64;
-        if total > MAX_PLUGIN_PACKAGE {
-            let _ = std::fs::remove_file(&part);
-            return Err("plugin download exceeds 24 MiB limit".into());
-        }
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-    }
+        Ok(())
+    })();
     drop(file);
+    if let Err(e) = dl_res {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    if let Some(want) = expected_sha {
+        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if got != want {
+            let _ = std::fs::remove_file(&part);
+            return Err("the plugin download does not match its published checksum".into());
+        }
+    }
     std::fs::rename(&part, &dest).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         e.to_string()
@@ -498,6 +577,9 @@ mod tests {
             "https://evil.example/a/b",
             "../etc/passwd",
             "https://github.com/a/b/releases/download/v1/plugin.exe",
+            "https://github.com/a/b/releases/download/v1/../../../other/repo/archive/main.zip",
+            "https://github.com/a/b/releases/download/v1/a\\b.tmplugin",
+            "https://github.com/a/b/releases/download/v1/bad name.tmplugin",
         ] {
             assert!(
                 parse_github_plugin_source(bad).is_err(),

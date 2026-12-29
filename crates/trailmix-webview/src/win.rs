@@ -47,7 +47,7 @@ pub fn focus_owner(hwnd: usize) {
 
 /// Trims working sets of `root_pid` and all its descendant processes (GPU, renderer, utility)
 /// so Windows moves idle WebView2 pages into its compressed memory store.
-fn trim_process_tree(root_pid: u32) {
+pub(crate) fn trim_process_tree(root_pid: u32) {
     use std::collections::HashMap;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -171,6 +171,24 @@ impl WebView2Adapter {
                     Ok(())
                 })),
                 &mut nav_token,
+            );
+
+            // Enforce the exact same URL allowlist on embedded `<iframe>` subframe navigations.
+            let mut frame_nav_token: i64 = 0;
+            let _ = webview.add_FrameNavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+                    if let Some(args) = args {
+                        let mut raw_uri = windows::core::PWSTR::null();
+                        if args.Uri(&mut raw_uri).is_ok() {
+                            let uri = take_pwstr(raw_uri);
+                            if crate::policy::validate_url(&uri).is_err() {
+                                let _ = args.SetCancel(true);
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut frame_nav_token,
             );
 
             let mut popup_token: i64 = 0;
@@ -410,51 +428,40 @@ impl NativeWebView for WebView2Adapter {
                     let _ = ctrl.SetIsVisible(false);
                 }
             }
-            if !audio && let Some(wv) = com.webview.as_ref() {
-                if let Ok(wv19) = wv.cast::<ICoreWebView2_19>() {
-                    unsafe {
-                        let _ = wv19
-                            .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
-                    }
-                }
-                if let Ok(wv3) = wv.cast::<ICoreWebView2_3>() {
-                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
-                    unsafe {
-                        let _ = wv3.TrySuspend(&handler);
-                    }
-                }
-                let mut bpid: u32 = 0;
-                if unsafe { wv.BrowserProcessId(&mut bpid) }.is_ok() && bpid != 0 {
-                    trim_process_tree(bpid);
+            if !audio
+                && let Some(wv) = com.webview.as_ref()
+                && let Ok(wv3) = wv.cast::<ICoreWebView2_3>()
+            {
+                let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                unsafe {
+                    let _ = wv3.TrySuspend(&handler);
                 }
             }
         }
         Ok(())
     }
 
+    fn browser_process_id(&self) -> Option<u32> {
+        let wv = self.com.as_ref()?.webview.as_ref()?;
+        let mut bpid: u32 = 0;
+        (unsafe { wv.BrowserProcessId(&mut bpid) }.is_ok() && bpid != 0).then_some(bpid)
+    }
+
     fn resume(&mut self) -> Result<(), String> {
         self.suspended = false;
-        if let Some(com) = self.com.as_ref() {
-            if let Some(wv) = com.webview.as_ref()
-                && let Ok(wv19) = wv.cast::<ICoreWebView2_19>()
-            {
-                unsafe {
-                    let _ = wv19
-                        .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-                }
-            }
-            if let Some(ctrl) = com.controller.as_ref() {
-                let rect = RECT {
-                    left: self.bounds.x,
-                    top: self.bounds.y,
-                    right: self.bounds.x + self.bounds.width as i32,
-                    bottom: self.bounds.y + self.bounds.height as i32,
-                };
-                unsafe {
-                    let _ = ctrl.SetIsVisible(true);
-                    let _ = ctrl.SetBounds(rect);
-                    let _ = ctrl.NotifyParentWindowPositionChanged();
-                }
+        if let Some(com) = self.com.as_ref()
+            && let Some(ctrl) = com.controller.as_ref()
+        {
+            let rect = RECT {
+                left: self.bounds.x,
+                top: self.bounds.y,
+                right: self.bounds.x + self.bounds.width as i32,
+                bottom: self.bounds.y + self.bounds.height as i32,
+            };
+            unsafe {
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.SetBounds(rect);
+                let _ = ctrl.NotifyParentWindowPositionChanged();
             }
         }
         Ok(())
@@ -488,18 +495,41 @@ impl NativeWebView for WebView2Adapter {
             "JSON.stringify({scroll_y:window.scrollY||0,video_time:(function(){var v=document.querySelector('video');return v&&!isNaN(v.currentTime)?v.currentTime:null;})()})",
         );
         let out = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
         let out_ref = std::rc::Rc::clone(&out);
-        let _ = ExecuteScriptCompletedHandler::wait_for_async_operation(
-            Box::new(move |handler| {
-                unsafe { wv.ExecuteScript(PCWSTR(script.as_ptr()), &handler) }
-                    .map_err(webview2_com::Error::WindowsError)
-            }),
-            Box::new(move |err, json| {
-                err?;
+        let done_ref = std::rc::Rc::clone(&done);
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |err, json| {
+            if err.is_ok() {
                 *out_ref.borrow_mut() = Some(json);
-                Ok(())
-            }),
-        );
+            }
+            done_ref.set(true);
+            Ok(())
+        }));
+        if unsafe { wv.ExecuteScript(PCWSTR(script.as_ptr()), &handler) }.is_err() {
+            return crate::TabSnapshot::default();
+        }
+        // Bound the snapshot wait so a hung or alerting page never freezes Trailmix.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+        while !done.get() && std::time::Instant::now() < deadline {
+            let got = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                    &mut msg,
+                    None,
+                    0,
+                    0,
+                    windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+                )
+            };
+            if got.as_bool() {
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
+                    windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
+                }
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
         let Some(raw) = out.borrow_mut().take() else {
             return crate::TabSnapshot::default();
         };
@@ -519,8 +549,12 @@ impl NativeWebView for WebView2Adapter {
         let Some(wv) = self.com.as_ref().and_then(|c| c.webview.as_ref()).cloned() else {
             return;
         };
-        let scroll_y = snap.scroll_y;
-        let video_js = match snap.video_time {
+        let scroll_y = if snap.scroll_y.is_finite() && snap.scroll_y >= 0.0 {
+            snap.scroll_y
+        } else {
+            0.0
+        };
+        let video_js = match snap.video_time.filter(|t| t.is_finite() && *t >= 0.0) {
             Some(t) => format!(
                 "setTimeout(function(){{var v=document.querySelector('video');if(v){{try{{v.currentTime={t};}}catch(e){{}}}}}},1200);"
             ),
@@ -528,20 +562,29 @@ impl NativeWebView for WebView2Adapter {
         };
         let js = format!("setTimeout(function(){{window.scrollTo(0,{scroll_y});}},400);{video_js}");
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let token_slot = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let token_cb = token_slot.clone();
         let wv_cb = wv.clone();
         let mut token: i64 = 0;
-        let _ = unsafe {
+        let ok = unsafe {
             wv.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_sender, _args| {
                     if !done.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         let hjs = HSTRING::from(js.as_str());
                         let _ = wv_cb.ExecuteScript(PCWSTR(hjs.as_ptr()), None);
+                        let tok = token_cb.load(std::sync::atomic::Ordering::Acquire);
+                        if tok != 0 {
+                            let _ = wv_cb.remove_NavigationCompleted(tok);
+                        }
                     }
                     Ok(())
                 })),
                 &mut token,
             )
         };
+        if ok.is_ok() {
+            token_slot.store(token, std::sync::atomic::Ordering::Release);
+        }
     }
 
     fn destroy(&mut self) {

@@ -47,16 +47,17 @@ impl FolderViews {
         if fv.next_stamp < max_stamp {
             fv.next_stamp = max_stamp;
         }
-        while fv.folders.len() > MAX_FOLDERS {
-            let Some(oldest) = fv
+        if fv.folders.len() > MAX_FOLDERS {
+            let excess = fv.folders.len() - MAX_FOLDERS;
+            let mut entries: Vec<(u64, String)> = fv
                 .folders
                 .iter()
-                .min_by_key(|(_, v)| v.stamp)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            fv.folders.remove(&oldest);
+                .map(|(k, v)| (v.stamp, k.clone()))
+                .collect();
+            entries.select_nth_unstable_by_key(excess - 1, |(stamp, _)| *stamp);
+            for (_, k) in entries.into_iter().take(excess) {
+                fv.folders.remove(&k);
+            }
         }
         fv
     }
@@ -202,6 +203,26 @@ mod tests {
         let mut v = FolderViews::load(&f);
         v.set_group(Path::new("/new"), Some("name".into()));
         assert!(v.get(Path::new("/new")).unwrap().stamp > 500);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn load_evicts_oldest_entries_above_max_folders() {
+        let dir = std::env::temp_dir().join(format!("tm-views-evict-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("folder_views.toml");
+        let mut toml = String::from("next_stamp = 0\n");
+        let total = MAX_FOLDERS + 20;
+        for i in 1..=total {
+            toml.push_str(&format!(
+                "[folders.\"/d{i}\"]\ngroup = \"kind\"\nstamp = {i}\n"
+            ));
+        }
+        std::fs::write(&f, toml).unwrap();
+        let v = FolderViews::load(&f);
+        assert_eq!(v.len(), MAX_FOLDERS);
+        assert!(v.get(Path::new("/d1")).is_none());
+        assert!(v.get(Path::new(&format!("/d{total}"))).is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

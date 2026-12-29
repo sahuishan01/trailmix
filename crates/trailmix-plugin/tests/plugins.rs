@@ -681,3 +681,61 @@ fn unload_all_drops_workers_and_engine_then_reloads_transparently() {
     h.run_command("rel.go", &Context::default()).unwrap();
     assert!(matches!(next(&rx), Event::Actions { .. }));
 }
+
+#[test]
+fn fs_stats_blocks_probing_paths_outside_allowed_roots() {
+    let r = root("fs-stats-boundary");
+    let allowed = r.join("allowed");
+    let secret = r.join("secret");
+    std::fs::create_dir_all(&allowed).unwrap();
+    std::fs::create_dir_all(&secret).unwrap();
+    let in_file = allowed.join("ok.bin");
+    let out_file = secret.join("private.bin");
+    std::fs::write(&in_file, vec![0u8; 400]).unwrap();
+    std::fs::write(&out_file, vec![0u8; 999]).unwrap();
+
+    // Reuse the real disk-analyzer plugin to probe `out_file` vs `in_file` via `on_columns`.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/disk-analyzer");
+    let plugin_dir = r.join("disk-analyzer");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::copy(src.join("plugin.toml"), plugin_dir.join("plugin.toml")).unwrap();
+    std::fs::copy(src.join("plugin.wasm"), plugin_dir.join("plugin.wasm")).unwrap();
+
+    // Build a tiny WAT plugin with `fs_stats` that tries to stat `out_file` during a command
+    // whose `cwd` is only `allowed` (and logs the returned size).
+    let out_str = out_file.display().to_string();
+    let out_esc = out_str.replace('\\', "\\\\").replace('"', "\\\"");
+    let out_len = out_str.len();
+    let wat = format!(
+        r#"(module
+          (import "host" "stat_size" (func $stat (param i32 i32) (result i64)))
+          (import "host" "log" (func $log (param i32 i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 1024) "{out_esc}")
+          (data (i32.const 2048) "blocked")
+          (data (i32.const 2060) "leaked")
+          (func (export "alloc") (param i32) (result i32) (i32.const 4096))
+          (func (export "on_command") (param i32 i32) (result i64)
+            (if (i64.eq (call $stat (i32.const 1024) (i32.const {out_len})) (i64.const -1))
+              (then (call $log (i32.const 2048) (i32.const 7)))
+              (else (call $log (i32.const 2060) (i32.const 6)))
+            )
+            (i64.const 0)
+          )
+        )"#
+    );
+    install(&r, "probe", "\"cwd\", \"fs_stats\"", wat.as_bytes());
+    let (h, rx, _) = host(&r, &[]);
+    h.run_command(
+        "probe.go",
+        &Context {
+            cwd: allowed.display().to_string(),
+            ..Context::default()
+        },
+    )
+    .unwrap();
+    match next(&rx) {
+        Event::Actions { logs, .. } => assert_eq!(logs, ["blocked"]),
+        e => panic!("unexpected event: {e:?}"),
+    }
+}

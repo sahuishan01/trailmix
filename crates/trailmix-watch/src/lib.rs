@@ -10,7 +10,7 @@ mod debounce;
 pub use debounce::Debouncer;
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -51,7 +51,7 @@ pub struct FileEvent {
 pub struct DirWatcher {
     watcher: RecommendedWatcher,
     watched: Arc<Mutex<HashSet<PathBuf>>>,
-    recursive: HashSet<PathBuf>,
+    recursive: Arc<Mutex<HashSet<PathBuf>>>,
     /// Parents watched only to hear when a watched folder itself is deleted or renamed:
     /// Windows reports that to the parent, not to the folder.
     parents: HashSet<PathBuf>,
@@ -61,6 +61,32 @@ fn has_segment(path: &Path, targets: &[&str]) -> bool {
     let raw = path.to_string_lossy();
     raw.split(['/', '\\'])
         .any(|seg| targets.contains(&seg.to_ascii_lowercase().as_str()))
+}
+
+/// Checks only the top-level directory segment right under the drive/volume root so OS folders
+/// like `C:\Windows` or `C:\Recovery` are filtered without hiding `Documents\Windows`.
+fn root_segment_is(path: &Path, targets: &[&str]) -> bool {
+    let raw = path.to_string_lossy();
+    let trimmed = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))
+        .unwrap_or(&raw);
+    let mut segs = trimmed.split(['/', '\\']).filter(|s| !s.is_empty());
+    let Some(first) = segs.next() else {
+        return false;
+    };
+    let candidate = if first.len() == 2
+        && first.as_bytes()[0].is_ascii_alphabetic()
+        && first.as_bytes()[1] == b':'
+    {
+        match segs.next() {
+            Some(s) => s,
+            None => return false,
+        }
+    } else {
+        first
+    };
+    targets.contains(&candidate.to_ascii_lowercase().as_str())
 }
 
 fn file_name_lower(path: &Path) -> Option<String> {
@@ -83,7 +109,7 @@ pub fn is_system_path(path: &Path) -> bool {
         "config.msi",
         "perflogs",
     ];
-    if has_segment(path, SYS_DIRS) {
+    if root_segment_is(path, SYS_DIRS) {
         return true;
     }
     if let Some(lower) = file_name_lower(path)
@@ -143,6 +169,13 @@ fn folder_of(path: &Path, watched: &HashSet<PathBuf>) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+enum WatchMsg {
+    Dir(PathBuf),
+    File(FileEvent),
+}
+
+const MAX_EVENTS_PER_FLUSH: usize = 128;
+
 impl DirWatcher {
     /// `on_change` runs on a background thread, once per changed folder per burst.
     pub fn new(on_change: impl Fn(PathBuf) + Send + 'static) -> notify::Result<DirWatcher> {
@@ -155,10 +188,12 @@ impl DirWatcher {
         on_event: impl Fn(FileEvent) + Send + Sync + 'static,
     ) -> notify::Result<DirWatcher> {
         let watched: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
-        let (tx, rx) = channel::<PathBuf>();
+        let recursive: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
+        let (tx, rx) = channel::<WatchMsg>();
 
         let seen = watched.clone();
-        let send: Sender<PathBuf> = tx;
+        let seen_rec = recursive.clone();
+        let send: Sender<WatchMsg> = tx;
         let watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             let Ok(ev) = res else { return };
             // Reading or opening a folder is an "access" event on some platforms; reacting to
@@ -167,24 +202,33 @@ impl DirWatcher {
                 return;
             };
             let set = seen.lock().unwrap();
+            let rec = seen_rec.lock().unwrap();
             let folders: HashSet<PathBuf> = ev
                 .paths
                 .iter()
                 .filter(|p| !is_system_path(p))
                 .filter_map(|p| folder_of(p, &set))
                 .collect();
-            drop(set);
-            for f in folders {
-                let _ = send.send(f);
-            }
+            // Only forward file events that belong to an explicitly watched or recursive folder,
+            // never sibling changes coming from `parents`-only watches.
+            let mut file_events: Vec<FileEvent> = Vec::new();
             let mut emitted: HashSet<PathBuf> = HashSet::new();
             for p in &ev.paths {
-                if !is_noisy_path(p) && emitted.insert(p.clone()) {
-                    on_event(FileEvent {
+                let tracked = folder_of(p, &set).is_some() || rec.iter().any(|r| p.starts_with(r));
+                if tracked && !is_noisy_path(p) && emitted.insert(p.clone()) {
+                    file_events.push(FileEvent {
                         kind: ck,
                         path: p.clone(),
                     });
                 }
+            }
+            drop(rec);
+            drop(set);
+            for f in folders {
+                let _ = send.send(WatchMsg::Dir(f));
+            }
+            for fe in file_events {
+                let _ = send.send(WatchMsg::File(fe));
             }
         })?;
 
@@ -192,8 +236,19 @@ impl DirWatcher {
             .name("trailmix-watch-debounce".into())
             .spawn(move || {
                 let mut deb = Debouncer::new(QUIET, MAX_WAIT);
+                let mut pending_events: HashMap<PathBuf, ChangeKind> = HashMap::new();
+                let mut ev_first: Option<Instant> = None;
+                let mut ev_last: Option<Instant> = None;
                 loop {
-                    let got = match deb.next_deadline() {
+                    let ev_deadline = ev_last.and_then(|last| {
+                        let q = last + QUIET;
+                        ev_first.map(|first| q.min(first + MAX_WAIT))
+                    });
+                    let next_dl = match (deb.next_deadline(), ev_deadline) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                    let got = match next_dl {
                         Some(deadline) => {
                             rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
                         }
@@ -201,13 +256,32 @@ impl DirWatcher {
                             .recv()
                             .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
                     };
+                    let now = Instant::now();
                     match got {
-                        Ok(dir) => deb.push(dir, Instant::now()),
+                        Ok(WatchMsg::Dir(dir)) => deb.push(dir, now),
+                        Ok(WatchMsg::File(fe)) => {
+                            if pending_events.len() < MAX_EVENTS_PER_FLUSH
+                                || pending_events.contains_key(&fe.path)
+                            {
+                                pending_events.insert(fe.path, fe.kind);
+                            }
+                            ev_first.get_or_insert(now);
+                            ev_last = Some(now);
+                        }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                     }
-                    for dir in deb.due(Instant::now()) {
+                    for dir in deb.due(now) {
                         on_change(dir);
+                    }
+                    let flush_ev = ev_last.is_some_and(|last| now.duration_since(last) >= QUIET)
+                        || ev_first.is_some_and(|first| now.duration_since(first) >= MAX_WAIT);
+                    if flush_ev && !pending_events.is_empty() {
+                        for (path, kind) in pending_events.drain() {
+                            on_event(FileEvent { kind, path });
+                        }
+                        ev_first = None;
+                        ev_last = None;
                     }
                 }
             })
@@ -216,7 +290,7 @@ impl DirWatcher {
         Ok(DirWatcher {
             watcher,
             watched,
-            recursive: HashSet::new(),
+            recursive,
             parents: HashSet::new(),
         })
     }
@@ -226,8 +300,9 @@ impl DirWatcher {
     pub fn set_dirs(&mut self, dirs: &HashSet<PathBuf>) -> Vec<(PathBuf, notify::Error)> {
         let mut failed = Vec::new();
         let current = self.watched.lock().unwrap().clone();
+        let rec = self.recursive.lock().unwrap().clone();
         for gone in current.difference(dirs) {
-            if !self.recursive.contains(gone) {
+            if !rec.contains(gone) {
                 let _ = self.watcher.unwatch(gone);
             }
             self.watched.lock().unwrap().remove(gone);
@@ -235,7 +310,7 @@ impl DirWatcher {
         for new in dirs.difference(&current) {
             // Register before watching so no event can arrive for a folder we do not know yet.
             self.watched.lock().unwrap().insert(new.clone());
-            if !self.recursive.contains(new)
+            if !rec.contains(new)
                 && let Err(e) = self.watcher.watch(new, RecursiveMode::NonRecursive)
             {
                 self.watched.lock().unwrap().remove(new);
@@ -249,12 +324,12 @@ impl DirWatcher {
             .filter(|p| !dirs.contains(p))
             .collect();
         for old in self.parents.difference(&want) {
-            if !dirs.contains(old) && !self.recursive.contains(old) {
+            if !dirs.contains(old) && !rec.contains(old) {
                 let _ = self.watcher.unwatch(old);
             }
         }
         for new in want.difference(&self.parents) {
-            if !self.recursive.contains(new) {
+            if !rec.contains(new) {
                 // Best effort: without it a deleted folder is only noticed on the next refresh.
                 let _ = self.watcher.watch(new, RecursiveMode::NonRecursive);
             }
@@ -266,15 +341,16 @@ impl DirWatcher {
     /// Watches user-chosen folders recursively for file-change notifications.
     pub fn set_recursive_dirs(&mut self, dirs: &HashSet<PathBuf>) -> Vec<(PathBuf, notify::Error)> {
         let mut failed = Vec::new();
-        let old: Vec<PathBuf> = self.recursive.difference(dirs).cloned().collect();
+        let cur_rec = self.recursive.lock().unwrap().clone();
+        let old: Vec<PathBuf> = cur_rec.difference(dirs).cloned().collect();
         for gone in old {
-            self.recursive.remove(&gone);
+            self.recursive.lock().unwrap().remove(&gone);
             let _ = self.watcher.unwatch(&gone);
             if self.watched.lock().unwrap().contains(&gone) || self.parents.contains(&gone) {
                 let _ = self.watcher.watch(&gone, RecursiveMode::NonRecursive);
             }
         }
-        let add: Vec<PathBuf> = dirs.difference(&self.recursive).cloned().collect();
+        let add: Vec<PathBuf> = dirs.difference(&cur_rec).cloned().collect();
         for new in add {
             if !new.is_dir() {
                 continue;
@@ -282,7 +358,7 @@ impl DirWatcher {
             if let Err(e) = self.watcher.watch(&new, RecursiveMode::Recursive) {
                 failed.push((new, e));
             } else {
-                self.recursive.insert(new);
+                self.recursive.lock().unwrap().insert(new);
             }
         }
         failed
@@ -363,6 +439,13 @@ mod tests {
         assert!(!is_system_path(Path::new(
             r"C:\Users\me\Documents\note.txt"
         )));
+        // User folders named `Windows` or `Recovery` below the volume root are NOT OS folders.
+        assert!(!is_system_path(Path::new(
+            r"C:\Users\me\Documents\Windows\notes.txt"
+        )));
+        assert!(!is_system_path(Path::new(
+            "/home/me/Projects/recovery/a.rs"
+        )));
         assert!(is_noisy_path(Path::new(
             r"C:\proj\node_modules\pkg\index.js"
         )));
@@ -401,5 +484,28 @@ mod tests {
             }
         }
         assert!(saw_file, "expected file event for {}", want.display());
+    }
+
+    #[test]
+    fn with_events_ignores_sibling_changes_in_parent_folder() {
+        let root = scratch("parent-iso");
+        let open = root.join("open");
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let mut w = DirWatcher::with_events(
+            |_| {},
+            move |ev| {
+                let _ = tx.lock().unwrap().send(ev);
+            },
+        )
+        .unwrap();
+        w.set_dirs(&HashSet::from([open.clone()]));
+        let sibling = root.join("unrelated.txt");
+        std::fs::write(&sibling, "nope").unwrap();
+        let leak = rx.recv_timeout(Duration::from_millis(500));
+        assert!(
+            leak.as_ref().is_err() || leak.as_ref().is_ok_and(|ev| ev.path != sibling),
+            "unexpected parent-dir leak: {leak:?}"
+        );
     }
 }

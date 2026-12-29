@@ -90,6 +90,8 @@ impl Explorer {
             Target::Entry(id) => {
                 if !self.active().selection.contains(&id) {
                     self.update(Command::Select(Select::Only(id)));
+                } else if self.active().row_of(id).is_some() {
+                    self.active_mut().focus = Some(id);
                 }
                 let t = self.active();
                 let picked: Vec<_> = t

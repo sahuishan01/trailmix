@@ -40,6 +40,12 @@ pub enum Event {
         paths: Vec<String>,
         values: Vec<String>,
     },
+    /// A superseded column batch was skipped before running, so the caller can clear pending marks.
+    ColumnsDropped {
+        plugin: String,
+        column: String,
+        paths: Vec<String>,
+    },
     Failed {
         plugin: String,
         error: String,
@@ -144,8 +150,14 @@ impl Shared {
 }
 
 enum Req {
-    Command(String),
-    Columns { column: String, paths: Vec<String> },
+    Command {
+        json: String,
+        allowed_roots: Vec<PathBuf>,
+    },
+    Columns {
+        column: String,
+        paths: Vec<String>,
+    },
     Theme(String),
 }
 
@@ -368,13 +380,28 @@ impl Host {
         if let Some(ch) = &ctx.chord {
             req["chord"] = ch.clone().into();
         }
+        let mut allowed_roots = Vec::new();
         if p.manifest.has(Permission::Cwd) {
             req["cwd"] = ctx.cwd.clone().into();
+            if !ctx.cwd.is_empty() {
+                allowed_roots.push(PathBuf::from(&ctx.cwd));
+            }
         }
         if p.manifest.has(Permission::Selection) {
             req["selection"] = ctx.selection.clone().into();
+            for s in &ctx.selection {
+                if !s.is_empty() {
+                    allowed_roots.push(PathBuf::from(s));
+                }
+            }
         }
-        self.send(p, Req::Command(req.to_string()))
+        self.send(
+            p,
+            Req::Command {
+                json: req.to_string(),
+                allowed_roots,
+            },
+        )
     }
 
     /// Remembers the theme (JSON) and tells every plugin that is already running. Plugins that
@@ -509,12 +536,17 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
             continue;
         };
         // A column request that a newer one for the same column has overtaken is not worth
-        // running: the app asks again for whatever it still needs.
-        if let Req::Columns { column, .. } = &req
+        // running: tell the app which paths were skipped so it can re-request them on scroll-back.
+        if let Req::Columns { column, paths } = &req
             && pending
                 .iter()
                 .any(|r| matches!(r, Req::Columns { column: c, .. } if c == column))
         {
+            (shared.sink)(Event::ColumnsDropped {
+                plugin: id.clone(),
+                column: column.clone(),
+                paths: paths.clone(),
+            });
             continue;
         }
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<Option<Done>, String> {
@@ -524,7 +556,12 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
             }
             let inst = instance.as_mut().expect("just loaded");
             match &req {
-                Req::Command(json) => inst.command(json).map(|a| Some(Done::Actions(a))),
+                Req::Command {
+                    json,
+                    allowed_roots,
+                } => inst
+                    .command(json, allowed_roots)
+                    .map(|a| Some(Done::Actions(a))),
                 Req::Theme(json) => inst.theme(json).map(|_| None),
                 Req::Columns { column, paths } => {
                     let json = serde_json::json!({
@@ -533,7 +570,8 @@ fn worker(p: Arc<Plugin>, shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Req
                         "paths": paths,
                     })
                     .to_string();
-                    inst.columns(&json, paths.len()).map(|values| {
+                    let roots: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+                    inst.columns(&json, paths.len(), &roots).map(|values| {
                         Some(Done::Cells {
                             column: column.clone(),
                             paths: paths.clone(),

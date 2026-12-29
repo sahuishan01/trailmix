@@ -52,28 +52,27 @@ impl Default for SortSpec {
     }
 }
 
-/// Case-insensitive comparison where digit runs compare by value (`file2` < `file10`).
+/// Case-insensitive comparison where digit runs compare by value (`file2` < `file10`),
+/// without allocating during comparisons.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
+    let (mut ai, mut bi) = (a.chars(), b.chars());
     loop {
-        match (ai.peek().copied(), bi.peek().copied()) {
+        let (sa, sb) = (ai.as_str(), bi.as_str());
+        match (sa.chars().next(), sb.chars().next()) {
             (None, None) => return a.cmp(b),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_digit()) {
-                        s.push(c);
-                        it.next();
-                    }
-                    s.trim_start_matches('0').to_string()
-                };
-                let (na, nb) = (take(&mut ai), take(&mut bi));
-                let o = na.len().cmp(&nb.len()).then_with(|| na.cmp(&nb));
+                let da_len = sa.bytes().take_while(|b| b.is_ascii_digit()).count();
+                let db_len = sb.bytes().take_while(|b| b.is_ascii_digit()).count();
+                let na = sa[..da_len].trim_start_matches('0');
+                let nb = sb[..db_len].trim_start_matches('0');
+                let o = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
                 if o != Ordering::Equal {
                     return o;
                 }
+                ai = sa[da_len..].chars();
+                bi = sb[db_len..].chars();
             }
             (Some(x), Some(y)) => {
                 let o = x.to_lowercase().cmp(y.to_lowercase());
