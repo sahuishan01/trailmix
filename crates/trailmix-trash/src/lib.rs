@@ -15,20 +15,19 @@ fn other(e: impl std::fmt::Display) -> io::Error {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn same_trash_path(a: &Path, b: &Path) -> bool {
+fn trash_key(p: &Path) -> std::ffi::OsString {
     #[cfg(windows)]
     {
-        let norm = |p: &Path| {
+        std::ffi::OsString::from(
             trailmix_core::places::plain(p)
                 .to_string_lossy()
                 .replace('/', "\\")
-                .to_lowercase()
-        };
-        norm(a) == norm(b)
+                .to_lowercase(),
+        )
     }
     #[cfg(not(windows))]
     {
-        a == b
+        p.as_os_str().to_os_string()
     }
 }
 
@@ -44,25 +43,30 @@ impl TrashBackend for SystemTrash {
 
     #[cfg(not(target_os = "macos"))]
     fn restore_many(&self, originals: &[&Path]) -> io::Result<()> {
+        use std::collections::HashMap;
         use trash::os_limited::{list, restore_all};
         if originals.is_empty() {
             return Ok(());
         }
         let mut all = list().map_err(other)?;
-        // Sort newest-first so taking the first match per path always restores the latest delete.
-        all.sort_by_key(|a| std::cmp::Reverse(a.time_deleted));
+        // Sort oldest-first so `.pop()` from each per-path bucket always restores the latest delete.
+        all.sort_by_key(|a| a.time_deleted);
+        let mut by_path: HashMap<std::ffi::OsString, Vec<_>> = HashMap::new();
+        for item in all {
+            by_path
+                .entry(trash_key(&item.original_path()))
+                .or_default()
+                .push(item);
+        }
         let mut chosen = Vec::with_capacity(originals.len());
         for &orig in originals {
-            let Some(pos) = all
-                .iter()
-                .position(|i| same_trash_path(&i.original_path(), orig))
-            else {
+            let Some(item) = by_path.get_mut(&trash_key(orig)).and_then(Vec::pop) else {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "that item is no longer in the trash",
                 ));
             };
-            chosen.push(all.swap_remove(pos));
+            chosen.push(item);
         }
         restore_all(chosen).map_err(other)
     }

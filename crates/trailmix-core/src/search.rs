@@ -189,7 +189,7 @@ pub fn search(
             let is_dir = ft.is_dir();
             let mut line = None;
             let matched = if opts.contents {
-                !is_dir && {
+                ft.is_file() && {
                     line = first_line_with(&entry.path(), &needle);
                     line.is_some()
                 }

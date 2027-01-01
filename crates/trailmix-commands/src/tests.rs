@@ -123,3 +123,10 @@ fn rebind_stealing_from_later_overridden_command_sticks() {
     let km = Keymap::build(&overrides, &[]);
     assert_eq!(km.lookup(&chord), Some("file.copy"));
 }
+
+#[test]
+fn context_menu_chord_round_trips_through_config() {
+    let chord = Chord::parse("ContextMenu").unwrap();
+    let saved = chord.to_config();
+    assert_eq!(Chord::parse(&saved).unwrap(), chord);
+}

@@ -82,9 +82,10 @@ fn init() -> App {
         });
     let cli = cli_path();
     // With a path on the command line that folder is shown; otherwise the last tabs return (when enabled).
+    let first_alive = session.tabs.iter().find(|p| p.is_dir()).cloned();
     let restored = cli.is_none()
         && settings.restore_session
-        && session.tabs.first().is_some_and(|p| p.is_dir());
+        && (first_alive.is_some() || (settings.web_persist_tabs && !session.web_tabs.is_empty()));
     let start = cli
         .filter(|_| !restored)
         .and_then(|p| std::fs::canonicalize(p).ok())
@@ -98,7 +99,7 @@ fn init() -> App {
         })
         .unwrap_or_else(home_dir);
     let start = if restored {
-        session.tabs[0].clone()
+        first_alive.unwrap_or(start)
     } else {
         start
     };
@@ -307,6 +308,7 @@ fn handle_key(s: &mut App, ev: &KeyEvent) -> bool {
         || s.overlays.theme_editor.is_some()
         || s.plugin_install.is_some()
         || s.dupes.is_some()
+        || s.props.is_some()
         || s.whats_new.is_some()
     {
         return false;

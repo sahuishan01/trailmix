@@ -75,6 +75,7 @@ impl Chord {
                     if !c.key.is_empty() {
                         return Err(format!("`{src}` has more than one key"));
                     }
+                    let k = if k == "menu" { "contextmenu" } else { k };
                     let valid = k.chars().count() == 1
                         || NAMED.contains(&k)
                         || (k.starts_with('f')

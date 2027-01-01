@@ -58,12 +58,28 @@ pub fn plan(typed: &str, platform: Platform, runtime_dir: Option<&str>) -> Plan 
     };
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
     let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let host = authority.rsplit('@').next().unwrap_or("");
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+    let bad_user = user.is_some_and(|u| {
+        u.is_empty()
+            || !u
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+    });
     if host.is_empty()
+        || host == "."
+        || host == ".."
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || bad_user
         || !host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c))
-        || !segs.iter().all(|s| clean(s))
+        || !segs
+            .iter()
+            .all(|s| clean(s) && !s.chars().any(|c| c.is_control()))
     {
         return Plan::Unsupported(format!("“{t}” is not a valid server address"));
     }

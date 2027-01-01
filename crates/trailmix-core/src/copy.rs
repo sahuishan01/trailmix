@@ -116,6 +116,7 @@ fn copy_file_small(
     }
 
     let mut last_emit: Option<Instant> = None;
+    let mut written: u64 = 0;
     let result = (|| -> Result<(), OpError> {
         loop {
             check_cancel(cancel)?;
@@ -124,6 +125,7 @@ fn copy_file_small(
                 break;
             }
             io_err(dest, output.write_all(&buf[..n]))?;
+            written += n as u64;
             prog.bytes_done += n as u64;
             let now = Instant::now();
             if last_emit.is_none_or(|t| now.duration_since(t) >= PROGRESS_INTERVAL) {
@@ -132,6 +134,9 @@ fn copy_file_small(
             }
         }
         check_cancel(cancel)?;
+        if written != len {
+            let _ = output.set_len(written);
+        }
         io_err(dest, output.flush())
     })();
 
@@ -201,6 +206,7 @@ fn copy_file_pipelined(
         });
 
         let mut last_emit: Option<Instant> = None;
+        let mut written: u64 = 0;
         let write_res = (|| -> Result<(), OpError> {
             while let Ok(item) = filled_rx.recv() {
                 check_cancel(cancel)?;
@@ -209,6 +215,7 @@ fn copy_file_pipelined(
                     Err(e) => return io_err(src, Err(e)),
                 };
                 io_err(dest, output.write_all(&buf[..n]))?;
+                written += n as u64;
                 prog.bytes_done += n as u64;
                 let now = Instant::now();
                 if last_emit.is_none_or(|t| now.duration_since(t) >= PROGRESS_INTERVAL) {
@@ -218,6 +225,9 @@ fn copy_file_pipelined(
                 let _ = free_tx.send(buf);
             }
             check_cancel(cancel)?;
+            if written != len {
+                let _ = output.set_len(written);
+            }
             io_err(dest, output.flush())
         })();
 

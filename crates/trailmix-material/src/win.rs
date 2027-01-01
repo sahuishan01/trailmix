@@ -207,7 +207,9 @@ mod imp {
         match st.wanted {
             None => {
                 st.applied = false;
-                write(st.hwnd, None)
+                let ok = write(st.hwnd, None);
+                st.last_write = Some(ok);
+                ok
             }
             Some((kind, tint)) => {
                 let (state, tint) = match kind {
@@ -272,6 +274,7 @@ mod imp {
         let mut st = lock();
         st.wanted = wanted;
         // Before the window exists the request is kept and applied by `attach`.
-        wanted.is_some() && (st.hwnd == 0 || draw(&mut st))
+        let applied = if st.hwnd == 0 { false } else { draw(&mut st) };
+        wanted.is_some() && (st.hwnd == 0 || applied)
     }
 }

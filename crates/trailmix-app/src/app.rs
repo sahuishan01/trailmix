@@ -1590,9 +1590,7 @@ impl App {
             .find(|j| j.id == job)
             .and_then(|j| j.undo_kind);
         self.jobs.retain(|j| j.id != job);
-        if kind.is_none() {
-            self.follow_moves(&out.undos);
-        }
+        self.follow_moves(&out.undos);
         if !out.undos.is_empty() {
             match kind {
                 // An undo can be redone, and a redo undone again.
@@ -1857,6 +1855,10 @@ impl App {
         self.info = Some(format!("Hibernated {}", tab.title));
     }
 
+    fn webview_data_dir(&self) -> PathBuf {
+        self.config_path.with_file_name("webview-data")
+    }
+
     fn ensure_active_web_tab_loaded(&mut self) {
         let Some((url, snap)) = self
             .web_tabs
@@ -1865,8 +1867,8 @@ impl App {
         else {
             return;
         };
-        let plugin_dir = self.plugins_dir().join("web");
-        let cfg = match trailmix_webview::WebViewConfig::new(&plugin_dir, &url) {
+        let data_dir = self.webview_data_dir();
+        let cfg = match trailmix_webview::WebViewConfig::new(&data_dir, &url) {
             Ok(c) => c,
             Err(e) => {
                 self.notice = Some(format!("WebView blocked: {e}"));
@@ -1930,8 +1932,8 @@ impl App {
     }
 
     pub fn open_web_tab(&mut self, url: &str) {
-        let plugin_dir = self.plugins_dir().join("web");
-        let cfg = match trailmix_webview::WebViewConfig::new(&plugin_dir, url) {
+        let data_dir = self.webview_data_dir();
+        let cfg = match trailmix_webview::WebViewConfig::new(&data_dir, url) {
             Ok(c) => c,
             Err(e) => {
                 self.notice = Some(format!("WebView blocked: {e}"));
@@ -2008,10 +2010,13 @@ impl App {
             }
             trailmix_webview::release_environment();
             if !self.settings.web_persist_history {
-                trailmix_webview::clear_browsing_data(&self.plugins_dir().join("web"));
+                trailmix_webview::clear_browsing_data(&self.webview_data_dir());
             }
             self.info = Some("WebView closed".into());
             return;
+        }
+        if idx < self.web_active {
+            self.web_active -= 1;
         }
         if self.web_active >= self.web_tabs.len() {
             self.web_active = self.web_tabs.len() - 1;
@@ -2506,14 +2511,18 @@ impl App {
         // Folders that vanished are skipped; indices follow the surviving tabs.
         let alive: Vec<usize> = (0..s.tabs.len()).filter(|&i| s.tabs[i].is_dir()).collect();
         let pos = |old: usize| alive.iter().position(|&i| i == old);
-        if alive.first() != Some(&0) || alive.len() < 2 {
+        if alive.is_empty() {
             return;
         }
-        let rest: Vec<PathBuf> = alive[1..].iter().map(|&i| s.tabs[i].clone()).collect();
-        let fx =
-            self.explorer
-                .restore_tabs(&rest, pos(s.active).unwrap_or(0), s.partner.and_then(pos));
-        self.startup.extend(fx);
+        if alive.len() >= 2 {
+            let rest: Vec<PathBuf> = alive[1..].iter().map(|&i| s.tabs[i].clone()).collect();
+            let fx = self.explorer.restore_tabs(
+                &rest,
+                pos(s.active).unwrap_or(0),
+                s.partner.and_then(pos),
+            );
+            self.startup.extend(fx);
+        }
         let pinned: Vec<usize> = s.pinned.iter().filter_map(|&i| pos(i)).collect();
         self.explorer.set_pinned(&pinned);
     }

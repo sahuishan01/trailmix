@@ -271,7 +271,7 @@ pub fn undo(step: &Undo, backend: &dyn TrashBackend) -> Result<(), OpError> {
             if let Some(parent) = to.parent() {
                 io_err(parent, fs::create_dir_all(parent))?;
             }
-            move_path(from, to, &AtomicBool::new(false), &mut |_| {})
+            move_path(from, to, None, &AtomicBool::new(false), &mut |_| {})
         }
         Undo::RenameBack(pairs) => {
             let back: Vec<(PathBuf, String)> = pairs
@@ -471,7 +471,13 @@ impl Run<'_, '_> {
     }
 
     /// Copies or moves `src` into `dest_dir`, resolving a name clash as asked.
-    fn put(&mut self, src: &Path, dest_dir: &Path, moving: bool) -> Result<(), OpError> {
+    fn put(
+        &mut self,
+        src: &Path,
+        dest_dir: &Path,
+        moving: bool,
+        precomputed_bytes: Option<u64>,
+    ) -> Result<(), OpError> {
         self.check_cancel()?;
         match self.destination(src, dest_dir, moving)? {
             Dest::Skip => {}
@@ -482,7 +488,7 @@ impl Run<'_, '_> {
                     .collect();
                 names.sort();
                 for n in names {
-                    self.put(&src.join(&n), &target, moving)?;
+                    self.put(&src.join(&n), &target, moving, None)?;
                 }
                 if moving {
                     // The emptied source folder goes away; leftovers (skipped items) keep it.
@@ -495,7 +501,7 @@ impl Run<'_, '_> {
                     let progress = &mut *self.ctl.progress;
                     let prog = &mut self.prog;
                     prog.current = src.to_path_buf();
-                    move_path(src, &dest, cancel, &mut |delta| {
+                    move_path(src, &dest, precomputed_bytes, cancel, &mut |delta| {
                         prog.bytes_done += delta;
                         progress(prog);
                     })?;
@@ -594,7 +600,8 @@ fn transfer(
     ctl: &mut Ctl,
     moving: bool,
 ) -> Result<Undos, (Undos, OpError)> {
-    let total = srcs.iter().map(|s| total_bytes(s)).sum();
+    let sizes: Vec<u64> = srcs.iter().map(|s| total_bytes(s)).collect();
+    let total: u64 = sizes.iter().sum();
     let mut run = Run {
         ctl,
         undos: Vec::new(),
@@ -605,10 +612,10 @@ fn transfer(
         small_buf: Vec::new(),
     };
     let result = (|| -> Result<(), OpError> {
-        for src in srcs {
+        for (src, size) in srcs.iter().zip(sizes) {
             run.check_cancel()?;
             check_not_into_self(src, dest_dir)?;
-            run.put(src, dest_dir, moving)?;
+            run.put(src, dest_dir, moving, Some(size))?;
         }
         Ok(())
     })();
@@ -620,9 +627,56 @@ fn transfer(
 
 fn remove_tree(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
-        Ok(_) => fs::remove_file(p),
+        Ok(m) if m.is_dir() => {
+            if let Err(e) = fs::remove_dir_all(p) {
+                #[cfg(windows)]
+                if e.kind() == io::ErrorKind::PermissionDenied {
+                    clear_readonly_tree(p);
+                    return fs::remove_dir_all(p);
+                }
+                return Err(e);
+            }
+            Ok(())
+        }
+        Ok(_) => {
+            if let Err(e) = fs::remove_file(p) {
+                #[cfg(windows)]
+                if e.kind() == io::ErrorKind::PermissionDenied {
+                    clear_readonly(p);
+                    return fs::remove_file(p);
+                }
+                return Err(e);
+            }
+            Ok(())
+        }
         Err(_) => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+fn clear_readonly(p: &Path) {
+    if let Ok(m) = fs::symlink_metadata(p) {
+        let mut perms = m.permissions();
+        if perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(p, perms);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn clear_readonly_tree(p: &Path) {
+    clear_readonly(p);
+    if let Ok(rd) = fs::read_dir(p) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                clear_readonly_tree(&path);
+            } else {
+                clear_readonly(&path);
+            }
+        }
     }
 }
 
@@ -632,12 +686,13 @@ fn remove_tree(p: &Path) -> io::Result<()> {
 fn move_path(
     src: &Path,
     dest: &Path,
+    known_bytes: Option<u64>,
     cancel: &AtomicBool,
     bytes: &mut dyn FnMut(u64),
 ) -> Result<(), OpError> {
     match fs::rename(src, dest) {
         Ok(()) => {
-            bytes(total_bytes(dest));
+            bytes(known_bytes.unwrap_or_else(|| total_bytes(dest)));
             Ok(())
         }
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {

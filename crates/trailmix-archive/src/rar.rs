@@ -162,6 +162,7 @@ struct CallbackState<'a> {
     last_tick: Instant,
     entry_written: u64,
     entry_limit: u64,
+    skipping: bool,
     aborted_cancel: bool,
     aborted_overrun: bool,
     aborted_password: bool,
@@ -183,6 +184,7 @@ impl<'a> CallbackState<'a> {
                 .unwrap_or_else(Instant::now),
             entry_written: 0,
             entry_limit: 0,
+            skipping: false,
             aborted_cancel: false,
             aborted_overrun: false,
             aborted_password: false,
@@ -217,6 +219,13 @@ extern "C" fn rar_callback(
             }
             let chunk = if p2 > 0 { p2 as u64 } else { 0 };
             state.entry_written = state.entry_written.saturating_add(chunk);
+            if state.skipping {
+                if state.entry_written > state.entry_limit {
+                    state.aborted_overrun = true;
+                    return -1;
+                }
+                return 0;
+            }
             state.prog.bytes_done = state.prog.bytes_done.saturating_add(chunk);
             if state.entry_written > state.entry_limit
                 || state.prog.bytes_done > state.prog.bytes_total
@@ -261,9 +270,23 @@ pub(crate) fn safe_rel_path(raw: &Path) -> Option<PathBuf> {
         return None;
     }
     let mut out = PathBuf::new();
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
     for comp in Path::new(&s).components() {
         match comp {
-            Component::Normal(p) => out.push(p),
+            Component::Normal(p) => {
+                let part = p.to_string_lossy();
+                if part.contains(':') || part.ends_with('.') || part.ends_with(' ') {
+                    return None;
+                }
+                let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+                if RESERVED.contains(&stem.as_str()) {
+                    return None;
+                }
+                out.push(p);
+            }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
@@ -347,13 +370,21 @@ pub(crate) fn extract_rar(
             }
             if header.redir_type != 0 {
                 report.skipped_links += 1;
+                state.skipping = true;
+                state.entry_written = 0;
+                state.entry_limit = entry_size(&header);
                 archive.skip(rar_path)?;
+                state.skipping = false;
                 continue;
             }
             let raw_name = header_filename(&header);
             let Some(rel) = safe_rel_path(&raw_name) else {
                 report.skipped_unsafe += 1;
+                state.skipping = true;
+                state.entry_written = 0;
+                state.entry_limit = entry_size(&header);
                 archive.skip(rar_path)?;
+                state.skipping = false;
                 continue;
             };
             let out = dest.join(&rel);
@@ -363,7 +394,11 @@ pub(crate) fn extract_rar(
                     source,
                 })?;
                 report.dirs += 1;
+                state.skipping = true;
+                state.entry_written = 0;
+                state.entry_limit = entry_size(&header);
                 archive.skip(rar_path)?;
+                state.skipping = false;
                 continue;
             }
             if let Some(parent) = out.parent() {

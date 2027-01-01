@@ -146,24 +146,26 @@ pub fn run(
         let _ = tx.send(m);
         waker();
     };
+    let make_progress = || {
+        let mut last_emit: Option<Instant> = None;
+        move |p: &Progress| {
+            let now = Instant::now();
+            let is_done = p.bytes_total > 0 && p.bytes_done >= p.bytes_total;
+            if is_done
+                || last_emit.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(33))
+            {
+                last_emit = Some(now);
+                send(Msg::JobProgress {
+                    job: id,
+                    progress: p.clone(),
+                });
+            }
+        }
+    };
     let out = match kind {
         JobKind::Paste { sources, dest, cut } => {
             let sticky: Mutex<Option<Resolution>> = Mutex::new(None);
-            let mut last_progress_emit: Option<Instant> = None;
-            let mut progress = |p: &Progress| {
-                let now = Instant::now();
-                let is_done = p.bytes_total > 0 && p.bytes_done >= p.bytes_total;
-                if is_done
-                    || last_progress_emit
-                        .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(33))
-                {
-                    last_progress_emit = Some(now);
-                    send(Msg::JobProgress {
-                        job: id,
-                        progress: p.clone(),
-                    });
-                }
-            };
+            let mut progress = make_progress();
             let mut resolve = |c: &Conflict| {
                 if let Some(r) = *sticky.lock().unwrap() {
                     // "Merge all" only answers folder clashes; clashing files inside still ask.
@@ -320,12 +322,7 @@ pub fn run(
         }
         JobKind::Compress { sources, dest_dir } => {
             let dest = ops::unique_path(&dest_dir, &trailmix_archive::default_zip_name(&sources));
-            let mut progress = |p: &Progress| {
-                send(Msg::JobProgress {
-                    job: id,
-                    progress: p.clone(),
-                })
-            };
+            let mut progress = make_progress();
             match trailmix_archive::compress(&sources, &dest, &cancel, &mut progress) {
                 Ok(skipped) => Outcome {
                     undos: vec![Undo::RemoveCreated(dest.clone())],
@@ -350,12 +347,7 @@ pub fn run(
         JobKind::Extract { zip } => {
             let parent = zip.parent().map(PathBuf::from).unwrap_or_default();
             let dest = trailmix_archive::extraction_dir(&zip, &parent);
-            let mut progress = |p: &Progress| {
-                send(Msg::JobProgress {
-                    job: id,
-                    progress: p.clone(),
-                })
-            };
+            let mut progress = make_progress();
             match trailmix_archive::extract(&zip, &dest, &cancel, &mut progress) {
                 Ok(r) => {
                     let mut notes = vec![];
