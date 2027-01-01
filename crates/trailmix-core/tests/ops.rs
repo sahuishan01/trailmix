@@ -645,3 +645,39 @@ fn self_paste_with_different_casing_never_trashes_source_and_symlink_rename_refu
 
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn large_and_pipelined_file_copies_preserve_exact_bytes_and_progress() {
+    let d = scratch("large-copy");
+    let src_dir = d.join("src");
+    let dst_dir = d.join("dst");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&dst_dir).unwrap();
+
+    // 2.5 MiB exercises the pipelined ring-buffer copier; 5 MiB exercises Windows CopyFileExW
+    // with COPY_FILE_NO_BUFFERING (and pipelined copier on non-Windows).
+    let med_data: Vec<u8> = (0..2_500_000usize).map(|i| (i % 251) as u8).collect();
+    let big_data: Vec<u8> = (0..5_200_000usize).map(|i| ((i * 7) % 251) as u8).collect();
+    let med_src = src_dir.join("medium.bin");
+    let big_src = src_dir.join("large.bin");
+    fs::write(&med_src, &med_data).unwrap();
+    fs::write(&big_src, &big_data).unwrap();
+
+    let h = Harness::new(&d, &[]);
+    let undos = h
+        .run(|ctl| copy_into(&[med_src.clone(), big_src.clone()], &dst_dir, ctl))
+        .unwrap();
+    assert_eq!(undos.len(), 2);
+
+    let med_dst = dst_dir.join("medium.bin");
+    let big_dst = dst_dir.join("large.bin");
+    assert_eq!(fs::read(&med_dst).unwrap(), med_data);
+    assert_eq!(fs::read(&big_dst).unwrap(), big_data);
+
+    let expected_total = (med_data.len() + big_data.len()) as u64;
+    let prog = h.last_progress.borrow();
+    assert_eq!(prog.bytes_total, expected_total);
+    assert_eq!(prog.bytes_done, expected_total);
+
+    let _ = fs::remove_dir_all(&d);
+}

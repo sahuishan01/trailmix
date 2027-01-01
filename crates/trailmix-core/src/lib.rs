@@ -9,6 +9,7 @@ pub use list::{Entry, EntryId, EntryKind, ListOptions, ListReport, list_dir};
 pub use sort::{SortDir, SortKey, SortSpec, compare_entries, sort_entries};
 pub mod bulk;
 pub mod checksum;
+mod copy;
 pub mod dupes;
 pub mod fmt;
 pub mod group;

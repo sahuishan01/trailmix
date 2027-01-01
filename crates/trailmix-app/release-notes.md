@@ -1,3 +1,7 @@
+## Build 48 — Faster, smoother file copy & move transfers
+- **Hybrid high-throughput copy engine.** Large file copies on Windows (`>= 4 MiB`) now use native `CopyFileExW` with `COPY_FILE_NO_BUFFERING` to bypass OS page-cache flush stalls (eliminating the sawtooth speed drops on external USB drives). Medium files (`>= 2 MiB`) and non-Windows platforms use a 2-thread producer–consumer ring-buffer pipeline (`4 × 2 MiB`) so reads and writes overlap in parallel, while small files reuse a single buffer with sequential-scan hints and destination pre-allocation.
+- **Throttled transfer progress updates.** Paste/move progress notifications are now throttled to ~30 Hz instead of firing on every 256 KiB chunk, keeping the UI responsive during high-speed transfers and large multi-file copies.
+
 ## Build 47 — Lower startup RAM, security hardening & reliability fixes
 - **Automatic post-startup memory trim.** Trailmix now performs a one-time OS working-set trim ~3 seconds after startup settles (both on normal launches and on first open from `--background`), shedding cold initialization pages so fresh launches settle at ~30–40 MB RAM instead of staying around ~160 MB until minimized to tray.
 - **Safer keyboard & focus handling.** Pressing `Delete`, `Enter`, `Space`, or arrow keys inside Disk Analyzer, Plugin UI, Duplicate Finder, Bulk Rename, Theme Editor, or What's New no longer leaks through to the hidden Files tab. `Space` Quick Look now works reliably after type-ahead expires, and `Ctrl+A` / `Ctrl+Click` keep right-click focus on the item you clicked.

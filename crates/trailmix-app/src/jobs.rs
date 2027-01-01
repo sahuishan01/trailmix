@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use trailmix_core::ops::{
     self, Conflict, Ctl, OpError, Progress, Resolution, TrashBackend, Undo, Undos,
 };
@@ -148,11 +149,20 @@ pub fn run(
     let out = match kind {
         JobKind::Paste { sources, dest, cut } => {
             let sticky: Mutex<Option<Resolution>> = Mutex::new(None);
+            let mut last_progress_emit: Option<Instant> = None;
             let mut progress = |p: &Progress| {
-                send(Msg::JobProgress {
-                    job: id,
-                    progress: p.clone(),
-                })
+                let now = Instant::now();
+                let is_done = p.bytes_total > 0 && p.bytes_done >= p.bytes_total;
+                if is_done
+                    || last_progress_emit
+                        .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(33))
+                {
+                    last_progress_emit = Some(now);
+                    send(Msg::JobProgress {
+                        job: id,
+                        progress: p.clone(),
+                    });
+                }
             };
             let mut resolve = |c: &Conflict| {
                 if let Some(r) = *sticky.lock().unwrap() {

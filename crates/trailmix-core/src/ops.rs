@@ -8,7 +8,7 @@
 //! only after the copy has fully succeeded.
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -420,6 +420,7 @@ struct Run<'a, 'b> {
     ctl: &'a mut Ctl<'b>,
     undos: Undos,
     prog: Progress,
+    small_buf: Vec<u8>,
 }
 
 impl Run<'_, '_> {
@@ -538,41 +539,15 @@ impl Run<'_, '_> {
     }
 
     fn copy_file(&mut self, src: &Path, dest: &Path, meta: &fs::Metadata) -> Result<(), OpError> {
-        let mut input = io_err(src, fs::File::open(src))?;
-        let mut output = io_err(
+        crate::copy::copy_file(
+            src,
             dest,
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(dest),
-        )?;
-        self.prog.current = src.to_path_buf();
-        let mut buf = vec![0u8; 256 * 1024];
-        let result = (|| -> Result<(), OpError> {
-            loop {
-                self.check_cancel()?;
-                let n = io_err(src, input.read(&mut buf))?;
-                if n == 0 {
-                    break;
-                }
-                io_err(dest, output.write_all(&buf[..n]))?;
-                self.prog.bytes_done += n as u64;
-                (self.ctl.progress)(&self.prog);
-            }
-            io_err(dest, output.flush())
-        })();
-        if result.is_ok()
-            && let Ok(t) = meta.modified()
-        {
-            let _ = output.set_modified(t);
-        }
-        drop(output);
-        if let Err(e) = result {
-            let _ = fs::remove_file(dest); // never leave a half-written file behind
-            return Err(e);
-        }
-        let _ = fs::set_permissions(dest, meta.permissions());
-        Ok(())
+            meta,
+            &mut self.small_buf,
+            self.ctl.cancel,
+            &mut self.prog,
+            self.ctl.progress,
+        )
     }
 }
 
@@ -627,6 +602,7 @@ fn transfer(
             bytes_total: total,
             ..Default::default()
         },
+        small_buf: Vec::new(),
     };
     let result = (|| -> Result<(), OpError> {
         for src in srcs {
@@ -693,6 +669,7 @@ fn move_path(
                 ctl: &mut ctl,
                 undos: vec![],
                 prog: Progress::default(),
+                small_buf: Vec::new(),
             };
             run.copy_tree(src, dest).inspect_err(|_| {
                 let _ = remove_tree(dest);
