@@ -663,11 +663,25 @@ fn large_and_pipelined_file_copies_preserve_exact_bytes_and_progress() {
     fs::write(&med_src, &med_data).unwrap();
     fs::write(&big_src, &big_data).unwrap();
 
+    let mut events = Vec::new();
     let h = Harness::new(&d, &[]);
-    let undos = h
-        .run(|ctl| copy_into(&[med_src.clone(), big_src.clone()], &dst_dir, ctl))
-        .unwrap();
+    let mut progress = |p: &Progress| {
+        events.push(p.bytes_done);
+        *h.last_progress.borrow_mut() = p.clone();
+    };
+    let mut resolve = |_: &Conflict| Resolution::Cancel;
+    let mut ctl = Ctl {
+        cancel: &h.cancel,
+        trash: &h.trash,
+        progress: &mut progress,
+        resolve: &mut resolve,
+    };
+    let undos = copy_into(&[med_src.clone(), big_src.clone()], &dst_dir, &mut ctl).unwrap();
     assert_eq!(undos.len(), 2);
+    assert!(
+        events.len() >= 4,
+        "expected intermediate progress updates for both files, got {events:?}"
+    );
 
     let med_dst = dst_dir.join("medium.bin");
     let big_dst = dst_dir.join("large.bin");

@@ -1,14 +1,14 @@
 //! High-throughput file copy engine used by [`crate::ops`].
 //!
-//! Strategy (hybrid):
-//! - **Windows, large files (`>= 4 MiB`)**: native `CopyFileExW` with `COPY_FILE_NO_BUFFERING`
-//!   and `COPY_FILE_FAIL_IF_EXISTS`. Bypassing the Windows Cache Manager prevents dirty-page
-//!   flush stalls (the classic USB HDD sawtooth drop to 0 MB/s) and uses Windows' internal
-//!   overlapped async I/O. Falls back to the pipelined copier if a virtual/network filesystem
-//!   rejects `COPY_FILE_NO_BUFFERING`.
-//! - **Cross-platform, medium/large files (`>= 2 MiB`)**: 2-thread producer–consumer ring-buffer
-//!   pipeline (`4 × 2 MiB` reusable buffers) so source reads and destination writes overlap in
-//!   parallel, keeping both disks busy.
+//! Strategy (FastCopy / TeraCopy style):
+//! - **Windows, large files (`>= 4 MiB`)**: 2-thread producer–consumer ring-buffer pipeline
+//!   (`8 × 1 MiB` 4 KiB-aligned buffers) with `FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN`
+//!   on the source and `FILE_FLAG_NO_BUFFERING` on the destination. Bypassing the Windows Cache
+//!   Manager eliminates dirty-page flush stalls (the USB HDD sawtooth drop to 0 MB/s) while
+//!   owning the read/write loop delivers real-time ~25 Hz progress and instant mid-file
+//!   cancellation. Falls back to the buffered pipeline if a filesystem rejects unbuffered I/O.
+//! - **Medium files (`>= 2 MiB`) & non-Windows**: 2-thread producer–consumer ring-buffer pipeline
+//!   (`8 × 1 MiB` reusable buffers) so reads and writes overlap in parallel.
 //! - **Small files (`< 2 MiB`)**: single-threaded copy using a caller-owned reusable `256 KiB`
 //!   buffer (zero per-file allocations, zero thread-spawn overhead), with `FILE_FLAG_SEQUENTIAL_SCAN`
 //!   on Windows and destination pre-allocation via `set_len`.
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 const WIN_NO_BUFFERING_THRESHOLD: u64 = 4 * 1024 * 1024;
 const PIPELINE_THRESHOLD: u64 = 2 * 1024 * 1024;
 const PIPELINE_CHUNK_SIZE: usize = 1024 * 1024;
-const PIPELINE_BUFFERS: usize = 4;
+const PIPELINE_BUFFERS: usize = 8;
 pub(crate) const SMALL_BUF_SIZE: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(40);
 
@@ -73,13 +73,12 @@ pub(crate) fn copy_file(
 
     #[cfg(windows)]
     if len >= WIN_NO_BUFFERING_THRESHOLD {
-        match copy_file_windows_unbuffered(src, dest, len, cancel, prog, on_progress) {
+        match copy_file_pipelined_unbuffered(src, dest, meta, cancel, prog, on_progress) {
             Ok(()) => return Ok(()),
-            Err(WinCopyErr::Unsupported) => {
-                // Fall through to the pipelined copier (e.g. virtual/network FS that
-                // rejects COPY_FILE_NO_BUFFERING).
+            Err(UnbufErr::Fallback) => {
+                // Virtual/network filesystem rejected FILE_FLAG_NO_BUFFERING; fall through.
             }
-            Err(WinCopyErr::Op(e)) => return Err(e),
+            Err(UnbufErr::Op(e)) => return Err(e),
         }
     }
 
@@ -177,7 +176,6 @@ fn copy_file_pipelined(
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                // Fill the buffer up to capacity (or EOF) so the writer gets large contiguous writes.
                 let mut total = 0;
                 while total < buf.len() {
                     if cancel.load(Ordering::Relaxed) {
@@ -223,7 +221,6 @@ fn copy_file_pipelined(
             io_err(dest, output.flush())
         })();
 
-        // Drop channels before the scope joins the reader thread so it unblocks immediately on error/cancel.
         drop(free_tx);
         drop(filled_rx);
         write_res
@@ -255,151 +252,217 @@ fn finish_output(
 }
 
 #[cfg(windows)]
-enum WinCopyErr {
-    Unsupported,
+enum UnbufErr {
+    Fallback,
     Op(OpError),
 }
 
+/// 4 KiB-aligned heap buffer for Windows `FILE_FLAG_NO_BUFFERING` I/O.
 #[cfg(windows)]
-fn copy_file_windows_unbuffered(
+struct AlignedBuf {
+    ptr: *mut u8,
+    len: usize,
+    layout: std::alloc::Layout,
+}
+
+#[cfg(windows)]
+// SAFETY: `AlignedBuf` exclusively owns its heap allocation, just like `Box<[u8]>`.
+unsafe impl Send for AlignedBuf {}
+
+#[cfg(windows)]
+impl AlignedBuf {
+    const ALIGN: usize = 4096;
+
+    fn new(len: usize) -> Self {
+        debug_assert!(len > 0 && len.is_multiple_of(Self::ALIGN));
+        let layout = std::alloc::Layout::from_size_align(len, Self::ALIGN).expect("valid layout");
+        // SAFETY: `layout` has non-zero size and power-of-two alignment.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Self { ptr, len, layout }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: `ptr` is valid for `len` initialized bytes for the lifetime of `self`.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: `ptr` is uniquely owned and valid for `len` bytes.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for AlignedBuf {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` was allocated with `self.layout` in `AlignedBuf::new`.
+        unsafe { std::alloc::dealloc(self.ptr, self.layout) };
+    }
+}
+
+/// Windows unbuffered 2-thread pipelined copier (`FILE_FLAG_NO_BUFFERING` + 4 KiB-aligned ring
+/// buffer). Eliminates Windows Cache Manager flush stalls while preserving real-time progress
+/// and instant cancellation.
+#[cfg(windows)]
+fn copy_file_pipelined_unbuffered(
     src: &Path,
     dest: &Path,
-    file_len: u64,
+    meta: &fs::Metadata,
     cancel: &AtomicBool,
     prog: &mut Progress,
     on_progress: &mut dyn FnMut(&Progress),
-) -> Result<(), WinCopyErr> {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+) -> Result<(), UnbufErr> {
+    use std::os::windows::fs::OpenOptionsExt;
 
-    const COPY_FILE_FAIL_IF_EXISTS: u32 = 0x0000_0001;
-    const COPY_FILE_NO_BUFFERING: u32 = 0x0000_1000;
-    const PROGRESS_CONTINUE: u32 = 0;
-    const PROGRESS_CANCEL: u32 = 1;
-    const ERROR_NOT_SUPPORTED: i32 = 50;
-    const ERROR_INVALID_PARAMETER: i32 = 87;
-    const ERROR_REQUEST_ABORTED: i32 = 1235;
+    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+    const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+    const SECTOR: usize = AlignedBuf::ALIGN;
 
-    type LpProgressRoutine = unsafe extern "system" fn(
-        total_file_size: i64,
-        total_bytes_transferred: i64,
-        stream_size: i64,
-        stream_bytes_transferred: i64,
-        stream_number: u32,
-        callback_reason: u32,
-        source_file: *mut c_void,
-        dest_file: *mut c_void,
-        data: *mut c_void,
-    ) -> u32;
+    let mut input = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN)
+        .open(src)
+        .map_err(|_| UnbufErr::Fallback)?;
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CopyFileExW(
-            lp_existing_file_name: *const u16,
-            lp_new_file_name: *const u16,
-            lp_progress_routine: Option<LpProgressRoutine>,
-            lp_data: *mut c_void,
-            pb_cancel: *mut i32,
-            dw_copy_flags: u32,
-        ) -> i32;
-    }
-
-    struct Ctx<'a> {
-        cancel: &'a AtomicBool,
-        base_bytes: u64,
-        last_transferred: u64,
-        last_emit: Instant,
-        prog: &'a mut Progress,
-        on_progress: &'a mut dyn FnMut(&Progress),
-    }
-
-    unsafe extern "system" fn progress_cb(
-        _total_file_size: i64,
-        total_bytes_transferred: i64,
-        _stream_size: i64,
-        _stream_bytes_transferred: i64,
-        _stream_number: u32,
-        _callback_reason: u32,
-        _source_file: *mut c_void,
-        _dest_file: *mut c_void,
-        data: *mut c_void,
-    ) -> u32 {
-        let res = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `data` points to `Ctx` on the caller's stack for the duration of `CopyFileExW`.
-            let ctx = unsafe { &mut *(data as *mut Ctx<'_>) };
-            if ctx.cancel.load(Ordering::Relaxed) {
-                return PROGRESS_CANCEL;
-            }
-            let transferred = total_bytes_transferred.max(0) as u64;
-            if transferred > ctx.last_transferred {
-                ctx.last_transferred = transferred;
-                ctx.prog.bytes_done = ctx.base_bytes + transferred;
-                if ctx.last_emit.elapsed() >= PROGRESS_INTERVAL {
-                    (ctx.on_progress)(ctx.prog);
-                    ctx.last_emit = Instant::now();
-                }
-            }
-            PROGRESS_CONTINUE
-        }));
-        res.unwrap_or(PROGRESS_CANCEL)
-    }
-
-    let to_wide = |p: &Path| -> Vec<u16> {
-        p.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
+    let mut output = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING)
+        .open(dest)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(UnbufErr::Op(OpError::Io {
+                path: dest.to_path_buf(),
+                source: e,
+            }));
+        }
+        Err(_) => return Err(UnbufErr::Fallback),
     };
-    let src_w = to_wide(src);
-    let dest_w = to_wide(dest);
 
     let base_bytes = prog.bytes_done;
-    let mut ctx = Ctx {
-        cancel,
-        base_bytes,
-        last_transferred: 0,
-        last_emit: Instant::now(),
-        prog,
-        on_progress,
-    };
-    let mut win_cancel: i32 = 0;
+    let mut exact_written: u64 = 0;
+    let mut padded_written: u64 = 0;
 
-    // SAFETY: `src_w` and `dest_w` are null-terminated UTF-16 strings; `ctx` and `win_cancel`
-    // live on the stack for the entire synchronous `CopyFileExW` call.
-    let ok = unsafe {
-        CopyFileExW(
-            src_w.as_ptr(),
-            dest_w.as_ptr(),
-            Some(progress_cb),
-            (&mut ctx as *mut Ctx<'_>).cast::<c_void>(),
-            &mut win_cancel,
-            COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_NO_BUFFERING,
-        )
-    };
+    let result: Result<(), OpError> = std::thread::scope(|scope| {
+        let (free_tx, free_rx) = mpsc::channel::<AlignedBuf>();
+        let (filled_tx, filled_rx) = mpsc::channel::<Result<(AlignedBuf, usize), io::Error>>();
 
-    if ok != 0 {
-        let final_transferred = ctx.last_transferred.max(file_len);
-        ctx.prog.bytes_done = base_bytes + final_transferred;
-        (ctx.on_progress)(ctx.prog);
-        return Ok(());
-    }
+        for _ in 0..PIPELINE_BUFFERS {
+            let _ = free_tx.send(AlignedBuf::new(PIPELINE_CHUNK_SIZE));
+        }
 
-    let err = io::Error::last_os_error();
-    let code = err.raw_os_error();
-    if cancel.load(Ordering::Relaxed) || code == Some(ERROR_REQUEST_ABORTED) {
+        scope.spawn(move || {
+            while let Ok(mut buf) = free_rx.recv() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let slice = buf.as_mut_slice();
+                let mut total = 0;
+                while total < slice.len() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    match input.read(&mut slice[total..]) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            total += n;
+                            // With FILE_FLAG_NO_BUFFERING, a non-sector-aligned read only happens
+                            // at EOF; stop immediately rather than issuing an unaligned read.
+                            if !n.is_multiple_of(SECTOR) {
+                                break;
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            let _ = filled_tx.send(Err(e));
+                            return;
+                        }
+                    }
+                }
+                if total == 0 {
+                    break;
+                }
+                if filled_tx.send(Ok((buf, total))).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let mut last_emit: Option<Instant> = None;
+        let write_res = (|| -> Result<(), OpError> {
+            while let Ok(item) = filled_rx.recv() {
+                check_cancel(cancel)?;
+                let (mut buf, n) = match item {
+                    Ok(pair) => pair,
+                    Err(e) => return io_err(src, Err(e)),
+                };
+                let padded = (n + SECTOR - 1) & !(SECTOR - 1);
+                if padded > n {
+                    buf.as_mut_slice()[n..padded].fill(0);
+                }
+                io_err(dest, output.write_all(&buf.as_slice()[..padded]))?;
+                exact_written += n as u64;
+                padded_written += padded as u64;
+                prog.bytes_done = base_bytes + exact_written;
+                let now = Instant::now();
+                if last_emit.is_none_or(|t| now.duration_since(t) >= PROGRESS_INTERVAL) {
+                    on_progress(prog);
+                    last_emit = Some(now);
+                }
+                let _ = free_tx.send(buf);
+            }
+            check_cancel(cancel)?;
+            Ok(())
+        })();
+
+        drop(free_tx);
+        drop(filled_rx);
+        write_res
+    });
+
+    if let Err(e) = result {
+        drop(output);
         let _ = fs::remove_file(dest);
-        return Err(WinCopyErr::Op(OpError::Cancelled));
+        return Err(UnbufErr::Op(e));
     }
-    if matches!(code, Some(ERROR_NOT_SUPPORTED | ERROR_INVALID_PARAMETER)) {
-        let _ = fs::remove_file(dest);
-        // Reset progress to before this file so the fallback starts cleanly.
-        ctx.prog.bytes_done = base_bytes;
-        return Err(WinCopyErr::Unsupported);
+
+    // Close the unbuffered handle before truncating to the exact byte length (if padded)
+    // and restoring the modified timestamp.
+    drop(output);
+
+    if padded_written != exact_written {
+        let f = fs::OpenOptions::new()
+            .write(true)
+            .open(dest)
+            .map_err(|source| {
+                let _ = fs::remove_file(dest);
+                UnbufErr::Op(OpError::Io {
+                    path: dest.to_path_buf(),
+                    source,
+                })
+            })?;
+        if let Err(source) = f.set_len(exact_written) {
+            drop(f);
+            let _ = fs::remove_file(dest);
+            return Err(UnbufErr::Op(OpError::Io {
+                path: dest.to_path_buf(),
+                source,
+            }));
+        }
+        if let Ok(t) = meta.modified() {
+            let _ = f.set_modified(t);
+        }
+    } else if let Ok(t) = meta.modified()
+        && let Ok(f) = fs::OpenOptions::new().write(true).open(dest)
+    {
+        let _ = f.set_modified(t);
     }
-    let _ = fs::remove_file(dest);
-    Err(WinCopyErr::Op(OpError::Io {
-        path: dest.to_path_buf(),
-        source: err,
-    }))
+
+    let _ = fs::set_permissions(dest, meta.permissions());
+    on_progress(prog);
+    Ok(())
 }

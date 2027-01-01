@@ -1,3 +1,6 @@
+## Build 49 — Unbuffered pipelined copy with real-time progress
+- **FastCopy-style unbuffered ring-buffer copier.** Large Windows file copies (`>= 4 MiB`) now use a 2-thread Reader/Writer pipeline with `8 × 1 MiB` 4 KiB-aligned buffers and `FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN`, eliminating both the OS page-cache sawtooth stalls and the frozen progress bar from `CopyFileExW` — delivering sustained flat disk throughput, live ~25 Hz progress updates, and instant mid-file cancellation.
+
 ## Build 48 — Faster, smoother file copy & move transfers
 - **Hybrid high-throughput copy engine.** Large file copies on Windows (`>= 4 MiB`) now use native `CopyFileExW` with `COPY_FILE_NO_BUFFERING` to bypass OS page-cache flush stalls (eliminating the sawtooth speed drops on external USB drives). Medium files (`>= 2 MiB`) and non-Windows platforms use a 2-thread producer–consumer ring-buffer pipeline (`4 × 2 MiB`) so reads and writes overlap in parallel, while small files reuse a single buffer with sequential-scan hints and destination pre-allocation.
 - **Throttled transfer progress updates.** Paste/move progress notifications are now throttled to ~30 Hz instead of firing on every 256 KiB chunk, keeping the UI responsive during high-speed transfers and large multi-file copies.
